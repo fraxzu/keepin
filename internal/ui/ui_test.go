@@ -305,6 +305,11 @@ func TestLookupError(t *testing.T) {
 	if !h.tt.HasText("source_refused") {
 		t.Error("the error's code is not shown")
 	}
+	// The alert is named by its message (seen on the real window: an
+	// alert group without a name).
+	if _, ok := h.tt.AccessByRole(ui.RoleAlert, "Sumber menolak mengirim media ini ke Keepin. Berkas belum disimpan."); !ok {
+		t.Error("the alert has no name of its own")
+	}
 	h.shot("06-galat-terang")
 }
 

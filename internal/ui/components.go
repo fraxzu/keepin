@@ -95,11 +95,12 @@ func statusDot(kind func() string) ui.Element {
 }
 
 // banner is a persistent message near what it is about, with its action
-// (Astryx Banner).
+// (Astryx Banner). The alert is named by its title, which UI Automation
+// shows as the group's name.
 func banner(kind string, title func() string, desc func() string, actions func()) ui.Element {
 	fg, bg := statusColors(kind)
 	b := ui.Row().Style(s.Width(s.Fill), s.Background(bg), s.Radius(16), s.Padding(16), s.Gap(12),
-		s.Align(s.Center), s.Wrap(true)).Role(ui.RoleAlert)
+		s.Align(s.Center), s.Wrap(true)).Role(ui.RoleAlert).Label(title)
 	b.Children(func() {
 		ui.Icon(iconAlert).Style(s.Width(20), s.Height(20), s.TextColor(fg), s.NoShrink(true))
 		ui.Column().Style(s.Grow(1), s.Gap(2), s.MinWidth(200)).Children(func() {
