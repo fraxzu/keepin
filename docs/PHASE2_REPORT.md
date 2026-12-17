@@ -1,24 +1,152 @@
 # Laporan serah terima Phase 2 — Keepin Desktop (UI MyGo)
 
 ```text
-Keepin Desktop · Phase 2 · Revisi 1 · 0.2.0-phase2 · 17 Desember 2026 · acuan PRD v1.3
-Keputusan        Diajukan untuk re-review GPT Codex; PR #4 belum di-merge (keputusan pemilik).
+Keepin Desktop · Phase 2 · Revisi 2 · 0.2.0-phase2 · 18 Desember 2026 · acuan PRD v1.3
+Keputusan        Diajukan untuk review terarah GPT Codex; PR #4 belum di-merge (keputusan pemilik).
                  Phase 3 belum dimulai.
 Repositori       github.com/fraxzu/keepin-desktop (PRIVATE), branch feature/phase2-mygo-ui, PR #4
-Artefak          dist\Keepin.exe · 17.970.688 byte (17,97 MB) · build bersih commit 2b247a6
-                 SHA-256 8bce45d6f0e0858584e5791c703c47292f64f83a76cf30e0fa5e9bffc35b2a29
-Metrik           Target   Hasil Keepin.exe 2b247a6 (profil terpisah)                  Status
+Artefak          dist\Keepin.exe · 17.972.224 byte (17,97 MB) · build bersih commit f8ba4b2
+                 SHA-256 c7465cc2c68afb7dfbf0fd164331a8aeabf063b3105d9fd101217f68a8b9e556
+                 (Revisi 1, 2b247a6: 17.970.688 byte, SHA-256 8bce45d6…2a29, identik di mesin Codex)
+Metrik           Target   Hasil                                                          Status
 EXE              < 25 MB  17,97 MB                                                       Lulus
-Startup          < 1 dtk  sistem tenang: median 179 ms, P95 209 ms, maks 219 ms          Lulus di sistem tenang
-                          sistem dibebani aplikasi lain: P95 1.096 ms dan 1.275 ms       MELAMPAUI saat beban (§0.5)
-RAM privat idle  < 70 MB  peluncuran dari folder yang sudah dipakai: 46,9–47,3 MB          Lulus
-                          peluncuran PERTAMA dari folder baru: 83,3–86,3 MB               MELAMPAUI (§0.4)
-                          setelah satu unduhan: 66,4 MB
-CPU idle         < 1%     0–0,007%                                                       Lulus
+Startup          < 1 dtk  f8ba4b2: median 212 ms, P95 255 ms, maks 276 ms (beban 19%)    Lulus
+                          2b247a6 sistem tenang: median 179 ms, P95 209 ms               Lulus di sistem tenang
+                          2b247a6 sistem dibebani aplikasi lain: P95 1.096 / 1.275 ms     MELAMPAUI saat beban (§0.5)
+RAM privat idle  < 70 MB  peluncuran berikutnya: f8ba4b2 46,84 / 46,99 MB; 2b247a6 46,9–47,3  Lulus
+                          peluncuran PERTAMA build f8ba4b2 (jalur dist lama): 79,14 MB    MELAMPAUI (§R2.4)
+                          peluncuran PERTAMA dari folder baru (2b247a6): 83,3–86,3 MB    MELAMPAUI (§0.4)
+                          setelah satu unduhan (2b247a6): 66,4 MB
+                          Keputusan pemilik: pengecualian pengembangan sementara; WPR di Phase 5
+CPU idle         < 1%     0–0,016%                                                       Lulus
 Installer        < 15 MB  —                                                              Belum terukur (Phase 5)
 Belum diuji      Narrator didengar langsung, Windows 10, P2-02 dengan video YouTube nyata tanpa
                  suara, U23 di jendela nyata, cold start setelah reboot (§10)
 ```
+
+## R2. Revisi 2 — tanggapan atas re-review Codex (P2-R1-01)
+
+Re-review Codex atas `ad49e6c` menyatakan P2-01 dan P2-02 selesai, desain
+satu Unduh diterima, U22 dan U23 lulus, serta build dan SHA-256 identik.
+Revisi ini terbatas pada satu temuan tambahan; tidak ada desain ulang UI.
+
+### R2.1 Reproduksi sebelum perbaikan
+
+Tes dari paket bukti Codex disalin ke repo, lalu dijalankan pada `ad49e6c`
+sebelum kode diubah (`go test -count=3`):
+
+| Tes Codex | Sebelum perbaikan | Sesudah `f8ba4b2` |
+| --- | --- | --- |
+| `TestReviewCancelThenRetry/single-silent` | GAGAL 3/3: `failed` `no_format`, "confirm to save it without audio" | Lulus 3/3 |
+| `TestReviewCancelThenRetry/bulk-silent` | GAGAL 3/3: sama | Lulus 3/3 |
+| `TestReviewCancelThenRetry/bulk-above-cap` | GAGAL 3/3: `failed` `no_format`, "option has no streams" | Lulus 3/3 |
+| `TestReviewSilentRetryUI` (Unduh → Batal → Antrean → Coba lagi) | GAGAL 3/3: `no_format`, 0 permintaan media | Lulus 3/3: persetujuan diminta lagi, lalu satu berkas |
+| `TestReviewSilentEndToEnd` | Lulus | Lulus 3/3 |
+
+Penyebab: `Retry` selalu menyetel `Waiting`. Pekerjaan yang dibatalkan
+saat menunggu keputusan masih menyimpan metadata, sehingga penjadwal
+langsung mengirimnya ke transfer tanpa pilihan format atau persetujuan.
+Pengaman engine menolaknya, jadi tidak ada berkas tanpa audio yang
+tersimpan, tetapi pengguna kehilangan keputusannya dan melihat galat.
+
+### R2.2 Perbaikan (`f8ba4b2`)
+
+- `Retry` dan `Confirm` memakai satu langkah, `resumeLocked`, yang
+  mengembalikan pekerjaan ke keputusan yang masih diperlukan dengan urutan
+  saat pertama ditanyakan: Duplikat, lalu pilihan format (`NeedsAction`,
+  `no_format`, daftar format semula, tanpa membaca tautan lagi), lalu
+  persetujuan tanpa audio (`Silent`). Tanpa keputusan tertunda, pekerjaan
+  menunggu giliran seperti sebelumnya.
+- Tidak ada persetujuan otomatis. Persetujuan yang sudah diberikan pengguna
+  berlaku hanya untuk pekerjaan dan opsi itu (`quietOK`); bila transfernya
+  gagal karena jaringan lalu dicoba lagi, persetujuan itu tidak ditanyakan
+  dua kali. Opsi tanpa audio lain tetap ditanyakan. Pengaman engine
+  (`AllowNoAudio`) tidak diubah.
+- Duplikat yang dilewati: `Retry` memeriksa ulang duplikat dengan aturan
+  saat antre (pilihan, folder dan video yang sama untuk satu tautan; tautan
+  yang sama untuk tempel massal). Selama pekerjaan pertama belum selesai,
+  pertanyaan "Unduh lagi / Lewati" muncul lagi tanpa pencarian atau
+  transfer. Setelah pekerjaan pertama selesai, ia tidak lagi duplikat,
+  sama seperti saat ditempel pertama kali. Pekerjaan yang dibatalkan lalu
+  diantrekan ulang tidak berjalan dua kali karena `Retry` pekerjaan lama.
+- Selama pertanyaan Duplikat terbuka, format tidak dapat dipilih, baik di
+  pengelola (`Choose` menolak) maupun di antrean (pemilih kualitas baru
+  tampil setelah "Unduh lagi"). `Confirm` lalu meminta format bila perlu,
+  bukan langsung mengunduh.
+- Retry jaringan biasa tetap bekerja: pekerjaan dengan format valid
+  berjalan lagi dengan ID sama dan nomor percobaan bertambah
+  (`TestCancelWaitingAndRunning`); pencarian yang gagal membaca tautan lagi
+  dan keputusan berikutnya ditanyakan seperti percobaan pertama.
+
+### R2.3 Uji regresi permanen
+
+| Tes | Isi |
+| --- | --- |
+| `TestReviewCancelThenRetry`, `TestReviewSilentEndToEnd`, `TestReviewSilentRetryUI` | Tes Codex, dengan kepala berkas yang menyebut asalnya |
+| `TestRetryAsksSilentConsentAgain` | Tunggal dan massal: Batal → Coba lagi meminta persetujuan lagi, nol transfer sebelum setuju, tepat satu transfer dengan `AllowNoAudio` sesudahnya |
+| `TestRetryKeepsGivenConsent` | Persetujuan lalu gagal jaringan → Coba lagi berjalan tanpa bertanya ulang |
+| `TestRetryAsksFormatAgain` | Di atas batas 480p: Batal → Coba lagi menawarkan 3 format yang sama tanpa pencarian ulang; pilihan diunduh sekali |
+| `TestRetrySkippedDuplicate` | Duplikat yang dilewati bertanya lagi selama pekerjaan pertama berjalan; format tidak bisa dipilih; setelah pekerjaan pertama selesai berjalan normal |
+| `TestRetryOfChoiceQueuedAgain` | Pilihan dibatalkan, diantrekan ulang, lalu `Retry` yang lama → Duplikat; Confirm menjalankannya |
+| `TestConfirmThenFormat` | Duplikat yang juga perlu format: Choose ditolak, Confirm → pilihan format, nol transfer |
+| `TestRetryAfterFailedLookup` | Pencarian gagal → Coba lagi membaca tautan lagi lalu meminta persetujuan |
+| `TestDuplicateAsksBeforeFormat` (UI) | Antrean menyembunyikan "Pilih kualitas" selama "Unduh lagi / Lewati" tampil |
+
+Uji mutasi (kode dikembalikan sesudahnya): `Retry` lama (selalu Waiting)
+menggagalkan 7 tes; tanpa pemeriksaan duplikat 3 tes; `Confirm` lama 1
+tes; tanpa penahanan tanpa-suara 3 tes (termasuk tes UI Codex); tanpa
+pilihan format 2 tes; tanpa penolakan `Choose` saat Duplikat 1 tes; tanpa
+syarat tampil di antrean 1 tes.
+
+Seluruh pemeriksaan pada `f8ba4b2`: gofmt bersih, `go vet ./...` bersih,
+`go test -count=1 ./...` lulus, 139 fungsi uji di `internal/...` (128 +
+11 baru: `internal/jobs` 22, `internal/ui` 29), nol gagal. Android ARM64:
+build, vet dan kompilasi tes core lulus. Uji di jendela nyata tidak
+diulang untuk revisi ini: alur Batal → Coba lagi pada video tanpa suara
+dan tempel massal di atas batas memerlukan sumber YouTube nyata tanpa
+suara atau clipboard pengguna; alurnya dijalankan lewat MyGo Tester, jobs,
+engine, transfer HTTP localhost, mux dan disk nyata (tes Codex). Render
+hasilnya: `docs/phase2/tester/47-coba-lagi-tanpa-suara-terang.png`.
+
+### R2.4 Benchmark build `f8ba4b2`
+
+Build bersih (`vcs.modified=false`) dari `scripts/build.ps1`, dijalankan dari
+`dist\Keepin.exe` (jalur yang sudah dipakai build sebelumnya), profil kosong
+terpisah tiap putaran, tanpa build atau tes Go bersamaan. Aplikasi pengguna
+lain tetap berjalan; beban CPU sistem dicatat.
+
+| Seri | Hasil | Beban sistem |
+| --- | --- | --- |
+| Idle putaran 1 (peluncuran pertama build ini) | WS privat P95 **79,14 MB** (MELAMPAUI), WS total 129,29 MB, Private Bytes 117,43 MB, CPU 0,016% | 15% saat mulai |
+| Idle putaran 2 | 46,84 MB, WS total 88,30 MB, CPU 0,014% | 37% |
+| Idle putaran 3 | 46,99 MB, WS total 88,52 MB, CPU 0,003% | 43% |
+| Startup sampai kolom tautan menerima teks (UIA), 20 hangat | median 212 ms, P95 255 ms, maks 276 ms; peluncuran pertama seri 256 ms | median 19%, maks 42% |
+
+Koreksi atas §0.4: di sana saya menyimpulkan lonjakan terjadi per jalur
+(bukan per isi berkas), karena build baru di jalur lama pada Revisi 1
+tercatat 47,05 MB. Kali ini build baru di jalur lama yang sama justru
+79,14 MB pada peluncuran pertama. Jadi pemicunya belum dapat dipastikan
+per jalur saja. Ini sejalan dengan temuan Codex: selisihnya berada di
+simbol statis Go `crypto/internal/fips140/drbg.memory` (33.554.432 byte
+di `.data`), yang 33,55 MB privat-resident pada peluncuran pertama dan
+0 MB pada peluncuran kedua dan ketiga (total 83,10 / 49,71 / 49,22 MB).
+Pemicu dari sisi Windows belum terkonfirmasi, dan temuan itu tidak
+membuktikan FIPS sedang digunakan.
+
+Keputusan pemilik: opsi 2. Lonjakan ini diterima sementara sebagai
+pengecualian pengembangan, target RAM privat idle tetap < 70 MB, dan
+investigasinya dilakukan dengan WPR di Phase 5 bersama uji installer
+(hasil folder baru dan lama dicatat terpisah). Saya tidak memangkas
+working set dan tidak mengubah implementasi kriptografi Go. Tidak ada
+investigasi RAM lanjutan di Phase 2.
+
+### R2.5 Lain-lain
+
+- Kebijakan `source_refused` tidak berubah (tanpa rotasi sesi otomatis).
+  Revisi ini tidak menjalankan pencarian YouTube nyata, jadi statistik
+  penolakan §0.6 tetap yang terakhir.
+- Tidak ada perubahan pada `PRD.md`, Keepin Web, backend atau VPS.
+- Seluruh temuan benchmark Revisi 1 di §0.4–§0.5 dipertahankan.
 
 ## 0. Revisi 1 — tanggapan atas review Codex (PR #4)
 
@@ -450,7 +578,9 @@ skala 1) dengan data tiruan, untuk keadaan yang sulit ditangkap di jaringan
 nyata: memuat, tempel massal dengan baris bermasalah, antrean campuran
 (mengunduh, menunggu yt-dlp, gagal `source_refused`, selesai, total tak
 diketahui), tata letak sempit, dialog tutup, terang dan gelap, dan
-persetujuan video tanpa suara (`46-tanpa-suara-terang`).
+persetujuan video tanpa suara (`46-tanpa-suara-terang`), dan sejak
+Revisi 2 persetujuan yang diminta lagi setelah Batal lalu Coba lagi
+(`47-coba-lagi-tanpa-suara-terang`, dari `TestReviewSilentRetryUI`).
 
 ## 7. Benchmark
 
@@ -554,7 +684,10 @@ pohon UIA): puncak 75,1 MB pada unduhan 34 dtk, 113,0 MB pada unduhan
   bahasa, tata letak sempit, dialog tutup, pohon aksesibilitas, kontras,
   Tab, tampilan bilah judul, dan U22 (ID/EN), batas di atas semua format,
   kualitas per item antrean.
-- `internal/ui` kini 27 fungsi uji (termasuk P2-01, P2-02 dan tes review
+- Revisi 2 (`f8ba4b2`): 139 fungsi uji lulus di `internal/...`;
+  `internal/ui` 29 dan `internal/jobs` 22, termasuk tes Codex P2-R1-01 dan
+  regresi Retry (§R2.3).
+- Revisi 1: `internal/ui` 27 fungsi uji (termasuk P2-01, P2-02 dan tes review
   Codex), `internal/jobs` 14 (termasuk U23 dan P2-02), `internal/planner` 8,
   `internal/settings` 7, `internal/link` 7, `internal/i18n` 2.
 - Android ARM64: build dan vet core lulus; `internal/ui` dikecualikan (cgo).
@@ -570,7 +703,8 @@ pohon UIA): puncak 75,1 MB pada unduhan 34 dtk, 113,0 MB pada unduhan
 | Installer < 15 MB | Phase 5 | — |
 | Cold start setelah reboot | Tidak dilakukan reboot | Ukur di mesin acuan Codex |
 | P2-02 dengan video YouTube nyata tanpa suara | Tidak ada sumber nyata yang pasti | Uji dengan tautan pilihan pemilik/Codex |
-| Mekanisme Windows di balik RAM peluncuran pertama | Butuh WPR/VMMap | Phase 5 bersama installer (§0.4) |
+| Mekanisme Windows di balik RAM peluncuran pertama | Butuh WPR; lokasi selisih ditemukan Codex di `drbg.memory` | Keputusan pemilik: WPR di Phase 5 bersama installer (§R2.4) |
+| Batal → Coba lagi di jendela nyata | Butuh video YouTube nyata tanpa suara atau clipboard pengguna | Diuji lewat MyGo Tester dan engine nyata (§R2.3) |
 
 Catatan Phase 1 (diterima bersyarat) yang masih terbuka dan tidak disentuh
 Phase 2: uji galeri Android, pemutaran AV1/WebM, sinkron A/V perseptual.
@@ -588,7 +722,8 @@ Phase 2: uji galeri Android, pemutaran AV1/WebM, sinkron A/V perseptual.
 - Jaringan saat uji berubah-ubah (±100 KB/dtk sampai ±4,3 MB/dtk); angka
   waktu unduh tidak mewakili kecepatan engine.
 - Peluncuran pertama dari folder baru: WS-Private ±84 MB (> 70 MB), lalu
-  ±47 MB (§0.4). Startup P95 > 1 dtk saat sistem sibuk (§0.5).
+  ±47 MB (§0.4); peluncuran pertama build baru di jalur lama juga bisa
+  79 MB (§R2.4). Diterima sementara sebagai pengecualian pengembangan. Startup P95 > 1 dtk saat sistem sibuk (§0.5).
 - Sesi YouTube sering menolak selama uji (`source_refused`, sesuai catatan
   Phase 1); "Coba lagi" di proses yang sama tetap ditolak karena visitor
   tidak dirotasi (kebijakan). Keputusan tingkat keberhasilan ada pada
@@ -606,8 +741,11 @@ Phase 2: uji galeri Android, pemutaran AV1/WebM, sinkron A/V perseptual.
 - Token gerak Astryx belum diterapkan terpisah (memakai animasi MyGo).
 - U22 di jendela nyata memakai sumber 240p nyata sebagai pengganti sumber
   1280 × 720; U23 di jendela nyata belum dijalankan (alasan di §1.1).
-- `PRD.md` v1.3 ada di working tree sebagai perubahan Codex yang belum
-  di-commit; saya tidak mengubah atau meng-commit-nya.
+- `PRD.md` v1.3 buatan Codex di-commit apa adanya di `f4bc26e` (Revisi 1,
+  atas izin pemilik); isinya tidak saya ubah. Menurut re-review Codex,
+  bagian 4.1 dan 5.3 masih memakai redaksi lama per baris format; Codex
+  akan menyelaraskannya dengan satu Unduh, Pilih/Terpilih, sinkron tab dan
+  persetujuan tanpa suara pada revisi PRD berikutnya.
 
 ## 13. Commit dan PR
 
@@ -658,6 +796,13 @@ d126361 chore: merge main (Phase 1 follow-ups, #3) into Phase 2
 70ba060 fix(jobs): ask before saving a video without sound (review P2-02)
 a82730c fix(ui): one Download for the chosen format, in step with the tab (review P2-01, P2-02)
 2b247a6 fix(ui): keep the quality and Download in view while formats scroll
+ad49e6c docs: update the Phase 2 report and screenshots for Revision 1
+```
+
+Revisi 2:
+
+```text
+f8ba4b2 fix(jobs): ask a pending decision again on Retry (review P2-R1-01)
 ```
 
 Konflik `scripts/build.ps1` dengan PR #3 sudah diselesaikan di
