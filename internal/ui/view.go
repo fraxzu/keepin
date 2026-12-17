@@ -141,7 +141,10 @@ func navButton(m *Model, it navItem, compact bool) {
 			s.When(selected, s.Of(s.Background(s.Palette.Surface), s.TextColor(s.Palette.Text), s.FontWeight(s.Semibold))),
 			s.Hover(s.TextColor(s.Palette.Text)))
 	if !compact {
-		b.Style(s.Width(s.Fill))
+		// Beside the side bar, so the tip never covers the item above.
+		b.Style(s.Width(s.Fill)).TooltipPlacement(ui.Placement{Side: ui.SideRight, Offset: 6})
+	} else {
+		b.TooltipPlacement(ui.Placement{Side: ui.SideBottom, Offset: 6})
 	}
 	b.Children(func() {
 		ui.Icon(it.icon).Style(s.Width(18), s.Height(18))
