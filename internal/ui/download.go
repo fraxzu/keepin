@@ -91,6 +91,9 @@ func downloadScreen(m *Model, root ui.Element) {
 				ui.Text(m.t("download.title")).Style(titleText).Role(ui.RoleHeading).Level(1)
 			})
 			inputGroup(m, compact)
+			// The quality and the one Download stay in view while the
+			// formats scroll below, also in a narrow window.
+			ui.Show(func() bool { return m.state.Get() == lkResult }, func() { pickRow(m) })
 		})
 		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.PaddingX(contentPad), s.PaddingBottom(contentPad), s.Gap(16)).Children(func() {
@@ -303,7 +306,6 @@ func resultState(m *Model, compact func() bool) {
 						Tooltip(func() string { return m.dir() })
 					button("ghost", nil, m.t("dest.change"), m.chooseFolder).Style(smallPill).Label(m.t("dest.change.label"))
 				})
-				pickRow(m)
 			})
 		})
 		// Video and Audio, switched with the arrow keys (Astryx TabList).
@@ -323,7 +325,7 @@ func resultState(m *Model, compact func() bool) {
 // (syncPick); choosing never downloads, and choosing here leaves the
 // preference as it is (PRD 6.2, v1.3).
 func pickRow(m *Model) {
-	ui.Column().Style(s.Gap(6), s.MarginTop(4), s.Width(s.Fill)).Children(func() {
+	ui.Column().Style(s.Gap(4), s.Width(s.Fill)).Role(ui.RoleGroup).Label(m.t("pick.label")).Children(func() {
 		ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Wrap(true), s.Width(s.Fill)).Children(func() {
 			ui.Text(m.t("pick.label")).Style(metaText)
 			ui.SelectNamed(m.pick, func() []string {
@@ -348,6 +350,14 @@ func pickRow(m *Model) {
 					m.tab.Set(tabOf(o.Kind))
 				}
 			})
+			// The format chosen, in full: dimensions, codec, frame rate, size.
+			ui.Text(func() string {
+				o, ok := m.picked()
+				if !ok {
+					return ""
+				}
+				return join(append(optionDetails(m.lang.Get(), o), m.fmtSize(o)))
+			}).Style(metaText, s.FontFeatures("tnum"), s.Grow(1), s.MinWidth(160))
 			button("primary", iconDownload, func() string {
 				if o, ok := m.picked(); ok && m.inQueue(o) {
 					return i18n.T(m.lang.Get(), "format.queued")
@@ -365,16 +375,10 @@ func pickRow(m *Model) {
 				return i18n.T(l, "pick.download")
 			})
 		})
-		// The format chosen, in full: dimensions, codec, frame rate, size.
-		ui.Text(func() string {
-			o, ok := m.picked()
-			if !ok {
-				return ""
-			}
-			return join(append(optionDetails(m.lang.Get(), o), m.fmtSize(o)))
-		}).Style(metaText, s.FontFeatures("tnum"))
 		// Why Download is off, or what a silent source asks for.
-		ui.Text(func() string { return pickNote(m) }).Style(metaText, s.TextColor(warningFg))
+		ui.Show(func() bool { return pickNote(m) != "" }, func() {
+			ui.Text(func() string { return pickNote(m) }).Style(metaText, s.TextColor(warningFg))
+		})
 	})
 }
 
