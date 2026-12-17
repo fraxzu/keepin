@@ -26,6 +26,7 @@ type fakeEngine struct {
 	release     chan struct{} // one send lets one Run or Lookup finish
 	fail        map[string]error
 	options     []planner.Option
+	byID        map[string][]planner.Option // a video's own formats, if set
 	lookupBlock bool
 }
 
@@ -56,8 +57,14 @@ func (f *fakeEngine) Lookup(ctx context.Context, text string) (*engine.Lookup, e
 		return nil, err
 	}
 	id := text[len(text)-11:]
+	opts := f.options
+	f.mu.Lock()
+	if o, ok := f.byID[id]; ok {
+		opts = o
+	}
+	f.mu.Unlock()
 	return &engine.Lookup{Media: &platform.Media{Platform: "youtube", ID: id, Title: "Judul " + id, PageURL: text},
-		Options: append([]planner.Option(nil), f.options...)}, nil
+		Options: append([]planner.Option(nil), opts...)}, nil
 }
 
 func (f *fakeEngine) Run(ctx context.Context, job engine.Job, progress func(engine.Progress)) (*engine.Result, error) {
@@ -369,7 +376,7 @@ func TestShutdownStopsEverything(t *testing.T) {
 	f.lookupBlock = true
 	m := New(f, 2)
 	m.AddChosen(media("hhhhhhhhhh1"), opt1080, "D:/out")
-	m.AddLines(link.Lines("https://youtu.be/hhhhhhhhhh2\nhttps://youtu.be/hhhhhhhhhh3"), planner.Highest, "D:/out")
+	m.AddLines(link.Lines("https://youtu.be/hhhhhhhhhh2\nhttps://youtu.be/hhhhhhhhhh3"), planner.Auto, "D:/out")
 	waitFor(t, m, "busy", func(js []Job) bool { return js[0].State == Downloading && count(js, Looking) == 2 })
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -399,5 +406,53 @@ func TestRemove(t *testing.T) {
 	m.Remove(a.ID)
 	if len(m.Snapshot()) != 0 {
 		t.Fatal("a finished job was not removed")
+	}
+}
+
+// TestBulkResolvesEachVideo is U23: in a bulk paste Auto takes each video's
+// own largest MP4 (2160p and 720p), a 1080p limit takes 1080p and 720p, and
+// a source without MP4 gets no made-up MP4 option: it asks for a choice
+// among what it really has.
+func TestBulkResolvesEachVideo(t *testing.T) {
+	stream := func(id string, w, h int, codec string) platform.Stream {
+		return platform.Stream{ID: id, Container: "mp4", VideoCodec: codec, Width: w, Height: h, FPS: 30, Size: 1000}
+	}
+	aac := platform.Stream{ID: "140", Container: "mp4", AudioCodec: "mp4a.40.2", Size: 100, AudioOriginal: true}
+	opus := platform.Stream{ID: "251", Container: "webm", AudioCodec: "opus", Size: 100, AudioOriginal: true}
+	byID := map[string][]planner.Option{
+		"uhd2160aaaa": planner.Options(&platform.Media{Streams: []platform.Stream{
+			stream("401", 3840, 2160, "av01.0.13M.08"), stream("299", 1920, 1080, "avc1.64002A"),
+			stream("298", 1280, 720, "avc1.4D4020"), aac}}),
+		"hd720bbbbbb": planner.Options(&platform.Media{Streams: []platform.Stream{
+			stream("136", 1280, 720, "avc1.4d401f"), aac}}),
+		"nomp4cccccc": planner.Options(&platform.Media{Streams: []platform.Stream{
+			{ID: "248", Container: "webm", VideoCodec: "vp9", Width: 1920, Height: 1080, Size: 1000}, opus}}),
+	}
+	paste := "https://youtu.be/uhd2160aaaa\nhttps://youtu.be/hd720bbbbbb\nhttps://youtu.be/nomp4cccccc"
+	for _, c := range []struct {
+		pref planner.Preference
+		want [2]int
+	}{{planner.Auto, [2]int{2160, 720}}, {planner.Up1080, [2]int{1080, 720}}} {
+		f := newFake()
+		f.byID = byID
+		m := New(f, 4)
+		m.AddLines(link.Lines(paste), c.pref, "D:/out")
+		js := waitFor(t, m, "resolved", func(js []Job) bool {
+			return len(js) == 3 && js[0].HasOption && js[1].HasOption && js[2].State == NeedsAction
+		})
+		for i, want := range c.want {
+			if js[i].Option.Kind != planner.Video || js[i].Option.Class != want {
+				t.Errorf("%s: item %d class %d, want %d", c.pref, i+1, js[i].Option.Class, want)
+			}
+		}
+		if js[2].Err != apperr.NoFormat || js[2].HasOption {
+			t.Errorf("%s: no-MP4 item = %+v", c.pref, js[2])
+		}
+		for _, o := range js[2].Options {
+			if o.Kind == planner.Video || o.Container == planner.MP4 {
+				t.Errorf("%s: no-MP4 item offers %+v", c.pref, o)
+			}
+		}
+		m.Shutdown(context.Background())
 	}
 }
