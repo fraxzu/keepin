@@ -1,23 +1,201 @@
 # Laporan serah terima Phase 2 — Keepin Desktop (UI MyGo)
 
 ```text
-Keepin Desktop · Phase 2 · 0.2.0-phase2 · 17 Desember 2026 · acuan PRD v1.3
-Keputusan        Diajukan untuk review GPT Codex; keputusan lulus ada pada pemilik.
+Keepin Desktop · Phase 2 · Revisi 1 · 0.2.0-phase2 · 17 Desember 2026 · acuan PRD v1.3
+Keputusan        Diajukan untuk re-review GPT Codex; PR #4 belum di-merge (keputusan pemilik).
                  Phase 3 belum dimulai.
-Repositori       github.com/fraxzu/keepin-desktop (PRIVATE), branch feature/phase2-mygo-ui
-Artefak          dist\Keepin.exe · 17.926.656 byte (17,93 MB) · build bersih commit 975d2a8
-                 SHA-256 034f0c795799adc4aa2ab7a23da52e10ded722940517381cc5d242b0db60faa6
-Metrik           Target (v1.2)  Hasil Keepin.exe (build bersih, profil terpisah)      Status
-EXE              < 25 MB        17,93 MB (engine, UI, Figtree, ikon)               Lulus
-Startup          < 1 dtk        sampai kolom tautan fokus dan menerima teks:          Lulus
-                                median 198 ms, P95 277 ms, maks 287 ms
-RAM privat idle  < 70 MB        P95 WS-Private 49,0–49,5 MB (3 putaran)             Lulus
-                 (setelah satu unduhan: 64,7 MB)
-CPU idle         < 1%           0–0,024% dari 8 CPU logis                          Lulus
-Installer        < 15 MB        —                                                     Belum terukur (Phase 5)
-Belum diuji      Narrator didengar langsung, Windows 10, keyboard fisik di jendela nyata,
-                 cold start setelah reboot (§10)
+Repositori       github.com/fraxzu/keepin-desktop (PRIVATE), branch feature/phase2-mygo-ui, PR #4
+Artefak          dist\Keepin.exe · 17.970.688 byte (17,97 MB) · build bersih commit 2b247a6
+                 SHA-256 8bce45d6f0e0858584e5791c703c47292f64f83a76cf30e0fa5e9bffc35b2a29
+Metrik           Target   Hasil Keepin.exe 2b247a6 (profil terpisah)                  Status
+EXE              < 25 MB  17,97 MB                                                       Lulus
+Startup          < 1 dtk  sistem tenang: median 179 ms, P95 209 ms, maks 219 ms          Lulus di sistem tenang
+                          sistem dibebani aplikasi lain: P95 1.096 ms dan 1.275 ms       MELAMPAUI saat beban (§0.5)
+RAM privat idle  < 70 MB  peluncuran dari folder yang sudah dipakai: 46,9–47,3 MB          Lulus
+                          peluncuran PERTAMA dari folder baru: 83,3–86,3 MB               MELAMPAUI (§0.4)
+                          setelah satu unduhan: 66,4 MB
+CPU idle         < 1%     0–0,007%                                                       Lulus
+Installer        < 15 MB  —                                                              Belum terukur (Phase 5)
+Belum diuji      Narrator didengar langsung, Windows 10, P2-02 dengan video YouTube nyata tanpa
+                 suara, U23 di jendela nyata, cold start setelah reboot (§10)
 ```
+
+## 0. Revisi 1 — tanggapan atas review Codex (PR #4)
+
+### 0.1 Integrasi sesuai keputusan pemilik
+
+- PR #3 di-merge ke `main` sebagai `6f51443` (head `8244139` sama dengan
+  yang ditinjau Codex, CI hijau).
+- `main` digabung ke branch PR #4 (`d126361`). Satu konflik di
+  `scripts/build.ps1`: dipertahankan versi PR #4, yang membangun
+  `Keepin.exe` dan `keepin-engine.exe` dan sudah memuat pemeriksaan
+  `vcs.revision`/`vcs.modified` dari PR #3 (isi PR #3 tercakup seluruhnya).
+  Perubahan transfer dan laporan Phase 1 dari PR #3 masuk tanpa konflik.
+  Seluruh tes lulus dan CI hijau pada hasil gabungan.
+- `PRD.md` v1.3 buatan Codex di-commit apa adanya sebagai `f4bc26e`
+  (SHA-256 berkas `8ece7d5e…4297`, sama dengan yang ditinjau Codex).
+- `keepin-engine.exe` kini 8.925.696 byte karena perubahan transfer PR #3.
+
+### 0.2 Reproduksi temuan sebelum perbaikan
+
+Tiga tes dari paket bukti Codex disalin ke jalur yang sama dan dijalankan
+sesuai README (`-count=3`):
+
+| Tes | Sebelum perbaikan | Sesudah |
+| --- | --- | --- |
+| `TestAuditAudioTab` (P2-01) | GAGAL 3/3: tab Audio, pilihan `MP4 · 1080p`, Unduh mengantre `v1080-h264` | Lulus 3/3 |
+| `TestAuditSilent` (P2-02) | GAGAL 3/3: tunggal dan massal berakhir `failed/no_format` | Lulus 3/3 |
+| `TestCodexU23ThroughUI` | Lulus (4 subtes) | Lulus |
+
+Ketiganya disimpan permanen sebagai `internal/ui/review_p2_tab_test.go`,
+`internal/ui/review_p2_bulk_test.go` dan `internal/jobs/review_p2_silent_test.go`
+(target klik tes tab disesuaikan dengan nama tombol akhir, sesuai README).
+
+### 0.3 Perbaikan
+
+**P2-01 (Tinggi) — `a82730c`.** Pilihan kini selalu milik tab yang tampak.
+Pindah ke Audio memilih audio preferensi atau audio pertama yang tersedia;
+kembali ke Video memulihkan pilihan video terakhir yang valid (atau
+preferensi yang berlaku untuk video itu); tiap tab mengingat pilihannya;
+dropdown dan tab saling mengikuti; tab tanpa format membuat Unduh nonaktif
+dengan alasan ("Media ini tidak punya format audio yang bisa disimpan.").
+Pindah tab tidak pernah memulai transfer.
+
+**Revisi UI/UX pemilik — `a82730c`, `2b247a6`.** Mengacu Astryx
+(`RadioList` untuk pilihan tunggal yang tampak semua, `Selector` untuk
+dropdown) dan tetap MyGo native:
+
+- Satu tombol **Unduh** utama di bagian pemilih kualitas, berdampingan dengan
+  dropdown resolusi aktual dan detail pilihan aktif (dimensi, codec, FPS,
+  ukuran). Bagian ini berada di bawah kolom tautan, di luar area gulir,
+  sehingga tetap tampak saat daftar format digulir, juga di jendela sempit
+  (temuan uji jendela nyata, `2b247a6`).
+- Baris format menjadi satu grup radio (`RadioGroup`/`RadioBase`): satu
+  hentian Tab, panah, Spasi atau klik memilih; teks **Pilih**/**Terpilih**
+  (EN Choose/Selected); baris terpilih bertint halus dengan tepi 3:1.
+  Memilih tidak mengunduh.
+- Nama aksesibel: baris "MP4 · 1080p, 1920 × 1080, H.264 · 292 MB" (radio,
+  checked), tombol "Unduh MP4 · 1080p, 1920 × 1080, H.264".
+
+**P2-02 (Sedang) — `70ba060`, `a82730c`.** Video tanpa suara menunggu di
+**Perlu tindakan** sebelum transfer apa pun: pada `AddChosen`, setelah
+pencarian massal, dan saat dipilih untuk item yang meminta pilihan.
+`AllowNoAudio(id)` adalah persetujuan untuk item dan format itu saja; hanya
+pekerjaan tersebut yang menjalankan engine dengan `AllowNoAudio=true`.
+Pengaman engine tetap. Di layar hasil tertulis "Sumber ini tanpa suara.
+Setelah Unduh, setujui penyimpanan tanpa audio di antrean."; di antrean
+tersedia **Simpan tanpa audio** dan **Batal**. Ringkasan antrean kini
+menampilkan pekerjaan yang menunggu keputusan lebih dahulu (PRD 5.3).
+
+**Uji regresi baru.**
+
+| Tes | Isi |
+| --- | --- |
+| `TestTabsAndChoiceStayInStep` | Video→Audio dengan panah (audio terpilih, tanpa transfer), klik baris tidak mengunduh, Audio→Video memulihkan, tiap tab mengingat pilihan, entri audio di dropdown memindah tab, Unduh memakai pilihan tab aktif |
+| `TestTabWithoutFormatTurnsDownloadOff` | Tab tanpa format: Unduh nonaktif dan alasan, ID dan EN |
+| `TestSilentConsentThroughUI` | Manajer jobs nyata: peringatan sebelum Unduh, tanpa transfer sebelum persetujuan, setuju → satu run dengan `AllowNoAudio`, Batal → tanpa run |
+| `TestSilentVideoWaitsForConsent`, `TestSilentChosenWaitsForConsent` | Massal: dua item hening menunggu, item bersuara jalan terus, hanya yang disetujui mendapat `AllowNoAudio`, Batal tanpa transfer; `AddChosen` dan `Choose` juga menunggu |
+| Kontras | Teks, teks redup, tepi dan cincin fokus pada baris terpilih (≥ 4,5 / 3 : 1) |
+
+Uji mutasi: mematikan `syncPick` membuat `TestTabsAndChoiceStayInStep` dan
+`TestAuditAudioTab` gagal; mematikan penahanan hening membuat kedua tes
+jobs gagal; melepas aksi "Simpan tanpa audio" membuat
+`TestSilentConsentThroughUI` gagal.
+
+**Jendela nyata (UIA, build `2b247a6`, 150%).** Shorts 1080p, preferensi
+hingga 1080p, ID terang, ID gelap, EN, dan jendela sempit 600 × 520 DIP:
+
+| Langkah | Dropdown · baris terpilih · tombol Unduh |
+| --- | --- |
+| Hasil (tab Video) | `MP4 · 1080p` · baris 1080p · "Unduh MP4 · 1080p, 1080 × 1920, H.264" |
+| Pilih tab Audio | `Audio · M4A` · baris M4A · "Unduh Audio · M4A, AAC" |
+| Pilih baris Opus | `Audio · Opus` · baris Opus · "Unduh Audio · Opus, Opus" |
+| Kembali ke tab Video | `MP4 · 1080p` (dipulihkan) |
+| Pilih baris 720p | `MP4 · 720p` · antrean tetap kosong (memilih tidak mengunduh) |
+| Unduh di tab Audio (ID terang) | Berkas `.m4a` 525.496 byte |
+
+Hasil sama di keempat varian. P2-02 belum diuji dengan video YouTube nyata
+tanpa suara (tidak ada sumber nyata yang pasti); tercakup oleh uji dengan
+manajer jobs nyata.
+
+### 0.4 Investigasi lonjakan RAM pada proses pertama
+
+Codex mencatat P95 82,83 MB pada putaran pertama. Hasil penyelidikan:
+
+| Percobaan | WS-Private P95 |
+| --- | --- |
+| Salinan EXE di folder yang belum pernah dijalankan, peluncuran 1 / 2 / 3 | 84,0 / 47,8 / 47,2 MB |
+| Sama, peluncuran pertama setelah menunggu 120 dtk sesudah salinan | 83,9–85,3 MB, bertahan ±210 dtk, lalu 78,4 MB |
+| Ulangan lain, peluncuran pertama (build biasa) | 84,1 MB; 83,3 MB; 86,3 MB |
+| Hard link ke `dist\Keepin.exe` (berkas yang sama, sudah sering dijalankan) di jalur baru | 85,4 MB, lalu 47,5 MB |
+| Build baru di jalur lama `dist\Keepin.exe` (final, putaran 1) | 47,05 MB |
+| Build non-PIE (`-buildmode=exe`, tanpa ASLR) di jalur baru | 83,3–83,8 MB, lalu 47,7 MB |
+
+- Bukan heap Go: `GODEBUG=gctrace=1` menunjukkan heap hidup 2–4 MB (goal
+  4 MB) pada peluncuran dingin maupun hangat.
+- Bukan cache shader: cache Intel (`LocalLow\Intel\ShaderCache`) memang
+  ditulis pada peluncuran pertama build baru, tetapi build baru di jalur
+  lama tetap 47 MB.
+- Bukan relokasi ASLR: build non-PIE sama.
+- Atribusi halaman (VirtualQueryEx + QueryWorkingSetEx, hanya membaca):
+  pada peluncuran dingin, halaman image `Keepin.exe` sendiri 49,5 MB
+  resident, **32,5 MB di antaranya privat**; pada peluncuran hangat 8,9 MB
+  resident, 0,5 MB privat. Heap privat lain sama (48,5 vs 49,1 MB).
+- Kesimpulan: Windows menjadikan ±32 MB halaman image Keepin privat pada
+  peluncuran **pertama dari sebuah jalur** (bukan per isi berkas). Mekanisme
+  Windows yang tepat (mis. penanganan program pertama kali per jalur) belum
+  teridentifikasi tanpa profiler (WPR/VMMap). Peluncuran berikutnya dari
+  jalur yang sama, termasuk pembaruan di tempat, kembali ±47 MB.
+- Dampak: peluncuran pertama setelah dipasang ke folder baru melampaui
+  target 70 MB. Hasil ini tidak dihilangkan. Opsi untuk keputusan
+  pemilik/Codex: (a) terima sebagai satu kali per lokasi pasang dan
+  laporkan terpisah; (b) selidiki dengan WPR di Phase 5 bersama installer;
+  (c) memangkas working set setelah startup hanya mengubah angka, tidak
+  saya terapkan.
+
+### 0.5 Benchmark final dan beban sistem
+
+Build bersih `2b247a6`, tanpa proses build atau tes Go bersamaan. Aplikasi
+lain milik pengguna tetap berjalan dan bebannya berubah (tidak saya tutup).
+Semua seri dilaporkan, termasuk yang melampaui target:
+
+| Seri | Beban CPU sistem | Startup median / P95 / maks |
+| --- | --- | --- |
+| Final A | tidak dicatat per peluncuran; ±34% beberapa menit sesudahnya | 782 / **1.096** / 1.213 ms (pertama 922 ms) |
+| Ulangan B | median 22%, maks 64% | 545 / **1.275** / 1.400 ms (pertama 3.149 ms) |
+| A/B bergantian `975d2a8` vs `2b247a6` | median 12% | 193 / 214 / 223 ms vs 183 / 200 / 266 ms |
+| Final C (sistem tenang) | median 12%, maks 54% | **179 / 209 / 219 ms** (pertama 182 ms) |
+
+Uji A/B bergantian menunjukkan tidak ada regresi startup dari revisi ini;
+lonjakan mengikuti beban sistem. Codex mengukur 779–844 ms pada kondisi
+beban serupa. Startup < 1 dtk lulus pada sistem tenang dan **melampaui pada
+P95 saat sistem sibuk**.
+
+Diam, seri C (4 putaran, 30 dtk menetap + 60 sampel): WS-Private P95 47,06 /
+47,01 / 46,94 / 46,91 MB; WS total ±88,5 MB; private bytes ±117 MB; CPU 0 ms.
+Seri A: 47,05 / 47,13 / 47,31 / 54,91 MB.
+
+Satu unduhan (Shorts 1080p, 23.804.137 byte): 5,8 dtk pada ±4,1 MB/dtk,
+WS-Private sebelum/puncak 66,2/66,3 MB, CPU 328 ms (0,71%), tidak ada sisa
+berkas atau proses anak, diam sesudahnya 66,4 MB. Buka folder membuka
+Explorer pada folder tujuan (5,6 dtk saat sistem sibuk).
+
+### 0.6 Statistik penolakan YouTube (terpisah dari performa)
+
+Kebijakan tetap: `source_refused` tanpa jalur cadangan dan tanpa rotasi
+sesi; harness memulai proses baru setelah penolakan, aplikasi tidak.
+
+| Kumpulan uji Revisi 1 | Pencarian video nyata | Ditolak |
+| --- | --- | --- |
+| P2-01 jendela nyata, build `a82730c` (4 varian) | 9 | 5 |
+| P2-01 jendela nyata, build `2b247a6` (4 varian) | 9 | 5 |
+| U22 jendela nyata, ID dan EN | 8 | 2 |
+| Unduhan benchmark dan tangkapan layar | 4 | 0 |
+| **Jumlah** | **30** | **12 (40%)** |
+
+Satu putaran U22 dikeluarkan dari statistik karena kesalahan harness
+(menunggu elemen `List` yang sudah menjadi grup radio). Penolakan terjadi
+berkelompok (hingga 5 berturut-turut) lalu hilang.
 
 ## 1. Ringkasan
 
@@ -57,7 +235,7 @@ commit). Perubahan yang diterapkan, commit `33bc90d` dan `975d2a8`:
 | Shorts: sisi pendek | 1080 × 1920 → `MP4 · 1080p` (sudah aturan core sejak Phase 1, kini teruji di UI) |
 | Bulk: Otomatis per video, batas dipertahankan | `jobs` memakai `planner.Choose` per item; baris antrean menampilkan kualitas hasil tiap item ("Menunggu giliran · MP4 · 2160p (4K)"); preferensi tidak pernah diubah oleh pilihan di hasil |
 | URL berubah | Mengubah teks tautan langsung mengosongkan hasil, resolusi dan thumbnail lama; jawaban lama diabaikan lewat nomor generasi |
-| Native MyGo, Astryx, ID/EN, aksesibilitas | `ui.SelectNamed` (nilai stabil, nama sesuai bahasa; pola Selector Astryx), nama aksesibel tombol menyertakan format, resolusi, dimensi dan codec: "Unduh kualitas terpilih, MP4 · 2160p (4K), 3840 × 2160, AV1" |
+| Native MyGo, Astryx, ID/EN, aksesibilitas | `ui.SelectNamed` (nilai stabil, nama sesuai bahasa; pola Selector Astryx), nama aksesibel tombol menyertakan format, resolusi, dimensi dan codec: "Unduh MP4 · 2160p (4K), 3840 × 2160, AV1" (nama sejak Revisi 1; sebelumnya "Unduh kualitas terpilih, …") |
 
 Bila semua format melebihi batas (misalnya batas 480p untuk video 720p ke
 atas), dropdown menampilkan **Pilih kualitas** dan tombol Unduh nonaktif
@@ -91,8 +269,9 @@ YouTube nyata, preferensi Otomatis).**
 - Setiap kali tautan diganti, dropdown hasil lama sudah tidak ada sebelum
   pencarian baru. Teks "Tertinggi"/"Highest" tidak muncul di pohon UIA.
 - Bahasa Inggris: `MP4 · Auto` dengan opsi `MP4 · up to 1080p`, …;
-  tombol bernama "Download the chosen quality, MP4 · 2160p (4K), 3840 ×
-  2160, AV1" dan "Download MP4 · 1080p, 1080 × 1920, H.264".
+  tombol Unduh bernama "Download MP4 · 2160p (4K), 3840 × 2160, AV1" dan
+  "Download MP4 · 1080p, 1080 × 1920, H.264" (diulang pada build `2b247a6`
+  dengan hasil sama).
 - Sumber 1280 × 720 dari PRD U22 diganti sumber nyata 240p di jendela
   nyata; kasus 720p diuji di `ui.Tester` dan `planner`.
 - U23 di jendela nyata **tidak dijalankan**: kolom satu baris tidak menerima
@@ -183,12 +362,13 @@ Diperiksa dengan `System.Windows.Automation` (pohon yang dibaca Narrator) pada
   'Pengaturan'` [Invoke]; wilayah utama bernama sesuai layar
   (`Group 'Unduh'`, dst.).
 - `ComboBox 'Kualitas antrean'` [Value, ExpandCollapse].
-- Hasil: `Image 'Gambar pratinjau'`, `ComboBox 'Kualitas untuk video ini'`
-  [Value, ExpandCollapse] bernilai misalnya `MP4 · 1080p`, `Button 'Unduh
-  kualitas terpilih, MP4 · 1080p, 1080 × 1920, H.264'`, `Tab 'Jenis unduhan'`
-  dengan `TabItem 'Video' | 'Audio'` [SelectionItem], `List 'Format Video'`
-  berisi `ListItem` dan `Button 'Unduh MP4 · 1080p, 1080 × 1920, H.264'`
-  [Invoke].
+- Hasil (Revisi 1): `Group 'Kualitas'` berisi `ComboBox 'Kualitas untuk
+  video ini'` [Value, ExpandCollapse] bernilai misalnya `MP4 · 1080p` dan
+  satu `Button 'Unduh MP4 · 1080p, 1080 × 1920, H.264'` [Invoke];
+  `Image 'Gambar pratinjau'`; `Tab 'Jenis unduhan'` dengan `TabItem 'Video'
+  | 'Audio'` [SelectionItem]; grup radio `Format Video` berisi
+  `RadioButton 'MP4 · 1080p, 1080 × 1920, H.264 · 23,8 MB'`
+  [SelectionItem, terpilih/tidak].
 - `Button 'Cari'` tidak aktif saat kolom kosong (pola Invoke hilang, benar).
 - Selesai: `Group '<nama berkas>'` dengan teks `Selesai` dan
   `Button 'Buka folder <nama berkas>'`.
@@ -246,28 +426,36 @@ saja (tanpa desktop), dipotong ke bingkai tampak, layar 150%. Folder simpan
 dipetakan sementara ke drive `K:` agar jalur pribadi tidak tampil. Thumbnail
 video pihak ketiga dipikselkan sebelum masuk repo.
 
-`docs/phase2/window/`:
+`docs/phase2/window/` (build `2b247a6`, kecuali `14`):
 
 | Berkas | Keadaan |
 | --- | --- |
-| `01-awal-terang.png`, `11-awal-gelap.png`, `21-awal-inggris.png` | Kosong (awal) |
-| `02-hasil-terang.png`, `12-hasil-gelap.png` | Hasil: pratinjau, dropdown kualitas, format |
-| `03-mengunduh-terang.png` | Mengunduh: ringkasan dengan kualitas, progres, kecepatan, sisa waktu, Batal |
-| `04-selesai-terang.png` | Sukses: Selesai, Buka folder |
-| `05-galat-terang.png`, `15-galat-gelap.png`, `25-galat-inggris.png` | Galat (`unavailable`) dan Coba lagi |
-| `14-source-refused-gelap.png` | Penolakan sesi YouTube nyata (`source_refused`) |
-| `31-…38-u22-*.png` | U22: Otomatis sebelum metadata, dropdown preferensi, hasil dan dropdown untuk 4K, 240p dan Shorts |
-| `41-…43-u22-*-inggris.png` | U22 dalam bahasa Inggris |
-| `06-antrean-terang.png` | Layar Antrean dengan filter |
-| `07-pengaturan-terang.png`, `17-pengaturan-gelap.png`, `27-pengaturan-inggris.png` | Pengaturan |
+| `01-awal-terang`, `11-awal-gelap`, `21-awal-inggris` | Kosong (awal) |
+| `02-hasil-terang`, `12-hasil-gelap`, `22-hasil-inggris` | Hasil: bagian kualitas dengan satu Unduh, baris Pilih/Terpilih |
+| `05-galat-terang`, `15-galat-gelap`, `25-galat-inggris` | Galat (`unavailable`) dan Coba lagi |
+| `14-source-refused-gelap` | Penolakan sesi YouTube nyata (`source_refused`, build sebelumnya, tampilan banner tidak berubah) |
+| `06-antrean-terang` | Antrean dengan kualitas tiap item |
+| `07-pengaturan-terang`, `17-pengaturan-gelap`, `27-pengaturan-inggris` | Pengaturan |
+| `31…38-u22-*`, `41…43-u22-*-inggris` | U22: Otomatis sebelum metadata, dropdown preferensi, hasil dan dropdown 4K, 240p, Shorts |
+| `51…55-p21-*` | P2-01: Video, tab Audio, pilih 720p, dropdown terbuka, selesai audio |
+| `61…64-*-gelap`, `71…74-*-inggris`, `81…84-*-sempit` | P2-01 dalam tema gelap, bahasa Inggris dan jendela sempit |
+
+Tangkapan dropdown memakai komposit jendela milik proses Keepin saja
+(jendela utama dan pop-up, masing-masing `PrintWindow`). Thumbnail video
+dipikselkan otomatis (kotak 360 × 202 px dicari pada tiap tangkapan) dan
+diperiksa visual.
 
 `docs/phase2/tester/` berisi render `ui.Tester` (960 × 680 atau 600 × 520,
 skala 1) dengan data tiruan, untuk keadaan yang sulit ditangkap di jaringan
 nyata: memuat, tempel massal dengan baris bermasalah, antrean campuran
 (mengunduh, menunggu yt-dlp, gagal `source_refused`, selesai, total tak
-diketahui), tata letak sempit, dialog tutup, terang dan gelap.
+diketahui), tata letak sempit, dialog tutup, terang dan gelap, dan
+persetujuan video tanpa suara (`46-tanpa-suara-terang`).
 
 ## 7. Benchmark
+
+Angka final Revisi 1 ada di §0.4–§0.5. Bagian ini menyimpan pengukuran
+sebelum Revisi 1 sebagai riwayat.
 
 Mesin: Windows 11 Pro 10.0.26300, Intel Core i3-1215U (6 inti, 8 utas),
 RAM 19,7 GB, Intel UHD Graphics + NVIDIA GeForce MX550, skema daya Balanced,
@@ -279,8 +467,9 @@ pengaturan terpisah lewat `KEEPIN_DATA_DIR`. Skrip ukur ada di luar repo.
 
 | Artefak | Byte | Catatan |
 | --- | --- | --- |
-| `Keepin.exe` | 17.926.656 | Engine + MyGo + Figtree tiga ketebalan; acuan Codex 16.483.328 byte sebelum layar dan font |
-| `keepin-engine.exe` | 8.920.576 | Alat uji Phase 1; ukuran sama dengan Phase 1 |
+| `Keepin.exe` (Revisi 1, `2b247a6`) | 17.970.688 | Engine + MyGo + Figtree tiga ketebalan |
+| `Keepin.exe` (sebelum Revisi 1, `975d2a8`) | 17.926.656 | Acuan Codex 16.483.328 byte sebelum layar dan font |
+| `keepin-engine.exe` (Revisi 1) | 8.925.696 | Bertambah karena perubahan transfer PR #3 |
 
 ### 7.2 Startup interaktif
 
@@ -352,19 +541,22 @@ pohon UIA): puncak 75,1 MB pada unduhan 34 dtk, 113,0 MB pada unduhan
 | `3db3444` | Segmen terpilih nyaris tak terlihat (putih di atas putih) | Pola SegmentedControl Astryx; pasangan kontras baru |
 | `3a5dc7d` | Tombol format tetap "Masuk antrean" setelah selesai | Label mengikuti pekerjaan yang belum selesai; uji gagal pada kode lama |
 | `87c91d2` | Banner galat (peran alert) tanpa nama di UIA saat `source_refused` | Alert dinamai pesannya; `TestLookupError` gagal pada kode lama |
+| `2b247a6` | Jendela sempit: memilih baris bawah menggulir dropdown dan Unduh keluar layar | Bagian kualitas dipindah ke luar area gulir |
+| `a82730c` | Item yang menunggu keputusan tidak tampil di ringkasan antrean | Ringkasan menampilkan item Perlu tindakan lebih dahulu; `TestSilentConsentThroughUI` |
 
 ## 9. Uji otomatis
 
 - `go vet ./...`, gofmt bersih, `go test -count=1 ./...` lulus.
-  Di `internal/...`: 117 fungsi uji lulus, 1 dilewati (render gelap hanya
-  dengan `KEEPIN_SHOTS`).
+  Di `internal/...`: 128 fungsi uji lulus, 1 dilewati (render gelap hanya
+  dengan `KEEPIN_SHOTS`). Tes Codex `TestAudit*` lulus 3/3.
 - `internal/ui`: 22 uji termasuk alur satu tautan (klik dan keyboard), Esc,
   galat, tempel massal, antrean dan ringkasan, pengumuman, pengaturan dan
   bahasa, tata letak sempit, dialog tutup, pohon aksesibilitas, kontras,
   Tab, tampilan bilah judul, dan U22 (ID/EN), batas di atas semua format,
   kualitas per item antrean.
-- `internal/jobs` 11 (termasuk U23), `internal/planner` 8 (termasuk kelas
-  dinamis), `internal/settings` 7, `internal/link` 7, `internal/i18n` 2.
+- `internal/ui` kini 27 fungsi uji (termasuk P2-01, P2-02 dan tes review
+  Codex), `internal/jobs` 14 (termasuk U23 dan P2-02), `internal/planner` 8,
+  `internal/settings` 7, `internal/link` 7, `internal/i18n` 2.
 - Android ARM64: build dan vet core lulus; `internal/ui` dikecualikan (cgo).
 
 ## 10. Belum diuji atau belum terukur
@@ -377,6 +569,8 @@ pohon UIA): puncak 75,1 MB pada unduhan 34 dtk, 113,0 MB pada unduhan
 | Buka folder memilih berkas di Explorer | Jendela Explorer folder tujuan terbuka 1,65 dtk setelah tombol (UIA); berkas yang terpilih tidak dapat dibaca lewat UIA | Periksa visual manual |
 | Installer < 15 MB | Phase 5 | — |
 | Cold start setelah reboot | Tidak dilakukan reboot | Ukur di mesin acuan Codex |
+| P2-02 dengan video YouTube nyata tanpa suara | Tidak ada sumber nyata yang pasti | Uji dengan tautan pilihan pemilik/Codex |
+| Mekanisme Windows di balik RAM peluncuran pertama | Butuh WPR/VMMap | Phase 5 bersama installer (§0.4) |
 
 Catatan Phase 1 (diterima bersyarat) yang masih terbuka dan tidak disentuh
 Phase 2: uji galeri Android, pemutaran AV1/WebM, sinkron A/V perseptual.
@@ -393,13 +587,14 @@ Phase 2: uji galeri Android, pemutaran AV1/WebM, sinkron A/V perseptual.
 - Belum ada notifikasi Windows dan ikon baki (di luar cakupan Phase 2).
 - Jaringan saat uji berubah-ubah (±100 KB/dtk sampai ±4,3 MB/dtk); angka
   waktu unduh tidak mewakili kecepatan engine.
+- Peluncuran pertama dari folder baru: WS-Private ±84 MB (> 70 MB), lalu
+  ±47 MB (§0.4). Startup P95 > 1 dtk saat sistem sibuk (§0.5).
 - Sesi YouTube sering menolak selama uji (`source_refused`, sesuai catatan
   Phase 1); "Coba lagi" di proses yang sama tetap ditolak karena visitor
   tidak dirotasi (kebijakan). Keputusan tingkat keberhasilan ada pada
   pemilik/Codex untuk Phase 3.
-- Dropdown kualitas dan tombol baris yang sesuai sama-sama ditonjolkan
-  (PRD 5.3 meminta tombol baris pilihan ditonjolkan); dua aksi untuk format
-  yang sama, dengan nama aksesibel berbeda.
+- Bagian kualitas di luar area gulir mengambil tinggi di jendela sempit
+  (600 × 520 DIP): daftar format tetap dapat digulir.
 - Ukuran sampel RAM saat unduh dipengaruhi pembacaan UIA bila skrip menelusuri
   pohon; angka §7.4 diambil tanpa penelusuran.
 
@@ -448,11 +643,25 @@ cc144eb fix(ui): give the title bar the theme setting
 ```
 
 PR: https://github.com/fraxzu/keepin-desktop/pull/4 (commit dokumen
-`eb74a4a`, `c5cbc6a`, `91b9ec1` menyusul daftar di atas).
+`eb74a4a`, `c5cbc6a`, `91b9ec1`, `5d66eaf` menyusul daftar di atas).
 
-`scripts/build.ps1` di branch ini berbeda dari versi PR #3
-(`fix/phase1-followups`); konflik kecil diperkirakan saat keduanya
-digabung.
+Revisi 1 (termasuk isi PR #3 yang masuk lewat penggabungan `main`):
+
+```text
+c067299 test(transfer): reproduce range answers that do not end cleanly
+808d0c7 fix(transfer): require range answers to end cleanly and roll back otherwise
+0bf669c docs: state the scope of the Phase 1 reliability figures
+8244139 build: print the embedded commit and warn about modified-tree builds
+6f51443 fix: merge Phase 1 review R2 follow-ups (#3)
+f4bc26e docs(prd): update the PRD to v1.3
+d126361 chore: merge main (Phase 1 follow-ups, #3) into Phase 2
+70ba060 fix(jobs): ask before saving a video without sound (review P2-02)
+a82730c fix(ui): one Download for the chosen format, in step with the tab (review P2-01, P2-02)
+2b247a6 fix(ui): keep the quality and Download in view while formats scroll
+```
+
+Konflik `scripts/build.ps1` dengan PR #3 sudah diselesaikan di
+`d126361` (§0.1).
 
 ## 14. Catatan proses
 
