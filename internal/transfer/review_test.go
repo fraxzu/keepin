@@ -248,6 +248,83 @@ func TestFetchRejectsContradictoryLength(t *testing.T) {
 	}
 }
 
+// TestRangeEndRollsBack: a range whose answer does not end cleanly is
+// taken back whole: the file and the progress return to its start, and a
+// download whose ranges never end cleanly fails without reporting success.
+func TestRangeEndRollsBack(t *testing.T) {
+	data := testData(3000)
+	cuts := 0
+	srv := rangeServer(t, data, func(w http.ResponseWriter, r *http.Request, a, b int64) bool {
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/3000", a, b))
+		w.WriteHeader(206)
+		w.(http.Flusher).Flush()
+		w.Write(data[a : b+1])
+		if a == 1000 && cuts < 1 {
+			cuts++
+			w.(http.Flusher).Flush()
+			panic(http.ErrAbortHandler) // the final chunk never comes
+		}
+		return true
+	})
+	var progress int64
+	f := tempFile(t)
+	n, err := newDL(srv).Fetch(context.Background(), Source{URL: srv.URL, Size: 3000}, f, 0, func(k int64) { progress += k }, nil)
+	if err != nil || n != 3000 || progress != 3000 || !bytes.Equal(readAll(t, f), data) {
+		t.Fatalf("Fetch = %d, %v; progress %d", n, err, progress)
+	}
+
+	// Never ending cleanly: the retries run out, nothing counts as done.
+	never := rangeServer(t, data, func(w http.ResponseWriter, r *http.Request, a, b int64) bool {
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/3000", a, b))
+		w.WriteHeader(206)
+		w.(http.Flusher).Flush()
+		w.Write(data[a : b+1])
+		w.(http.Flusher).Flush()
+		panic(http.ErrAbortHandler)
+	})
+	progress = 0
+	f2 := tempFile(t)
+	n, err = newDL(never).Fetch(context.Background(), Source{URL: never.URL, Size: 3000}, f2, 0, func(k int64) { progress += k }, nil)
+	if apperr.CodeOf(err) != apperr.Offline || n != 0 || progress != 0 || len(readAll(t, f2)) != 0 {
+		t.Fatalf("never-ending answers: n=%d err=%v progress=%d file=%d", n, err, progress, len(readAll(t, f2)))
+	}
+}
+
+// TestRangeEndWaitIsBounded: an answer whose bytes all came but whose end
+// never comes is given up after EndWait, and a cancellation meanwhile is
+// reported as such.
+func TestRangeEndWaitIsBounded(t *testing.T) {
+	data := testData(8)
+	release := make(chan struct{})
+	defer close(release)
+	srv := rangeServer(t, data, func(w http.ResponseWriter, r *http.Request, a, b int64) bool {
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/8", a, b))
+		w.WriteHeader(206)
+		w.(http.Flusher).Flush()
+		w.Write(data[a : b+1])
+		w.(http.Flusher).Flush()
+		select { // hold the answer open, without its final chunk
+		case <-release:
+		case <-r.Context().Done():
+		}
+		return true
+	})
+	d := newDL(srv)
+	d.EndWait = 50 * time.Millisecond
+	f := tempFile(t)
+	start := time.Now()
+	n, err := d.Fetch(context.Background(), Source{URL: srv.URL, Size: 8}, f, 0, nil, nil)
+	if apperr.CodeOf(err) != apperr.Offline || n != 0 || time.Since(start) > 5*time.Second {
+		t.Fatalf("held answer: n=%d err=%v after %v", n, err, time.Since(start))
+	}
+	d.EndWait = time.Minute
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := d.Fetch(ctx, Source{URL: srv.URL, Size: 8}, tempFile(t), 0, nil, nil); apperr.CodeOf(err) != apperr.Canceled && !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("canceled while waiting for the end: %v", err)
+	}
+}
+
 // TestRetryAfterNotShortened (review FIX 4): a server's Retry-After is never
 // shortened. A wait longer than the downloader waits in place goes back
 // to the caller whole, as rate_limited.
