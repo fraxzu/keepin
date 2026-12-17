@@ -109,6 +109,8 @@ func CodecName(codec string) string {
 		return "AAC"
 	case codec == "mp4a.40.5":
 		return "HE-AAC"
+	case codec == "mp4a.40.29":
+		return "HE-AACv2"
 	case codec == "opus":
 		return "Opus"
 	}
@@ -130,10 +132,14 @@ func videoRank(codec string) int {
 	return 0
 }
 
-// isAACLC tells AAC-LC in MP4, which the MP4 and M4A outputs carry.
-func isAACLC(s *platform.Stream) bool {
-	return s.Container == "mp4" && s.AudioCodec == "mp4a.40.2"
+// isAAC tells AAC in MP4, which the MP4 and M4A outputs carry: AAC-LC,
+// and HE-AAC v1 and v2 (Facebook's files), which every player of AAC
+// plays and the native mux copies unchanged.
+func isAAC(s *platform.Stream) bool {
+	return s.Container == "mp4" && aacCodec(s.AudioCodec)
 }
+
+func aacCodec(c string) bool { return c == "mp4a.40.2" || c == "mp4a.40.5" || c == "mp4a.40.29" }
 
 func isOpusWebM(s *platform.Stream) bool {
 	return s.Container == "webm" && s.AudioCodec == "opus" && !s.HasVideo()
@@ -142,7 +148,7 @@ func isOpusWebM(s *platform.Stream) bool {
 // Options lists the options of a media: one video option per quality
 // class, highest first, then the audio options.
 func Options(m *platform.Media) []Option {
-	audio := bestAudio(m.Streams, isAACLC)
+	audio := bestAudio(m.Streams, isAAC)
 	var opts []Option
 	byClass := map[int]Option{}
 	consider := func(o Option) {
@@ -162,7 +168,7 @@ func Options(m *platform.Media) []Option {
 		}
 		switch {
 		case s.HasAudio():
-			if s.AudioCodec != "mp4a.40.2" {
+			if !aacCodec(s.AudioCodec) {
 				continue
 			}
 			o.Muxed = true
@@ -229,13 +235,13 @@ func Options(m *platform.Media) []Option {
 	return opts
 }
 
-// smallestMuxed returns the smallest single file holding H.264 video and
-// AAC-LC sound, to take its sound from.
+// smallestMuxed returns the smallest single file holding video and AAC
+// sound, to take its sound from.
 func smallestMuxed(streams []platform.Stream) *platform.Stream {
 	var best *platform.Stream
 	for i := range streams {
 		s := &streams[i]
-		if !s.HasVideo() || s.Container != "mp4" || s.AudioCodec != "mp4a.40.2" || videoRank(s.VideoCodec) == 0 {
+		if !s.HasVideo() || s.Container != "mp4" || !aacCodec(s.AudioCodec) || videoRank(s.VideoCodec) == 0 {
 			continue
 		}
 		if best == nil || weight(s) < weight(best) {

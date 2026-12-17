@@ -439,6 +439,9 @@ func (e *Engine) download(ctx context.Context, job Job, work string, rep *report
 	validators := make([]transfer.Validators, len(streams))
 	refreshes := 0
 	for i, s := range streams {
+		if s.Fetcher == ytdlp.Route {
+			continue // yt-dlp transfers it and checks it itself
+		}
 		src := transfer.Source{URL: s.URL, Header: s.Header, Size: s.Size, Identity: s.Identity}
 		v, err := e.Downloader.Check(ctx, src)
 		if errors.Is(err, transfer.ErrRefused) {
@@ -471,6 +474,22 @@ func (e *Engine) download(ctx context.Context, job Job, work string, rep *report
 	for i, s := range streams {
 		paths[i] = filepath.Join(work, fmt.Sprintf("src%d.%s", i, s.Container))
 		wg.Add(1)
+		if s.Fetcher == ytdlp.Route {
+			go func() {
+				defer wg.Done()
+				errs[i] = e.fetchWithYtDlp(ctx, job.Media, s, paths[i], func(k int64) {
+					mu.Lock()
+					done += k
+					d := done
+					mu.Unlock()
+					rep.update(StageDownloading, d, total)
+				})
+				if errs[i] != nil {
+					cancel()
+				}
+			}()
+			continue
+		}
 		go func() {
 			defer wg.Done()
 			f, err := os.OpenFile(paths[i], os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o644)

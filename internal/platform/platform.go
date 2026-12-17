@@ -81,6 +81,10 @@ type Stream struct {
 	Identity string
 	// Fragmented tells that the source is a fragmented MP4 (DASH).
 	Fragmented bool
+	// Fetcher is who transfers the stream: "" for Keepin's own transfer,
+	// "yt-dlp" where only yt-dlp's client is served (TikTok's media
+	// servers refuse other clients' connections).
+	Fetcher string
 }
 
 // HasVideo reports whether the stream carries video.

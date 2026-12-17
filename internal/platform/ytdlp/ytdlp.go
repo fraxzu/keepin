@@ -381,6 +381,12 @@ func stream(f format, p link.Platform, mediaDur time.Duration) (platform.Stream,
 		Size: f.Filesize, AudioChannels: f.AudioChans, SampleRate: f.ASR,
 		Header: header(f), Duration: mediaDur, AudioOriginal: true,
 	}
+	if p == link.TikTok {
+		// TikTok's media servers answer 403 to every client but yt-dlp's
+		// own, whatever the headers and cookies (Phase 3 tests): yt-dlp
+		// transfers the chosen format itself.
+		s.Fetcher = Route
+	}
 	if f.TBR > 0 {
 		s.Bitrate = int64(f.TBR * 1000)
 	} else if f.Approx > 0 && mediaDur > 0 {
@@ -562,4 +568,70 @@ func cookieHeader(s, host string) string {
 		}
 	}
 	return strings.Join(out, "; ")
+}
+
+// Download has yt-dlp transfer one format of the page to dst, alone: no
+// merging, no fixup, and an FFmpeg location that does not exist, so it
+// never runs FFmpeg (PRD 7.2). progress receives the bytes so far and the
+// total, 0 while unknown. yt-dlp reads the page again, so the format's
+// temporary address and cookies never leave its process.
+func (c *Client) Download(ctx context.Context, page, formatID, dst string, progress func(done, total int64)) error {
+	yt, err := c.Tools.Acquire(components.YtDlp)
+	if err != nil {
+		return err
+	}
+	defer yt.Release()
+	args := []string{"--ignore-config", "--no-plugin-dirs", "--no-js-runtimes", "--no-cache-dir", "--no-playlist",
+		"--socket-timeout", "30", "--retries", "2", "--fragment-retries", "2",
+		"--fixup", "never", "--ffmpeg-location", dst + ".no-ffmpeg",
+		"--no-mtime", "--no-continue", "--no-part", "--no-overwrites",
+		"--newline", "--quiet", "--progress", "--progress-template",
+		"download:KEEPIN %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s",
+		"-f", formatID, "-o", dst, "--", page}
+	stderr := &tool.Limited{Max: maxStderr}
+	out := &progressLines{fn: progress}
+	err = c.Runner.Run(ctx, tool.Command{Path: yt.Exe, Args: args, Env: []string{"DENO_NO_UPDATE_CHECK=1"}, Stdout: out, Stderr: stderr})
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		var exit *tool.ExitError
+		if errors.As(err, &exit) {
+			if regexp.MustCompile(`(?i)Requested format is not available`).Match(stderr.Bytes()) {
+				return apperr.New(apperr.RestartNeeded, "the format is no longer offered")
+			}
+			return classify(stderr.Bytes())
+		}
+		return apperr.Wrap(apperr.Internal, err, "starting yt-dlp")
+	}
+	return nil
+}
+
+// progressLines reads "KEEPIN <done> <total> <estimate>" lines.
+type progressLines struct {
+	fn   func(done, total int64)
+	line []byte
+}
+
+func (p *progressLines) Write(b []byte) (int, error) {
+	for _, ch := range b {
+		if ch != '\n' && ch != '\r' {
+			if len(p.line) < 256 {
+				p.line = append(p.line, ch)
+			}
+			continue
+		}
+		f := strings.Fields(string(p.line))
+		p.line = p.line[:0]
+		if len(f) < 3 || f[0] != "KEEPIN" || p.fn == nil {
+			continue
+		}
+		done, err := strconv.ParseInt(f[1], 10, 64)
+		if err != nil {
+			continue
+		}
+		total, _ := strconv.ParseInt(f[2], 10, 64)
+		p.fn(done, max(total, 0))
+	}
+	return len(b), nil
 }

@@ -185,3 +185,33 @@ func (e *Engine) ytdlpRefresher(m *platform.Media, s platform.Stream) transfer.R
 		return transfer.Source{}, apperr.New(apperr.RestartNeeded, "the format is no longer offered")
 	}
 }
+
+// fetchWithYtDlp has yt-dlp transfer a stream that only its client is
+// served (platform.Stream.Fetcher). progress receives byte increments. The
+// file must have the size the platform stated, when it stated one.
+func (e *Engine) fetchWithYtDlp(ctx context.Context, m *platform.Media, s platform.Stream, dst string, progress func(int64)) error {
+	if e.YtDlp == nil {
+		return apperr.NeedTool(string(components.YtDlp), "the stream is transferred by yt-dlp")
+	}
+	var last int64
+	err := e.YtDlp.Download(ctx, m.PageURL, s.ID, dst, func(done, total int64) {
+		if done > last {
+			progress(done - last)
+			last = done
+		}
+	})
+	if err != nil {
+		return err
+	}
+	st, err := os.Stat(dst)
+	if err != nil {
+		return apperr.Wrap(apperr.MediaInvalid, err, "yt-dlp wrote no file")
+	}
+	if st.Size() > last {
+		progress(st.Size() - last)
+	}
+	if s.Size > 0 && st.Size() != s.Size {
+		return apperr.New(apperr.RestartNeeded, "yt-dlp wrote %d of %d bytes", st.Size(), s.Size)
+	}
+	return nil
+}

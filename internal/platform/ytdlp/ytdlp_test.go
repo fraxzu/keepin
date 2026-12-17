@@ -312,3 +312,58 @@ func TestCookieHeader(t *testing.T) {
 		}
 	}
 }
+
+// TestDownloadOneFormatAlone: yt-dlp transfers TikTok's chosen format by
+// itself, never merging, fixing up or running FFmpeg (PRD 7.2).
+func TestDownloadOneFormatAlone(t *testing.T) {
+	r := &dlRunner{}
+	c := client(&fakeRunner{}, nil, components.YtDlp)
+	c.Runner = r
+	var got [][2]int64
+	err := c.Download(context.Background(), "https://www.tiktok.com/@a/video/1", "h264_540p-0", `C:\job\.keepin-1\src0.mp4`,
+		func(done, total int64) { got = append(got, [2]int64{done, total}) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := strings.Join(r.args, " ")
+	for _, want := range []string{"--fixup never", `--ffmpeg-location C:\job\.keepin-1\src0.mp4.no-ffmpeg`, "-f h264_540p-0",
+		`-o C:\job\.keepin-1\src0.mp4`, "--no-playlist", "--ignore-config", "--no-plugin-dirs", "--no-js-runtimes", "--no-part", "-- https://www.tiktok.com/@a/video/1"} {
+		if !strings.Contains(args, want) {
+			t.Errorf("args lack %q: %s", want, args)
+		}
+	}
+	for _, bad := range []string{"--merge-output-format", "--remux-video", "--recode-video", "-x", "--extract-audio", "--embed"} {
+		if slices.Contains(r.args, bad) {
+			t.Errorf("args hold %s", bad)
+		}
+	}
+	if len(got) != 2 || got[1] != [2]int64{1000, 1000} || got[0] != [2]int64{400, 0} {
+		t.Errorf("progress = %v", got)
+	}
+	r.stderr, r.code = "ERROR: [TikTok] 1: Requested format is not available. Use --list-formats\n", 1
+	if err := c.Download(context.Background(), "https://www.tiktok.com/@a/video/1", "x", `C:\d\x.mp4`, nil); !apperr.Is(err, apperr.RestartNeeded) {
+		t.Errorf("format gone: %v", err)
+	}
+	// The TikTok stream is marked for yt-dlp's transfer.
+	tt := &fakeRunner{json: map[string]string{"https://www.tiktok.com/@someone/video/7059698374567611694": tiktokJSON}}
+	m, _ := client(tt, nil, components.YtDlp).Fetch(context.Background(), parse(t, "https://www.tiktok.com/@someone/video/7059698374567611694"))
+	if m.Streams[0].Fetcher != Route {
+		t.Errorf("TikTok fetcher = %q", m.Streams[0].Fetcher)
+	}
+}
+
+type dlRunner struct {
+	args   []string
+	stderr string
+	code   int
+}
+
+func (r *dlRunner) Run(ctx context.Context, c tool.Command) error {
+	r.args = c.Args
+	fmt.Fprint(c.Stdout, "KEEPIN 400 NA 1000\r\nnoise\nKEEPIN 1000 1000 NA\n")
+	fmt.Fprint(c.Stderr, r.stderr)
+	if r.code != 0 {
+		return &tool.ExitError{Code: r.code}
+	}
+	return nil
+}

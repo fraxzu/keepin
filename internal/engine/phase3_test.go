@@ -3,7 +3,9 @@ package engine
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -48,6 +50,9 @@ type fakeTools struct {
 	ffHold      chan struct{}
 	ffSawVideo  bool
 	ffInputKind string
+	// client fetches a format when yt-dlp is asked to download it.
+	client  *http.Client
+	ytFetch int
 }
 
 func (f *fakeTools) Run(ctx context.Context, c tool.Command) error {
@@ -57,6 +62,9 @@ func (f *fakeTools) Run(ctx context.Context, c tool.Command) error {
 		f.ytRuns++
 		out := f.ytdlp[c.Args[len(c.Args)-1]]
 		f.mu.Unlock()
+		if i := slices.Index(c.Args, "-o"); i >= 0 {
+			return f.download(ctx, out, c.Args[slices.Index(c.Args, "-f")+1], c.Args[i+1], c.Stdout)
+		}
 		fmt.Fprint(c.Stdout, out)
 		return nil
 	case "ffmpeg.exe":
@@ -89,6 +97,43 @@ func (f *fakeTools) Run(ctx context.Context, c tool.Command) error {
 		return os.WriteFile(out, mp3Frames(dur), 0o644)
 	}
 	return fmt.Errorf("unexpected tool %s", c.Path)
+}
+
+// download plays yt-dlp transferring one format: it never merges, fixes
+// up or runs FFmpeg, as Keepin's arguments require.
+func (f *fakeTools) download(ctx context.Context, js, id, dst string, stdout io.Writer) error {
+	f.mu.Lock()
+	f.ytFetch++
+	f.mu.Unlock()
+	var info struct {
+		Formats []struct {
+			ID  string `json:"format_id"`
+			URL string `json:"url"`
+		} `json:"formats"`
+	}
+	if err := json.Unmarshal([]byte(js), &info); err != nil {
+		return err
+	}
+	for _, fm := range info.Formats {
+		if fm.ID != id {
+			continue
+		}
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, fm.URL, nil)
+		res, err := f.client.Do(req)
+		if err != nil {
+			return err
+		}
+		defer res.Body.Close()
+		out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if err != nil {
+			return err
+		}
+		defer out.Close()
+		n, err := io.Copy(out, res.Body)
+		fmt.Fprintf(stdout, "KEEPIN %d %d NA\n", n, n)
+		return err
+	}
+	return &tool.ExitError{Code: 1}
 }
 
 // mp3Frames writes MPEG-1 Layer III frames (44.1 kHz) lasting about d.
@@ -149,6 +194,7 @@ func ytdlpEngine(t *testing.T, ft *fakeTools, cdn *httptest.Server, installed to
 	e.Runner = ft
 	e.Tools = installed
 	e.YtDlp = &ytdlp.Client{Runner: ft, Tools: installed, HTTP: cdn.Client()}
+	ft.client = cdn.Client()
 	return e
 }
 
@@ -182,6 +228,10 @@ func TestTikTokThroughYtDlp(t *testing.T) {
 	}
 	if ft.ffRuns != 0 {
 		t.Errorf("FFmpeg ran %d times for MP4 and M4A", ft.ffRuns)
+	}
+	// TikTok's media are transferred by yt-dlp, one format per run.
+	if ft.ytFetch != 2 {
+		t.Errorf("yt-dlp transfers = %d, want 2", ft.ytFetch)
 	}
 }
 
