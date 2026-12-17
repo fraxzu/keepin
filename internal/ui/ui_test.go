@@ -577,3 +577,25 @@ func TestKeyboardTraversal(t *testing.T) {
 	h.tt.Key(ui.Cmd, ui.KeyL)
 	h.until("link field", func() bool { return h.tt.Focused("Tempel tautan") && h.tt.HasText("Unduh dari tautan") })
 }
+
+// TestSingleLinkByKeyboard: the whole single-link flow with the keyboard
+// alone (PRD 13, Phase 2): Ctrl+V pastes and searches, Tab reaches the
+// preferred format's button, Enter downloads.
+func TestSingleLinkByKeyboard(t *testing.T) {
+	h := newHarness(t, 960, 680, false, settings.Defaults())
+	h.tt.SetClipboard(bunnyURL)
+	h.tt.Key(ui.Cmd, ui.KeyV) // the link field has the focus from the start
+	h.until("result", func() bool { return h.tt.HasText("1920 × 1080") })
+	const want = "Unduh 1920 × 1080 H.264"
+	for i := 0; i < 30 && !h.tt.Focused(want); i++ {
+		h.tt.Key(0, ui.KeyTab)
+	}
+	if !h.tt.Focused(want) {
+		t.Fatalf("Tab never reaches %q", want)
+	}
+	h.tt.Key(0, ui.KeyEnter)
+	h.until("queued", func() bool { return len(h.jobs.added) == 1 })
+	if h.jobs.added[0] != "v1080-h264" {
+		t.Fatalf("queued %v", h.jobs.added)
+	}
+}
