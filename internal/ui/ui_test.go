@@ -265,6 +265,13 @@ func TestSingleLinkFlow(t *testing.T) {
 	if len(h.jobs.added) != 1 {
 		t.Fatalf("double press queued %v", h.jobs.added)
 	}
+	// The row says it is queued while the job runs, and offers the
+	// download again once it is done (seen on the real window).
+	h.until("queued label", func() bool { return h.tt.HasText("Masuk antrean") })
+	done := h.jobs.Snapshot()
+	done[0].State, done[0].Path = jobs.Done, `C:\x\Big Buck Bunny.mp4`
+	h.jobs.set(done)
+	h.until("label back", func() bool { return !h.tt.HasText("Masuk antrean") })
 	// Audio tab by the arrow key.
 	h.tt.Focus("Video")
 	h.tt.Key(0, ui.KeyRight)

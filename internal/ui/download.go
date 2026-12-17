@@ -357,7 +357,7 @@ func formatRows(m *Model, compact func() bool) {
 				}
 				name := primary(o)
 				button(kindBtn, iconDownload, func() string {
-					if m.queued.Get() == o.ID {
+					if m.inQueue(o) {
 						return i18n.T(m.lang.Get(), "format.queued")
 					}
 					return i18n.T(m.lang.Get(), "format.download")

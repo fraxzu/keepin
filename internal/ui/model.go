@@ -123,7 +123,6 @@ type Model struct {
 	jobs     *ui.Signal[[]jobs.Job]
 	filter   *ui.Signal[int]
 	askClose *ui.Signal[bool]
-	queued   *ui.Signal[string] // option IDs just queued, for "Queued"
 
 	inputEl  ui.Element
 	hasInput bool
@@ -158,7 +157,6 @@ func newModel(d Deps) *Model {
 		jobs:      ui.NewSignalFunc([]jobs.Job(nil), nil),
 		filter:    ui.NewSignal(0),
 		askClose:  ui.NewSignal(false),
-		queued:    ui.NewSignal(""),
 		known:     map[int]jobs.State{},
 	}
 	if d.LoadErr != nil {
@@ -268,7 +266,6 @@ func (m *Model) search() {
 	m.result.Set(nil)
 	m.thumb.Set(nil)
 	m.thumbErr.Set(false)
-	m.queued.Set("")
 	c := m.ctx
 	go func() {
 		lk, err := m.d.Looker.Lookup(ctx, text)
@@ -363,13 +360,28 @@ func (m *Model) download(opt planner.Option) {
 		return
 	}
 	j, err := m.d.Jobs.AddChosen(lk.Media, opt, m.dirNow())
-	m.queued.Set(opt.ID)
 	if err == nil {
 		m.ctx.Announce(m.now("announce.start", j.Title))
 	}
 	if m.hasInput {
 		m.inputEl.Focus()
 	}
+}
+
+// inQueue reports whether an unfinished job saves option opt of the media
+// on screen: its button then says so, and says "Download" again once the
+// job ends.
+func (m *Model) inQueue(opt planner.Option) bool {
+	lk := m.result.Get()
+	if lk == nil {
+		return false
+	}
+	for _, j := range m.jobs.Get() {
+		if j.MediaID == lk.Media.ID && j.OptionID == opt.ID && !j.State.Finished() {
+			return true
+		}
+	}
+	return false
 }
 
 // jobsChanged takes a snapshot of the jobs, and announces each job's
