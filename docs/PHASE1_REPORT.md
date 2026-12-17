@@ -1,5 +1,7 @@
 # Laporan serah terima Phase 1 — Keepin Desktop (Revisi 2)
 
+> **Status (17 Desember 2026):** Revisi 2 lolos review GPT Codex pada `c84fe8e` dan digabung ke `main` (`62c6ebf`). Pemilik menerima Phase 1 **secara bersyarat**. Pekerjaan tertunda yang wajib: uji galeri Android di perangkat nyata (`fixture30-r2.mp4` vertikal dan `fixture240-r2.mp4` horizontal dari paket Codex), pemutaran AV1/WebM, dan sinkronisasi perseptual. Catatan non-blocking review R2 ditangani terpisah di branch `fix/phase1-followups`.
+
 ```text
 Keepin Desktop · Phase 1 · Revisi 2 (0.1.0-phase1) · 17 Desember 2026 · acuan PRD v1.2
 Keputusan        Diajukan untuk independent review GPT Codex (keputusan lulus ada pada pemilik)
@@ -44,7 +46,7 @@ Paket `keepin-review-r1.zip` dibaca dan diekstrak di luar proyek. Kedua masalah 
 | `fixture30` (vertikal 90×160) | 29,92 dtk (748 frame tampil) | **30,000 dtk**, 750 sampel | 30 dtk |
 | `fixture240` | 239,92 dtk (5998 frame tampil) | **240,000 dtk**, 6000 sampel | 240 dtk; putar dan seek ke 120 dtk dan 235 dtk lulus |
 
-Hanya `one-b2` dan `one-b0` (±10 KB, sintetis) yang masuk repositori sebagai `internal/media/mp4mux/testdata`, dengan README asal-usul dan SHA-256. Fixture 30 dan 240 detik tetap di luar repositori. Jumlah frame yang tampil **belum dihitung ulang dengan decoder** di sisi Opus (PyAV tidak dipasang); `scripts/frames.py` milik Codex dapat menjalankannya.
+Hanya `one-b2` dan `one-b0` (±10 KB, sintetis) yang masuk repositori sebagai `internal/media/mp4mux/testdata`, dengan README asal-usul dan SHA-256. Fixture 30 dan 240 detik tetap di luar repositori. Jumlah frame yang tampil **belum dihitung ulang dengan decoder** di sisi Opus (PyAV tidak dipasang). Review Codex atas `c84fe8e` kemudian memverifikasinya dengan PyAV: 25/25, 750/750, dan 6000/6000 frame, dengan piksel, PCM, dan timestamp identik dengan sumber.
 
 **Dampak pada YouTube nyata.** Fix ini mengembalikan **satu frame terakhir** pada setiap video H.264 yang diuji:
 
@@ -249,14 +251,14 @@ RAM idle engine kecil karena Windows memangkas working set proses tersembunyi ya
 
 ## 10. Keterbatasan yang diketahui
 
-1. **Penolakan sesi oleh YouTube** (§11): 30% pada uji keandalan.
+1. **Penolakan sesi oleh YouTube** (§11): 12 dari 40 pengulangan (30%) pada uji keandalan.
 2. **Tidak ada format satu berkas dari klien visionOS.** Jalur itu diuji dengan fixture sintetis (termasuk kasus review).
 3. VP9 tidak ditawarkan; AV1 MP4 hanya di atas kelas H.264 tertinggi.
 4. Timescale film 1000 (pembulatan edit ±0,5 ms).
 5. Kelas sinemaskop: 1920×804 masuk kelas 804, sesuai aturan sisi pendek PRD. Label UI diputuskan di Phase 2.
 6. **PRD 8.2 butir 4** ("jangan membuang berkas parsial sebelum keputusan pengguna") belum dipenuhi. Pekerjaan gagal di Phase 1 menghapus folder kerjanya, karena antrean, persistensi, dan **Unduh dari awal** baru ada di Phase 4.
 7. Belum ada log berkas. Diagnostik hanya `KEEPIN_TRACE=1` (stderr), yang memuat `lastModified` sumber tetapi tidak memuat URL atau token.
-8. Uji nyata terbatas pada 3 video dan 30 repetisi keandalan, belum setara uji beta PRD.
+8. Uji nyata terbatas pada 3 video dan 40 repetisi keandalan (4 seri × 10, satu URL yang sama), belum setara uji beta PRD.
 
 ## 11. Penolakan sesi YouTube (diperbarui)
 
@@ -267,7 +269,7 @@ RAM idle engine kecil karena Windows memangkas working set proses tersembunyi ya
 2. Pembaruan URL sekali (kasus kedaluwarsa, PRD 8.2).
 3. Bila tetap ditolak: **`source_refused`, berhenti, tanpa tanda cadangan, tanpa rotasi visitor ID**, dan 0 byte media.
 
-Keberhasilan jalur utama pada uji keandalan adalah 21/30. Untuk target ≥ 90% per platform, keputusan berikut ada pada pemilik dan Codex: apakah penolakan eksplisit seperti ini tetap tanpa cadangan (seperti sekarang), atau diperlakukan lain di Phase 3. Tidak ada perubahan perilaku tanpa persetujuan.
+Keberhasilan jalur utama pada uji keandalan adalah **28/40 (70%)**: empat seri × 10 unduhan M4A berulang dari **satu URL yang sama** (Agent 327), masing-masing pada build serah terima awal, build antara, Revisi 1, dan Revisi 2, dengan proses baru (sesi baru) setiap kali. Angka ini mengukur seberapa sering sesi ditolak untuk satu video, **bukan** tingkat keberhasilan pada kumpulan URL yang berbeda-beda; uji beta PRD (≥ 10 contoh per platform) belum dilakukan. Untuk target ≥ 90% per platform, keputusan berikut ada pada pemilik dan Codex: apakah penolakan eksplisit seperti ini tetap tanpa cadangan (seperti sekarang), atau diperlakukan lain di Phase 3. Tidak ada perubahan perilaku tanpa persetujuan.
 
 ## 12. Belum berhasil atau belum dapat diuji
 
