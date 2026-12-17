@@ -4,7 +4,9 @@ package hostfs
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"syscall"
 
 	"golang.org/x/sys/windows"
 )
@@ -61,4 +63,31 @@ func Replace(src, dst string) error {
 		return err
 	}
 	return windows.MoveFileEx(from, to, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
+}
+
+// DataDir returns %LOCALAPPDATA%\Keepin, where settings and, from Phase 4,
+// the queue and history live (PRD 10.1), never beside the EXE.
+func DataDir() (string, error) {
+	p, err := windows.KnownFolderPath(windows.FOLDERID_LocalAppData, 0)
+	if err != nil || p == "" {
+		if p, err = os.UserCacheDir(); err != nil {
+			return "", err
+		}
+	}
+	return filepath.Join(p, "Keepin"), nil
+}
+
+// Reveal opens File Explorer with path selected (PRD 4.1), or the folder
+// itself when path is a folder. Explorer reports no useful exit status.
+func Reveal(path string) error {
+	if st, err := os.Stat(path); err != nil {
+		return err
+	} else if st.IsDir() {
+		return exec.Command("explorer.exe", path).Start()
+	}
+	cmd := exec.Command("explorer.exe")
+	// explorer parses its own command line: /select,"path" must reach it
+	// as written, which the default quoting of exec would change.
+	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `explorer.exe /select,"` + path + `"`}
+	return cmd.Start()
 }

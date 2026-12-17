@@ -19,6 +19,8 @@ var core = []string{
 	"apperr",
 	"engine",
 	"fsutil",
+	"i18n",
+	"jobs",
 	"link",
 	"media/mp4check",
 	"media/mp4mux",
@@ -27,6 +29,7 @@ var core = []string{
 	"planner",
 	"platform",
 	"platform/youtube",
+	"settings",
 	"transfer",
 }
 
