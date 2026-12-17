@@ -8,14 +8,32 @@ paste a link, see what will be saved, choose a quality, and get a file that
 plays everywhere. Everything runs on your computer. No account, no ads, no
 telemetry, no background service, and no dependency on Keepin's web backend.
 
-> **Status: Phase 1 — engine only.** This stage proves the native YouTube
-> engine and MP4 muxing through a command-line test tool. The desktop UI,
-> drawn natively on the GPU with [MyGo](https://github.com/egoist/mygo)
-> (`github.com/egoist/mygo/ui`, no WebView, no Electron), arrives in
-> Phase 2. See [`PRD.md`](PRD.md) (v1.2) for the full plan and
-> [`ARCHITECTURE.md`](ARCHITECTURE.md) for how the code is layered.
+> **Status: Phase 2 — Windows app (in review).** `Keepin.exe` is the
+> desktop app, drawn natively on the GPU with
+> [MyGo](https://github.com/egoist/mygo) (`github.com/egoist/mygo/ui`, no
+> WebView, no Electron), over the Phase 1 engine. YouTube works natively;
+> other platforms need the components of Phase 3. See [`PRD.md`](PRD.md)
+> (v1.2) for the full plan, [`ARCHITECTURE.md`](ARCHITECTURE.md) for how the
+> code is layered and [`docs/PHASE2_REPORT.md`](docs/PHASE2_REPORT.md) for
+> what Phase 2 delivers and measures.
 
-## What Phase 1 does
+## What the app does (Phase 2)
+
+- Paste one link to see its thumbnail, title and duration, and the
+  qualities that video really offers (MP4 · 2160p (4K), MP4 · 1080p, …,
+  with dimensions, codec, frame rate and size), then download the one you
+  choose. Paste several links, one per line, to queue them all: Auto takes
+  each video's largest MP4, or a limit such as up to 1080p.
+- A queue that is always in view, with progress, speed, time left, cancel
+  and retry; a Queue screen with filters. The queue is not saved yet
+  (Phase 4).
+- Folder choice, queue quality, jobs at once (1–4), system, light or dark
+  theme, and Indonesian or English, saved as you change them.
+- Full keyboard use (`Ctrl+L` link, `Ctrl+J` queue, `Ctrl+,` settings,
+  `Esc` stops a lookup), screen reader names and announcements, and
+  layouts from 560 px wide at any display scale.
+
+## What the engine does (Phase 1)
 
 - Recognizes YouTube links (watch, `youtu.be`, Shorts, mobile, music,
   embed) inside share text, and rejects look-alike domains, credentials,
@@ -44,13 +62,16 @@ same checks on every push and pull request: gofmt, `go mod verify`,
 the shared core.
 
 ```powershell
-powershell -File scripts\build.ps1        # release build to dist\keepin-engine.exe
+powershell -File scripts\build.ps1        # release builds: dist\Keepin.exe and dist\keepin-engine.exe
 $env:KEEPIN_TRACE=1                       # optional: print each range's HTTP status (never URLs)
 go test ./...                             # unit and integration tests (offline)
 go test -short ./...                      # skips the 600 MB memory test
 ```
 
-Or directly: `go build -trimpath -ldflags "-s -w" -o dist\keepin-engine.exe .\cmd\keepin-engine`.
+Or directly: `go build -trimpath -ldflags "-s -w -H windowsgui" -o dist\Keepin.exe .\cmd\keepin`
+(and without `-H windowsgui` for `.\cmd\keepin-engine`). Set
+`KEEPIN_DATA_DIR` to run the app on a separate settings folder, as tests
+and benchmarks do.
 
 ## Use the test tool
 
@@ -72,7 +93,12 @@ The shared core is pure Go and builds for Windows and Android alike; OS
 code lives in adapters. See [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ```
+cmd/keepin/               Keepin.exe, the Windows app (a host)
 cmd/keepin-engine/        Phase 1 command-line test tool (a host)
+internal/ui/              MyGo screens, theme, Figtree font, icons (UI)
+internal/jobs/            the download queue (core)
+internal/settings/        versioned settings file, atomic writes (core)
+internal/i18n/            Indonesian and English strings and numbers (core)
 internal/engine/          one job, from link to verified file (core)
 internal/platform/        shared media shape; youtube/ is the native client (core)
 internal/planner/         quality classes and option choice (core)
@@ -81,10 +107,10 @@ internal/media/mp4mux/    fragmented/progressive inputs → progressive MP4 (cor
 internal/media/mp4check/  MP4 contract check, PRD 6.3 (core)
 internal/media/webm/      WebM/Opus check (core)
 internal/media/mp4test/   synthetic MP4 fixtures for tests (core)
-internal/link/            link recognition and validation (core)
+internal/link/            link recognition, validation, bulk paste lines (core)
 internal/fsutil/          safe names, no-overwrite claims (core)
 internal/apperr/          stable error codes and messages, PRD 11 (core)
-internal/hostfs/          desktop storage: Downloads, free space, MoveFileEx (OS adapter)
+internal/hostfs/          desktop storage, data folder, Explorer (OS adapter)
 internal/archtest/        keeps OS and UI code out of the core
 ```
 

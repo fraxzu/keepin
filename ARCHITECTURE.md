@@ -14,10 +14,13 @@ run time. The comparison that preceded the decision is kept in
 
 ```
 ┌───────────────────────────────────────────────────────────────┐
-│ Hosts: cmd/keepin-engine (Phase 1 CLI)                        │
-│        Windows MyGo UI (Phase 2)  Android MyGo app (Phase 6)  │
+│ Hosts: cmd/keepin (Windows app)  cmd/keepin-engine (CLI)      │
+│        later: Android MyGo app (Phase 6)                      │
+├───────────────────────────────────────────────────────────────┤
+│ UI (MyGo): internal/ui — screens, theme, Figtree, icons       │
 ├───────────────────────────────────────────────────────────────┤
 │ OS adapters (build constraints): internal/hostfs              │
+│   (storage, data folder, Explorer)                            │
 │   later: Windows API, processes, clipboard, notifications,    │
 │   background work, components, updates                        │
 ├───────────────────────────────────────────────────────────────┤
@@ -25,7 +28,8 @@ run time. The comparison that preceded the decision is kept in
 │   engine · platform/youtube · planner · transfer              │
 │   media/mp4mux · media/mp4check · media/webm                  │
 │   link · fsutil · apperr · platform                           │
-│   later: queue, history, settings (Phase 4)                   │
+│   jobs (queue) · settings · i18n                              │
+│   later: queue and history persistence (Phase 4)              │
 └───────────────────────────────────────────────────────────────┘
 ```
 
@@ -41,11 +45,27 @@ callback, cancellation through `context.Context`, and storage through the
 constraints (`_windows.go`, `//go:build !windows`). Today that is
 `internal/hostfs`: the Downloads folder (`SHGetKnownFolderPath`), free
 space, the hidden job folder and the atomic move into the final name
-(`MoveFileEx`). It implements `engine.Storage` for desktops.
+(`MoveFileEx`), Keepin's data folder (`%LOCALAPPDATA%\Keepin`), the
+settings file's replace, and showing a file in Explorer. It implements
+`engine.Storage` for desktops.
+
+**Core state for the UI (Phase 2).** `internal/jobs` runs the queue: at
+most four jobs at once (two lookups), ordered snapshots throttled to
+250 ms for bytes and immediate for state changes, speed and ETA, cancel,
+retry, duplicates and a choice when the preferred quality is missing.
+`internal/settings` keeps the settings in a versioned JSON file written
+atomically (temporary file, sync, read back, replace); a damaged file
+gives the defaults and an error to show, and a newer schema is never
+overwritten. `internal/i18n` holds the Indonesian and English strings and
+number formats. `internal/link` splits pasted text into lines for bulk
+paste. None of these import MyGo, so Android can reuse them.
 
 **Hosts and UI.** Programs that wire the core and adapters together and
-present them: the Phase 1 test CLI now, the Windows MyGo UI in Phase 2, the
-Android app in Phase 6. A host chooses the `Storage`, the HTTP clients, and
+present them: `cmd/keepin` (the Windows app, Phase 2) and the Phase 1 test
+CLI now, the Android app in Phase 6. `internal/ui` is the MyGo view: it
+gets the engine, the job manager, the settings store and host functions
+(folder dialog, Explorer, window appearance) through `ui.Deps`, so it is
+tested with fakes in MyGo's headless `ui.Tester`. A host chooses the `Storage`, the HTTP clients, and
 the UI. MyGo is a dependency of the UI and host packages only; it also
 offers desktop services (tray, notifications, dialogs, single instance,
 updates) that may serve as adapters where PRD rules allow.
@@ -69,16 +89,18 @@ updates) that may serve as adapters where PRD rules allow.
 | --- | --- | --- | --- |
 | Storage of results | `engine.Storage`, desktop `hostfs.Local` | Android: app folder or MediaStore adapter | 1 / 6 |
 | HTTP and DNS | `*http.Client` fields on `engine.Engine` and `youtube.Client` | host may pass its own dialer (Android DNS, proxies) | 1 / 6 |
-| Atomic JSON state | — | core `store` with a replace function from the adapter (`ReplaceFileW` on Windows) | 4 |
+| Atomic JSON state | `settings.Store` with `Replace` from `hostfs` (Phase 2) | same pattern for queue and history | 2 / 4 |
 | External tools (yt-dlp, FFmpeg, Deno) | — | adapter that runs them under a Job Object; Android has none (see below) | 3 |
-| Clipboard, notifications, Explorer, folder dialog | — | UI host or adapter | 2 |
+| Clipboard, Explorer, folder dialog | MyGo clipboard (`OnPaste`), `hostfs.Reveal`, `mygo.Dialog.Open` in `cmd/keepin` | — | 2 |
+| Notifications | — | UI host | 4 |
 | Background work | — | Android foreground service in the host | 6 |
 | Components and updates | — | desktop adapter; Android updates by APK | 3 / 5 |
 
 ## Portability checks
 
-- `GOOS=android GOARCH=arm64 CGO_ENABLED=0 go build ./internal/...` and
-  `go vet` pass, and every core package's test binary links for
+- `GOOS=android GOARCH=arm64 CGO_ENABLED=0 go build` and `go vet` pass on
+  every `internal/...` package except `internal/ui` (MyGo needs cgo on
+  Android, through purego, and is built there by its own toolchain), and every core package's test binary links for
   android/arm64 (not yet run on a device).
 - `linux/arm64`, `darwin/arm64` and `windows/arm64` build.
 
