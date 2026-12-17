@@ -4,7 +4,7 @@
 Keepin Desktop · Phase 2 · Revisi 2 · 0.2.0-phase2 · 18 Desember 2026 · acuan PRD v1.3
 Keputusan        Diajukan untuk review terarah GPT Codex; PR #4 belum di-merge (keputusan pemilik).
                  Phase 3 belum dimulai.
-Repositori       github.com/fraxzu/keepin-desktop (PRIVATE), branch feature/phase2-mygo-ui, PR #4
+Repositori       github.com/fraxzu/keepin (PRIVATE; dahulu keepin-desktop), branch feature/phase2-mygo-ui, PR #4
 Artefak          dist\Keepin.exe · 17.972.224 byte (17,97 MB) · build bersih commit f8ba4b2
                  SHA-256 c7465cc2c68afb7dfbf0fd164331a8aeabf063b3105d9fd101217f68a8b9e556
                  (Revisi 1, 2b247a6: 17.970.688 byte, SHA-256 8bce45d6…2a29, identik di mesin Codex)
@@ -780,7 +780,7 @@ cc144eb fix(ui): give the title bar the theme setting
 975d2a8 test(jobs): resolve each bulk item on its own (PRD U23)
 ```
 
-PR: https://github.com/fraxzu/keepin-desktop/pull/4 (commit dokumen
+PR: https://github.com/fraxzu/keepin/pull/4 (commit dokumen
 `eb74a4a`, `c5cbc6a`, `91b9ec1`, `5d66eaf` menyusul daftar di atas).
 
 Revisi 1 (termasuk isi PR #3 yang masuk lewat penggabungan `main`):
