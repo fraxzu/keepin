@@ -12,6 +12,16 @@ try {
   $f = Get-Item dist\keepin-engine.exe
   $hash = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
   "{0}  {1} bytes  sha256 {2}" -f $f.FullName, $f.Length, $hash
+  # Go embeds the Git commit and whether the working tree was modified, so
+  # the hash depends on both: a distributed or benchmarked build must come
+  # from a clean checkout, and names the commit it was built from.
+  $info = go version -m $f.FullName
+  $rev = ($info | Select-String 'vcs.revision=(\S+)').Matches.Groups[1].Value
+  $mod = ($info | Select-String 'vcs.modified=(\S+)').Matches.Groups[1].Value
+  "commit {0}  modified {1}" -f $rev, $mod
+  if ($mod -ne "false") {
+    Write-Warning "Built from a modified working tree: commit the changes, or build from a clean checkout, before publishing this hash."
+  }
 } finally {
   Pop-Location
 }
