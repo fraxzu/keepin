@@ -20,6 +20,7 @@ import (
 
 	"keepin.my.id/desktop/internal/apperr"
 	"keepin.my.id/desktop/internal/engine"
+	"keepin.my.id/desktop/internal/i18n"
 	"keepin.my.id/desktop/internal/jobs"
 	"keepin.my.id/desktop/internal/link"
 	"keepin.my.id/desktop/internal/planner"
@@ -34,7 +35,19 @@ type fakeLooker struct {
 	block      chan struct{}
 	err        error
 	calls      int
+	// videos gives a video ID its own title and formats; late makes the
+	// lookup of an ID answer only when its channel closes, even after it
+	// was canceled, as a slow server would.
+	videos map[string]fakeVideo
+	late   map[string]chan struct{}
 }
+
+type fakeVideo struct {
+	title string
+	opts  []planner.Option
+}
+
+func (f *fakeLooker) setBlock(c chan struct{}) { f.mu.Lock(); f.block = c; f.mu.Unlock() }
 
 var bunnyOptions = planner.Options(&platform.Media{Duration: 634566 * time.Millisecond, Streams: []platform.Stream{
 	{ID: "401", Container: "mp4", VideoCodec: "av01.0.13M.08", Width: 3840, Height: 2160, FPS: 60, Size: 711_800_000},
@@ -50,8 +63,17 @@ func (f *fakeLooker) Lookup(ctx context.Context, text string) (*engine.Lookup, e
 	f.mu.Lock()
 	f.calls++
 	block, err := f.block, f.err
+	var v fakeVideo
+	var known bool
+	var late chan struct{}
+	if l, perr := link.ParseText(text); perr == nil {
+		v, known = f.videos[l.ID]
+		late = f.late[l.ID]
+	}
 	f.mu.Unlock()
-	if block != nil {
+	if late != nil {
+		<-late
+	} else if block != nil {
 		select {
 		case <-block:
 		case <-ctx.Done():
@@ -64,6 +86,10 @@ func (f *fakeLooker) Lookup(ctx context.Context, text string) (*engine.Lookup, e
 	l, perr := link.ParseText(text)
 	if perr != nil {
 		return nil, perr
+	}
+	if known {
+		return &engine.Lookup{Link: l, Media: &platform.Media{Platform: "youtube", ID: l.ID, Title: v.title,
+			Author: "Keepin", Duration: time.Minute, PageURL: l.URL}, Options: v.opts}, nil
 	}
 	return &engine.Lookup{Link: l, Media: &platform.Media{Platform: "youtube", ID: l.ID,
 		Title:  "Big Buck Bunny 60fps 4K - Official Blender Foundation Short Film",
@@ -242,10 +268,13 @@ func TestSingleLinkFlow(t *testing.T) {
 	h := newHarness(t, 960, 680, false, settings.Defaults())
 	h.search(bunnyURL)
 	h.until("result", func() bool { return h.tt.HasText("Big Buck Bunny") && h.tt.HasText("1920 × 1080") })
-	for _, want := range []string{"YouTube · 10:35 · Blender", "Tertinggi", "292 MB", "≈", "Video", "Audio"} {
+	for _, want := range []string{"YouTube · 10:35 · Blender", "MP4 · 2160p (4K)", "MP4 · 1080p", "1920 × 1080 · H.264 · 60 fps", "292 MB", "≈", "Video", "Audio"} {
 		if !h.tt.HasText(want) {
 			t.Errorf("result lacks %q", want)
 		}
+	}
+	if h.tt.HasText("Tertinggi") {
+		t.Error("the Highest badge is still shown (PRD v1.3)")
 	}
 	if !h.tt.HasText("Ditemukan: Big Buck Bunny") && len(h.tt.Announcements()) == 0 {
 		t.Error("the result is not announced")
@@ -253,14 +282,14 @@ func TestSingleLinkFlow(t *testing.T) {
 	h.until("thumbnail", func() bool { return h.tt.HasText("Gambar pratinjau") })
 	h.shot("03-hasil-video-terang")
 	// The 1080p row, the preference's, downloads: one press, one job.
-	if err := h.tt.Click("Unduh 1920 × 1080 H.264"); err != nil {
+	if err := h.tt.Click("Unduh MP4 · 1080p, 1920 × 1080, H.264"); err != nil {
 		t.Fatal(err)
 	}
 	h.until("queued", func() bool { return len(h.jobs.added) == 1 })
 	if h.jobs.added[0] != "v1080-h264" {
 		t.Fatalf("queued %v", h.jobs.added)
 	}
-	h.tt.Click("Unduh 1920 × 1080 H.264") // a second press makes no second job
+	h.tt.Click("Unduh MP4 · 1080p, 1920 × 1080, H.264") // a second press makes no second job
 	h.tt.Frame()
 	if len(h.jobs.added) != 1 {
 		t.Fatalf("double press queued %v", h.jobs.added)
@@ -503,7 +532,7 @@ func TestAccessibilityTree(t *testing.T) {
 	h.search(bunnyURL)
 	h.until("result", func() bool { return h.tt.HasText("1920 × 1080") })
 	tree := fmt.Sprintf("%+v", h.tt.Access())
-	for _, want := range []string{"Tempel tautan", "Tempel", "Cari", "Navigasi utama", "Unduh 1920 × 1080 H.264", "Jenis unduhan", "Ubah folder tujuan", "Memuat gambar pratinjau"} {
+	for _, want := range []string{"Tempel tautan", "Tempel", "Cari", "Navigasi utama", "Unduh MP4 · 1080p, 1920 × 1080, H.264", "Kualitas untuk video ini", "Jenis unduhan", "Ubah folder tujuan", "Memuat gambar pratinjau"} {
 		if !strings.Contains(tree, want) {
 			t.Errorf("the accessibility tree lacks %q", want)
 		}
@@ -589,13 +618,15 @@ func TestKeyboardTraversal(t *testing.T) {
 
 // TestSingleLinkByKeyboard: the whole single-link flow with the keyboard
 // alone (PRD 13, Phase 2): Ctrl+V pastes and searches, Tab reaches the
-// preferred format's button, Enter downloads.
+// Download of the chosen quality, Enter downloads.
 func TestSingleLinkByKeyboard(t *testing.T) {
 	h := newHarness(t, 960, 680, false, settings.Defaults())
 	h.tt.SetClipboard(bunnyURL)
 	h.tt.Key(ui.Cmd, ui.KeyV) // the link field has the focus from the start
 	h.until("result", func() bool { return h.tt.HasText("1920 × 1080") })
-	const want = "Unduh 1920 × 1080 H.264"
+	// The quality dropdown comes first, with the preference applied, and
+	// its Download right after it.
+	const want = "Unduh kualitas terpilih, MP4 · 1080p, 1920 × 1080, H.264"
 	for i := 0; i < 30 && !h.tt.Focused(want); i++ {
 		h.tt.Key(0, ui.KeyTab)
 	}
@@ -607,4 +638,236 @@ func TestSingleLinkByKeyboard(t *testing.T) {
 	if h.jobs.added[0] != "v1080-h264" {
 		t.Fatalf("queued %v", h.jobs.added)
 	}
+}
+
+// Three sources of PRD U22: 3840 × 2160 (with 1080p and 720p), 1280 × 720
+// (with 480p) and a 1080 × 1920 Short, made by the real planner.
+func u22Videos() map[string]fakeVideo {
+	v := func(id string, w, h, fps int, codec string, size int64) platform.Stream {
+		return platform.Stream{ID: id, Container: "mp4", VideoCodec: codec, Width: w, Height: h, FPS: fps, Size: size}
+	}
+	aac := platform.Stream{ID: "140", Container: "mp4", AudioCodec: "mp4a.40.2", Size: 1_000_000, AudioOriginal: true}
+	opts := func(streams ...platform.Stream) []planner.Option {
+		return planner.Options(&platform.Media{Duration: time.Minute, Streams: append(streams, aac)})
+	}
+	return map[string]fakeVideo{
+		"uhd2160aaaa": {"Sungai 4K", opts(v("401", 3840, 2160, 60, "av01.0.13M.08", 90_000_000),
+			v("299", 1920, 1080, 60, "avc1.64002A", 40_000_000), v("298", 1280, 720, 30, "avc1.4D4020", 20_000_000))},
+		"hd720bbbbbb": {"Kelas keramik", opts(v("136", 1280, 720, 30, "avc1.4d401f", 12_000_000),
+			v("135", 854, 480, 30, "avc1.4d401e", 6_000_000))},
+		"short1080cc": {"Pasar pagi", opts(v("137", 1080, 1920, 30, "avc1.640028", 9_000_000))},
+	}
+}
+
+// pickValue is what the quality dropdown of the result shows.
+func (h *harness) pickValue(name string) string {
+	a, ok := h.tt.AccessNamed(name)
+	if !ok {
+		h.t.Fatalf("no element labeled %q", name)
+	}
+	return a.Value
+}
+
+// open replaces the link in the field and searches it.
+func (h *harness) open(url string) {
+	h.t.Helper()
+	if err := h.tt.Focus("Tempel tautan"); err != nil {
+		h.t.Fatal(err)
+	}
+	h.tt.Key(ui.Cmd, ui.KeyA)
+	h.tt.Type(url)
+	h.tt.Key(0, ui.KeyEnter)
+}
+
+// TestDynamicQualityU22 is PRD U22 in Indonesian: with Auto, the quality
+// shown is the video's own (2160p, then 720p, then 1080p for a Short),
+// with its real dimensions; there is no Highest badge, no made-up or
+// duplicate option, nothing left of the previous video, and a late answer
+// for an old link never replaces the new one.
+func TestDynamicQualityU22(t *testing.T) {
+	st := settings.Defaults()
+	st.Quality = string(planner.Auto)
+	h := newHarness(t, 960, 680, false, st)
+	h.looker.videos = u22Videos()
+	const pick = "Kualitas untuk video ini"
+
+	// Before any video: the preference, by name.
+	if !h.tt.HasText("MP4 · Otomatis") || !h.tt.HasText("Pilih resolusi MP4 terbesar yang tersedia untuk setiap video.") {
+		t.Fatal("before metadata the quality is not MP4 · Otomatis with its explanation")
+	}
+	block := make(chan struct{})
+	h.looker.setBlock(block)
+	h.open("https://youtu.be/uhd2160aaaa")
+	h.until("loading", func() bool { return h.tt.HasText("Mencari informasi") })
+	if h.pickValue(pick) != "MP4 · Otomatis" {
+		t.Errorf("while loading the quality shows %q", h.pickValue(pick))
+	}
+	h.shot("41-memuat-otomatis-terang")
+	h.looker.setBlock(nil)
+	close(block)
+
+	h.until("4K result", func() bool { return h.tt.HasText("Sungai 4K") })
+	if v := h.pickValue(pick); v != "MP4 · 2160p (4K)" {
+		t.Errorf("4K video: quality %q", v)
+	}
+	if !h.tt.HasText("3840 × 2160 · AV1 · 60 fps") || !h.tt.HasText("1280 × 720 · H.264 · 30 fps") {
+		t.Error("the rows lack the real dimensions, codec and frame rate")
+	}
+	if _, ok := h.tt.AccessNamed("Unduh kualitas terpilih, MP4 · 2160p (4K), 3840 × 2160, AV1"); !ok {
+		t.Error("the chosen quality's Download is not named by it")
+	}
+	h.shot("42-hasil-4k-terang")
+
+	// The link changes: the old result and its resolutions go at once.
+	h.tt.Focus("Tempel tautan")
+	h.tt.Key(ui.Cmd, ui.KeyA)
+	h.tt.Type("https://youtu.be/hd720bbbbbb")
+	h.tt.Frame()
+	if h.tt.HasText("Sungai 4K") || h.tt.HasText("2160") {
+		t.Fatal("the previous video's result stays after the link changed")
+	}
+	h.tt.Key(0, ui.KeyEnter)
+	h.until("720p result", func() bool { return h.tt.HasText("Kelas keramik") })
+	if v := h.pickValue(pick); v != "MP4 · 720p" {
+		t.Errorf("720p video: quality %q", v)
+	}
+	if h.tt.HasText("2160") || h.tt.HasText("1080p") {
+		t.Error("a resolution the 720p video does not have is shown")
+	}
+
+	h.open("https://www.youtube.com/shorts/short1080cc")
+	h.until("Short result", func() bool { return h.tt.HasText("Pasar pagi") })
+	if v := h.pickValue(pick); v != "MP4 · 1080p" {
+		t.Errorf("Short: quality %q", v)
+	}
+	if !h.tt.HasText("1080 × 1920 · H.264 · 30 fps") || !h.tt.HasText("Vertikal") {
+		t.Error("the Short lacks its real dimensions")
+	}
+	h.shot("43-hasil-short-terang")
+
+	// A late answer for an old link does not replace the video on screen.
+	late := make(chan struct{})
+	h.looker.mu.Lock()
+	h.looker.late = map[string]chan struct{}{"uhd2160aaaa": late}
+	h.looker.mu.Unlock()
+	h.open("https://youtu.be/uhd2160aaaa")
+	h.until("loading", func() bool { return h.tt.HasText("Mencari informasi") })
+	h.open("https://youtu.be/hd720bbbbbb")
+	h.until("720p again", func() bool { return h.tt.HasText("Kelas keramik") })
+	close(late)
+	for range 30 {
+		h.tt.Frame()
+		time.Sleep(time.Millisecond)
+	}
+	if h.tt.HasText("Sungai 4K") || h.pickValue(pick) != "MP4 · 720p" {
+		t.Fatal("a late answer for the old link replaced the video on screen")
+	}
+
+	if h.tt.HasText("Tertinggi") {
+		t.Error("Tertinggi is shown")
+	}
+	// No dropdown entry twice, for any of the videos.
+	for id, v := range u22Videos() {
+		seen := map[string]bool{}
+		for _, o := range v.opts {
+			n := optionName(i18n.ID, o)
+			if seen[n] {
+				t.Errorf("%s: %q twice", id, n)
+			}
+			seen[n] = true
+		}
+	}
+	// The preference is the user's: still Auto.
+	h.tt.Key(ui.Cmd, ui.KeyComma)
+	h.until("settings", func() bool { return h.tt.HasText("Tampilan") })
+	if !h.tt.HasText("MP4 · Otomatis") {
+		t.Error("the preference changed by itself")
+	}
+}
+
+// TestDynamicQualityU22English repeats U22 in English, with the
+// accessible names.
+func TestDynamicQualityU22English(t *testing.T) {
+	st := settings.Defaults()
+	st.Quality = string(planner.Auto)
+	st.Language = string(i18n.EN)
+	h := newHarness(t, 960, 680, false, st)
+	h.looker.videos = u22Videos()
+	if !h.tt.HasText("MP4 · Auto") {
+		t.Fatal("before metadata the quality is not MP4 · Auto")
+	}
+	find := func(url, title, want, download string) {
+		t.Helper()
+		if err := h.tt.Focus("Paste a link"); err != nil {
+			t.Fatal(err)
+		}
+		h.tt.Key(ui.Cmd, ui.KeyA)
+		h.tt.Type(url)
+		h.tt.Key(0, ui.KeyEnter)
+		h.until(title, func() bool { return h.tt.HasText(title) })
+		if v := h.pickValue("Quality for this video"); v != want {
+			t.Errorf("%s: quality %q, want %q", title, v, want)
+		}
+		if _, ok := h.tt.AccessNamed(download); !ok {
+			t.Errorf("%s: no button named %q", title, download)
+		}
+	}
+	find("https://youtu.be/uhd2160aaaa", "Sungai 4K", "MP4 · 2160p (4K)", "Download the chosen quality, MP4 · 2160p (4K), 3840 × 2160, AV1")
+	h.shot("44-hasil-4k-inggris")
+	find("https://youtu.be/hd720bbbbbb", "Kelas keramik", "MP4 · 720p", "Download MP4 · 720p, 1280 × 720, H.264")
+	find("https://www.youtube.com/shorts/short1080cc", "Pasar pagi", "MP4 · 1080p", "Download the chosen quality, MP4 · 1080p, 1080 × 1920, H.264")
+	if h.tt.HasText("Highest") {
+		t.Error("Highest is shown")
+	}
+}
+
+// TestLimitAboveAllAsksToChoose: when every format exceeds the limit, the
+// dropdown asks for a choice instead of guessing a number (PRD 6.2).
+func TestLimitAboveAllAsksToChoose(t *testing.T) {
+	st := settings.Defaults()
+	st.Quality = string(planner.Up480)
+	h := newHarness(t, 960, 680, false, st)
+	h.looker.videos = u22Videos()
+	h.open("https://youtu.be/uhd2160aaaa")
+	h.until("result", func() bool { return h.tt.HasText("Sungai 4K") })
+	if v := h.pickValue("Kualitas untuk video ini"); v != "Pilih kualitas" {
+		t.Errorf("quality %q, want Pilih kualitas", v)
+	}
+	if a, ok := h.tt.AccessNamed("Unduh kualitas terpilih"); !ok || !a.Disabled {
+		t.Errorf("Download without a choice: %+v, %v", a, ok)
+	}
+}
+
+// TestQueueShowsEachItemsQuality is PRD U23 on screen: each queued item
+// shows the quality it resolved to on its own, and an item without MP4
+// shows none.
+func TestQueueShowsEachItemsQuality(t *testing.T) {
+	st := settings.Defaults()
+	st.Quality = string(planner.Auto)
+	h := newHarness(t, 960, 680, false, st)
+	vids := u22Videos()
+	first := func(id string) planner.Option { return vids[id].opts[0] }
+	h.jobs.set([]jobs.Job{
+		{ID: 1, Title: "Sungai 4K", State: jobs.Waiting, ETA: -1, HasOption: true, Option: first("uhd2160aaaa"), OptionID: first("uhd2160aaaa").ID},
+		{ID: 2, Title: "Kelas keramik", State: jobs.Waiting, ETA: -1, HasOption: true, Option: first("hd720bbbbbb"), OptionID: first("hd720bbbbbb").ID},
+		{ID: 3, Title: "Tanpa MP4", State: jobs.NeedsAction, Err: apperr.NoFormat, ETA: -1},
+	})
+	h.tt.Key(ui.Cmd, ui.KeyJ)
+	h.until("queue", func() bool { return h.tt.HasText("Sungai 4K") })
+	for _, want := range []string{"Menunggu giliran · MP4 · 2160p (4K)", "Menunggu giliran · MP4 · 720p"} {
+		if !h.tt.HasText(want) {
+			t.Errorf("queue lacks %q", want)
+		}
+	}
+	// The item without MP4 shows no MP4 resolution of its own.
+	n := 0
+	for _, txt := range h.tt.Texts() {
+		if strings.Contains(txt, "MP4 · ") {
+			n++
+		}
+	}
+	if n != 2 {
+		t.Errorf("%d texts show an MP4 quality, want 2: %v", n, h.tt.Texts())
+	}
+	h.shot("45-antrean-otomatis-terang")
 }

@@ -42,7 +42,7 @@ func TestRunRejectsShortAudioInMuxedSource(t *testing.T) {
 	s.AudioCodec = "mp4a.40.2"
 	s.Duration = 4 * time.Second
 	lk.Media.Streams = []platform.Stream{s}
-	opt, err := planner.Choose(planner.Options(lk.Media), planner.Highest)
+	opt, err := planner.Choose(planner.Options(lk.Media), planner.Auto)
 	if err != nil {
 		t.Fatal(err)
 	}

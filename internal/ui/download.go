@@ -17,7 +17,7 @@ var qualityKeys = []struct {
 	pref planner.Preference
 	key  string
 }{
-	{planner.Highest, "quality.best"},
+	{planner.Auto, "quality.best"}, // "MP4 · Otomatis" (PRD 6.2, v1.3)
 	{planner.Up1080, "quality.1080"},
 	{planner.Up720, "quality.720"},
 	{planner.Up480, "quality.480"},
@@ -34,24 +34,51 @@ func qualityLabel(l i18n.Lang, pref string) string {
 	return pref
 }
 
+// qualityValues are the stored values of the queue preferences.
+func qualityValues() []string {
+	out := make([]string, len(qualityKeys))
+	for i, q := range qualityKeys {
+		out[i] = string(q.pref)
+	}
+	return out
+}
+
 // qualitySelect chooses the queue quality; the choice is saved at once.
+// It holds the stored value ("best", "1080", …), so a change of language
+// changes only the names shown (PRD 5.9, v1.3).
 func qualitySelect(m *Model) ui.Element {
-	label := ui.NewSignal("")
-	ui.Effect(func() { label.Set(qualityLabel(m.lang.Get(), m.quality.Get())) })
-	return ui.Select(label, func() []string {
-		var out []string
-		for _, q := range qualityKeys {
-			out = append(out, i18n.T(m.lang.Get(), q.key))
-		}
-		return out
-	}).Label(m.t("quality.label")).OnChange(func() {
-		for _, q := range qualityKeys {
-			if i18n.T(m.lang.Peek(), q.key) == label.Peek() {
-				m.quality.Set(string(q.pref))
-				m.save()
-			}
-		}
+	return ui.SelectNamed(m.quality, qualityValues(), func(v string) string {
+		return qualityLabel(m.lang.Get(), v)
+	}).Label(m.t("quality.label")).OnChange(m.save)
+}
+
+// qualityHint says what Auto does, while it is the preference.
+func qualityHint(m *Model) {
+	ui.Show(func() bool { return m.quality.Get() == string(planner.Auto) }, func() {
+		ui.Text(m.t("quality.best.hint")).Style(metaText)
 	})
+}
+
+// optionName names an option as the quality dropdown and the rows show
+// it: "MP4 · 1080p" from the class the video really offers, or the audio
+// format.
+func optionName(l i18n.Lang, o planner.Option) string {
+	switch {
+	case o.Kind == planner.Video:
+		return i18n.F(l, "format.class", planner.ClassLabel(o.Class))
+	case o.Container == planner.WebM:
+		return i18n.T(l, "quality.opus")
+	}
+	return i18n.T(l, "quality.m4a")
+}
+
+// optionSpoken is an option's accessible name: its name with the real
+// dimensions and codec, as "MP4 · 1080p, 1080 × 1920, H.264".
+func optionSpoken(l i18n.Lang, o planner.Option) string {
+	if o.Kind == planner.Video {
+		return fmt.Sprintf("%s, %d × %d, %s", optionName(l, o), o.Width, o.Height, planner.CodecName(o.VideoCodec))
+	}
+	return fmt.Sprintf("%s, %s", optionName(l, o), planner.CodecName(o.AudioCodec))
 }
 
 // downloadScreen is the link field fixed at the top and the results below
@@ -102,12 +129,7 @@ func inputGroup(m *Model, compact func() bool) {
 				Placeholder(m.t("input.placeholder")).
 				OnSubmit(m.search).
 				OnPaste(m.onPaste).
-				OnChange(func() {
-					// A changed link cancels the lookup of the old one.
-					if m.state.Peek() == lkLoading {
-						m.stopLookup()
-					}
-				}).
+				OnChange(m.linkChanged).
 				Label(m.t("input.label")).
 				AutoFocus().
 				Style(s.Grow(1), s.MinWidth(80), s.Height(s.Fill), s.FontSize(sizeBody), s.TextColor(s.Palette.Text),
@@ -153,6 +175,7 @@ func idleState(m *Model) {
 				button("secondary", iconFolder, m.t("dest.change"), m.chooseFolder).Style(smallPill).Label(m.t("dest.change.label"))
 			})
 			settingRow(m.t("quality.label"), nil, func() { qualitySelect(m) })
+			qualityHint(m)
 		})
 	})
 }
@@ -194,6 +217,14 @@ func loadingState(m *Model) {
 				ui.Row().Style(s.Gap(10), s.Align(s.Center), s.MarginTop(8)).Children(func() {
 					ui.Spinner().Style(s.Width(18), s.Height(18)).Label(m.t("lookup.loading"))
 					ui.Text(m.t("lookup.loading")).Style(mutedText)
+				})
+				// Until the formats are known, the quality is the
+				// preference, as "MP4 · Otomatis" (PRD 6.2, v1.3).
+				ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+					ui.Text(m.t("pick.label")).Style(metaText)
+					ui.SelectNamed(m.quality, qualityValues(), func(v string) string {
+						return qualityLabel(m.lang.Get(), v)
+					}).Label(m.t("pick.a11y")).Disabled(true)
 				})
 			})
 		})
@@ -272,12 +303,68 @@ func resultState(m *Model, compact func() bool) {
 						Tooltip(func() string { return m.dir() })
 					button("ghost", nil, m.t("dest.change"), m.chooseFolder).Style(smallPill).Label(m.t("dest.change.label"))
 				})
+				pickRow(m)
 			})
 		})
 		// Video and Audio, switched with the arrow keys (Astryx TabList).
 		ui.Tabs(m.tab, i18n.T(m.lang.Peek(), "tab.video"), i18n.T(m.lang.Peek(), "tab.audio")).Label(m.t("tabs.label"))
-		ui.DynamicOn(func() string { return fmt.Sprint(m.tab.Get(), m.lang.Get(), m.result.Get() != nil, m.quality.Get()) }, func(string) {
+		ui.DynamicOn(func() string {
+			return fmt.Sprintf("%d %s %p %s", m.tab.Get(), m.lang.Get(), m.result.Get(), m.pick.Get())
+		}, func(string) {
 			formatRows(m, compact)
+		})
+	})
+}
+
+// pickRow is the quality dropdown of the video on screen and its Download:
+// the formats it really offers, one per class, largest first, the same
+// list as the rows below, chosen by the preference (Auto: the largest;
+// a limit: the largest within it; none fits: the user chooses). Choosing
+// here leaves the preference as it is (PRD 6.2, v1.3).
+func pickRow(m *Model) {
+	ui.Row().Style(s.Gap(10), s.Align(s.Center), s.MarginTop(4), s.Wrap(true)).Children(func() {
+		ui.Text(m.t("pick.label")).Style(metaText)
+		ui.SelectNamed(m.pick, func() []string {
+			var ids []string
+			if lk := m.result.Get(); lk != nil {
+				for _, o := range lk.Options {
+					ids = append(ids, o.ID)
+				}
+			}
+			return ids
+		}, func(id string) string {
+			l := m.lang.Get()
+			if lk := m.result.Get(); lk != nil {
+				if o, ok := planner.Find(lk.Options, id); ok {
+					return optionName(l, o)
+				}
+			}
+			return i18n.T(l, "pick.none")
+		}).Label(m.t("pick.a11y")).OnChange(func() {
+			// The rows show the kind chosen, with its button marked.
+			if o, ok := m.picked(); ok {
+				if o.Kind == planner.Audio {
+					m.tab.Set(1)
+				} else {
+					m.tab.Set(0)
+				}
+			}
+		})
+		button("primary", iconDownload, func() string {
+			if o, ok := m.picked(); ok && m.inQueue(o) {
+				return i18n.T(m.lang.Get(), "format.queued")
+			}
+			return i18n.T(m.lang.Get(), "format.download")
+		}, func() {
+			if o, ok := m.picked(); ok {
+				m.download(o)
+			}
+		}).Style(smallPill).Disabled(func() bool { return m.pick.Get() == "" }).Label(func() string {
+			l := m.lang.Get()
+			if o, ok := m.picked(); ok {
+				return i18n.F(l, "pick.download.name", optionSpoken(l, o))
+			}
+			return i18n.T(l, "pick.download")
 		})
 	})
 }
@@ -293,9 +380,10 @@ func join(parts []string) string {
 	return out
 }
 
-// formatRows lists the formats of the tab: dimensions, container, size and
-// one Download per row; the row of the preferred quality has the primary
-// button (PRD 5.3).
+// formatRows lists the formats of the tab, largest first: the class the
+// video really offers ("MP4 · 1080p"), its real dimensions, codec, frame
+// rate and size, and one Download per row; the row of the chosen quality
+// has the primary button (PRD 5.3, v1.3).
 func formatRows(m *Model, compact func() bool) {
 	lk := m.result.Peek()
 	if lk == nil {
@@ -305,8 +393,7 @@ func formatRows(m *Model, compact func() bool) {
 	if m.tab.Peek() == 1 {
 		kind = planner.Audio
 	}
-	pref, _ := planner.ParsePreference(m.quality.Peek())
-	preferred, _ := planner.Choose(lk.Options, pref)
+	chosen := m.pick.Peek()
 	l := m.lang.Peek()
 	var rows []planner.Option
 	for _, o := range lk.Options {
@@ -325,24 +412,17 @@ func formatRows(m *Model, compact func() bool) {
 				s.When(i > 0, s.Of(s.BorderWidth(s.Pad(1, 0, 0, 0)), s.BorderColor(hairline)))).
 				Role(ui.RoleListItem).PositionInSet(i+1, len(rows)).Children(func() {
 				ui.Row().Style(s.Grow(1), s.Basis(0), s.MinWidth(200), s.Gap(10), s.Align(s.Center), s.Wrap(true)).Children(func() {
-					primary := fmt.Sprintf("%d × %d", o.Width, o.Height)
-					if o.Kind == planner.Audio {
-						primary = planner.CodecName(o.AudioCodec)
-					}
-					ui.Text(primary).Style(s.FontSize(sizeBody), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text), s.FontFeatures("tnum"), s.NoWrap(true))
-					meta := []string{string(o.Container)}
+					ui.Text(optionName(l, o)).Style(s.FontSize(sizeBody), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text), s.FontFeatures("tnum"), s.NoWrap(true))
+					var meta []string
 					if o.Kind == planner.Video {
-						meta = []string{"MP4", planner.CodecName(o.VideoCodec)}
-						if o.FPS > 30 {
-							meta = append(meta, fmt.Sprintf("%dfps", o.FPS))
+						meta = []string{fmt.Sprintf("%d × %d", o.Width, o.Height), planner.CodecName(o.VideoCodec)}
+						if o.FPS > 0 {
+							meta = append(meta, i18n.F(l, "format.fps", o.FPS))
 						}
 					} else {
-						meta = []string{o.Container.Ext()}
+						meta = []string{planner.CodecName(o.AudioCodec), o.Container.Ext()}
 					}
-					ui.Text(join(meta)).Style(metaText, s.NoWrap(true))
-					if o.Highest {
-						badge(kindSuccess, i18n.T(l, "format.highest"))
-					}
+					ui.Text(join(meta)).Style(metaText, s.NoWrap(true), s.FontFeatures("tnum"))
 					if o.Kind == planner.Video && o.Vertical() {
 						badge(kindNeutral, i18n.T(l, "format.vertical"))
 					}
@@ -352,10 +432,10 @@ func formatRows(m *Model, compact func() bool) {
 				})
 				ui.Text(m.fmtSize(o)).Style(numText, s.NoWrap(true))
 				kindBtn := "secondary"
-				if o.ID == preferred.ID {
+				if o.ID == chosen {
 					kindBtn = "primary"
 				}
-				name := primary(o)
+				name := optionSpoken(l, o)
 				button(kindBtn, iconDownload, func() string {
 					if m.inQueue(o) {
 						return i18n.T(m.lang.Get(), "format.queued")
@@ -365,13 +445,6 @@ func formatRows(m *Model, compact func() bool) {
 			})
 		}
 	})
-}
-
-func primary(o planner.Option) string {
-	if o.Kind == planner.Audio {
-		return fmt.Sprintf("%s %s", planner.CodecName(o.AudioCodec), o.Container.Ext())
-	}
-	return fmt.Sprintf("%d × %d %s", o.Width, o.Height, planner.CodecName(o.VideoCodec))
 }
 
 // bulkState sums up a bulk paste: what was queued, and the lines to check

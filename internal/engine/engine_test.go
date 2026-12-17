@@ -246,7 +246,7 @@ func TestRunRenewsRefusedURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opt, _ := planner.Choose(lk.Options, planner.Highest)
+	opt, _ := planner.Choose(lk.Options, planner.Auto)
 	f.refuse403.Store(1)
 	before := f.players.Load()
 	res, err := e.Run(context.Background(), Job{Media: lk.Media, Option: opt, Dir: t.TempDir()}, nil)
@@ -283,7 +283,7 @@ func TestRunCancelLeavesNothing(t *testing.T) {
 	if !lk.Link.Short {
 		t.Error("shorts link not marked")
 	}
-	opt, _ := planner.Choose(lk.Options, planner.Highest)
+	opt, _ := planner.Choose(lk.Options, planner.Auto)
 	dir := t.TempDir()
 	f.stall.Store(true)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -315,7 +315,7 @@ func TestRunRejectsWrongDuration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opt, _ := planner.Choose(lk.Options, planner.Highest)
+	opt, _ := planner.Choose(lk.Options, planner.Auto)
 	dir := t.TempDir()
 	_, err = e.Run(context.Background(), Job{Media: lk.Media, Option: opt, Dir: dir}, nil)
 	if apperr.CodeOf(err) != apperr.MediaInvalid {
@@ -335,7 +335,7 @@ func TestRunRejectsCorruptSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opt, _ := planner.Choose(lk.Options, planner.Highest)
+	opt, _ := planner.Choose(lk.Options, planner.Auto)
 	dir := t.TempDir()
 	if _, err := e.Run(context.Background(), Job{Media: lk.Media, Option: opt, Dir: dir}, nil); err == nil {
 		t.Fatal("corrupt source produced a result")

@@ -28,6 +28,7 @@ func settingsScreen(m *Model) {
 					button("secondary", iconFolder, m.t("dest.change"), m.chooseFolder).Style(smallPill).Label(m.t("dest.change.label"))
 				})
 				settingRow(m.t("settings.quality"), nil, func() { qualitySelect(m) })
+				qualityHint(m)
 				settingRow(m.t("settings.active"), nil, func() {
 					active := ui.NewSignal(m.maxActive.Peek() - 1)
 					segmented(ui.Segmented(active, "1", "2", "3", "4"), 4).Label(m.t("settings.active")).OnChange(func() {

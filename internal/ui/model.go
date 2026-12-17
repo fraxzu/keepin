@@ -119,6 +119,10 @@ type Model struct {
 	thumb    *ui.Signal[*ui.Bitmap]
 	thumbErr *ui.Signal[bool]
 	tab      *ui.Signal[int]
+	// pick is the option ID chosen for the video on screen: the queue
+	// preference applied to its own formats, "" when none fits (PRD 6.2,
+	// v1.3). Choosing another never changes the preference.
+	pick     *ui.Signal[string]
 	bulk     *ui.Signal[*jobs.Summary]
 	jobs     *ui.Signal[[]jobs.Job]
 	filter   *ui.Signal[int]
@@ -128,6 +132,9 @@ type Model struct {
 	hasInput bool
 	gen      int
 	cancel   context.CancelFunc
+	// asked is the link text of the result on screen; another text in
+	// the field clears that result.
+	asked string
 	// known keeps the states announced, to announce each change once.
 	known map[int]jobs.State
 }
@@ -152,6 +159,7 @@ func newModel(d Deps) *Model {
 		fail:      ui.NewSignal(failure{}),
 		thumb:     ui.NewSignal[*ui.Bitmap](nil),
 		thumbErr:  ui.NewSignal(false),
+		pick:      ui.NewSignal(""),
 		tab:       ui.NewSignal(0),
 		bulk:      ui.NewSignal[*jobs.Summary](nil),
 		jobs:      ui.NewSignalFunc([]jobs.Job(nil), nil),
@@ -266,6 +274,8 @@ func (m *Model) search() {
 	m.result.Set(nil)
 	m.thumb.Set(nil)
 	m.thumbErr.Set(false)
+	m.pick.Set("")
+	m.asked = text
 	c := m.ctx
 	go func() {
 		lk, err := m.d.Looker.Lookup(ctx, text)
@@ -285,8 +295,13 @@ func (m *Model) search() {
 				return
 			}
 			m.result.Set(lk)
+			pref, _ := planner.ParsePreference(m.quality.Peek())
+			picked, perr := planner.Choose(lk.Options, pref)
+			if perr == nil {
+				m.pick.Set(picked.ID)
+			}
 			m.tab.Set(0)
-			if !hasKind(lk.Options, planner.Video) {
+			if !hasKind(lk.Options, planner.Video) || (perr == nil && picked.Kind == planner.Audio) {
 				m.tab.Set(1)
 			}
 			m.state.Set(lkResult)
@@ -342,12 +357,46 @@ func (m *Model) stopLookup() {
 	}
 }
 
-// clear empties the field and the result.
-func (m *Model) clear() {
+// linkChanged follows edits of the link field: a lookup under way stops,
+// and a result or failure of another link goes at once, with its
+// resolutions, so nothing of the old video shows beside the new link
+// (PRD 5.3, v1.3).
+func (m *Model) linkChanged() {
+	if m.state.Peek() == lkLoading {
+		m.stopLookup()
+		return
+	}
+	st := m.state.Peek()
+	if (st == lkResult || st == lkError) && strings.TrimSpace(m.input.Peek()) != m.asked {
+		m.dropResult()
+	}
+}
+
+// dropResult forgets the result on screen; a late thumbnail of it is
+// ignored.
+func (m *Model) dropResult() {
 	m.stopLookup()
-	m.input.Set("")
 	m.state.Set(lkIdle)
 	m.result.Set(nil)
+	m.thumb.Set(nil)
+	m.thumbErr.Set(false)
+	m.pick.Set("")
+	m.asked = ""
+}
+
+// picked returns the option chosen for the video on screen.
+func (m *Model) picked() (planner.Option, bool) {
+	lk := m.result.Get()
+	if lk == nil || m.pick.Get() == "" {
+		return planner.Option{}, false
+	}
+	return planner.Find(lk.Options, m.pick.Get())
+}
+
+// clear empties the field and the result.
+func (m *Model) clear() {
+	m.input.Set("")
+	m.dropResult()
 	if m.hasInput {
 		m.inputEl.Focus()
 	}
@@ -521,6 +570,11 @@ func (m *Model) fmtSize(o planner.Option) string {
 func (m *Model) jobLine(j jobs.Job) string {
 	l := m.lang.Get()
 	parts := []string{stateText(l, j)}
+	// The quality the item resolved to on its own, as "MP4 · 2160p (4K)";
+	// nothing before it is known (PRD 6.2, v1.3).
+	if j.HasOption {
+		parts = append(parts, optionName(l, j.Option))
+	}
 	if j.State == jobs.Downloading {
 		if j.Total > 0 {
 			parts = append(parts, i18n.Percent(j.Done, j.Total))
