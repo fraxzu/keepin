@@ -97,6 +97,9 @@ type Downloader struct {
 	MaxRefresh int
 	// Sleep waits, or returns early with ctx's error; tests replace it.
 	Sleep func(ctx context.Context, d time.Duration) error
+	// EndWait bounds the wait for a range answer's end once all its bytes
+	// arrived: a chunked answer must still close cleanly.
+	EndWait time.Duration
 }
 
 // New returns a downloader with the PRD's defaults.
@@ -107,6 +110,7 @@ func New(client *http.Client) *Downloader {
 		Backoff:       []time.Duration{2 * time.Second, 8 * time.Second},
 		MaxRetryAfter: 60 * time.Second, // longer waits go back to the caller
 		MaxRefresh:    1,
+		EndWait:       10 * time.Second,
 	}
 }
 
@@ -241,7 +245,11 @@ func (d *Downloader) chunk(ctx context.Context, src *Source, dst *os.File, off, 
 	if src.Size > 0 && end >= src.Size {
 		end = src.Size - 1
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, src.URL, nil)
+	// The request has its own context, so that the wait for its answer's
+	// end can be bounded without canceling the download.
+	reqCtx, cancelReq := context.WithCancel(ctx)
+	defer cancelReq()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, src.URL, nil)
 	if err != nil {
 		return 0, apperr.New(apperr.Internal, "a source URL that does not parse")
 	}
@@ -336,7 +344,53 @@ func (d *Downloader) chunk(ctx context.Context, src *Source, dst *os.File, off, 
 	if written != want {
 		return written, &transient{err: apperr.New(apperr.Offline, "range cut short: %d of %d bytes", written, want)}
 	}
+	// The answer must end right after the bytes asked for. A chunked answer
+	// that loses its final chunk, or one that carries more bytes, is not
+	// one complete answer: its bytes are taken back, the file returns to
+	// the range's start, and the progress with it (review of Phase 1 R2).
+	if err := d.endOfAnswer(ctx, cancelReq, res.Body); err != nil {
+		if rerr := rollback(dst, off, written, progress); rerr != nil {
+			return 0, rerr
+		}
+		return 0, err
+	}
 	return written, nil
+}
+
+// endOfAnswer waits, at most EndWait, for the body to end cleanly.
+func (d *Downloader) endOfAnswer(ctx context.Context, cancelReq context.CancelFunc, body io.Reader) error {
+	wait := d.EndWait
+	if wait <= 0 {
+		wait = 10 * time.Second
+	}
+	timer := time.AfterFunc(wait, cancelReq)
+	defer timer.Stop()
+	var one [1]byte
+	n, err := io.ReadAtLeast(body, one[:], 1)
+	switch {
+	case n > 0:
+		return apperr.New(apperr.RestartNeeded, "range answer carries more bytes than asked for")
+	case err == io.EOF:
+		return nil
+	case ctx.Err() != nil:
+		return ctx.Err()
+	}
+	return &transient{err: apperr.Wrap(apperr.Offline, stripURL(err), "range answer did not end cleanly")}
+}
+
+// rollback removes the bytes a range wrote from off on, and reports them
+// back to the progress as negative.
+func rollback(dst *os.File, off, written int64, progress func(int64)) error {
+	if err := dst.Truncate(off); err != nil {
+		return writeError(err)
+	}
+	if _, err := dst.Seek(off, io.SeekStart); err != nil {
+		return apperr.Wrap(apperr.Internal, err, "seeking the destination")
+	}
+	if written > 0 && progress != nil {
+		progress(-written)
+	}
+	return nil
 }
 
 // writeError maps a failed write: a full disk has its own code.
