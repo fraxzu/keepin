@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "releases": [
+    {
+      "name": "yt-dlp",
+      "publisher": "yt-dlp/yt-dlp",
+      "version": "2026.12.12",
+      "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp.exe",
+      "asset": "yt-dlp.exe",
+      "size": 23676803,
+      "sha256": "4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6",
+      "sums": {
+        "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/SHA2-256SUMS",
+        "format": "gnu",
+        "signature": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/SHA2-256SUMS.sig",
+        "key": "yt-dlp.asc"
+      },
+      "files": [{"from": "yt-dlp.exe", "to": "yt-dlp.exe"}],
+      "exe": "yt-dlp.exe",
+      "probes": [{"args": ["--version"], "want": "2026.12.12"}],
+      "installedSize": 23676803,
+      "license": "Unlicense"
+    },
+    {
+      "name": "ffmpeg",
+      "publisher": "FFmpeg-Builds/FFmpeg-Builds",
+      "version": "n9.1-7-gb19b76de55",
+      "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1.zip",
+      "asset": "ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1.zip",
+      "size": 82792900,
+      "sha256": "6a8af335105d39a89a4314b03d913e5e2d37a54301ba3c88e9d4a02b04fdced7",
+      "sums": {
+        "url": "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/checksums.sha256",
+        "format": "gnu"
+      },
+      "archive": "zip",
+      "files": [
+        {"from": "ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1/bin/ffmpeg.exe", "to": "ffmpeg.exe"},
+        {"from": "ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1/bin/avcodec-63.dll", "to": "avcodec-63.dll"},
+        {"from": "ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1/bin/avdevice-63.dll", "to": "avdevice-63.dll"},
+        {"from": "ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1/bin/avfilter-12.dll", "to": "avfilter-12.dll"},
+        {"from": "ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1/bin/avformat-63.dll", "to": "avformat-63.dll"},
+        {"from": "ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1/bin/avutil-61.dll", "to": "avutil-61.dll"},
+        {"from": "ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1/bin/swresample-7.dll", "to": "swresample-7.dll"},
+        {"from": "ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1/bin/swscale-10.dll", "to": "swscale-10.dll"},
+        {"from": "ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1/LICENSE.txt", "to": "LICENSE.txt"}
+      ],
+      "exe": "ffmpeg.exe",
+      "probes": [
+        {"args": ["-hide_banner", "-version"], "want": "ffmpeg version n9.1-7-gb19b76de55"},
+        {"args": ["-hide_banner", "-encoders"], "want": "libmp3lame"}
+      ],
+      "installedSize": 161904611,
+      "license": "LGPL-3.0-or-later (LICENSE.txt)"
+    },
+    {
+      "name": "deno",
+      "publisher": "denoland/deno",
+      "version": "2.9.9",
+      "url": "https://github.com/denoland/deno/releases/download/v2.9.9/deno-x86_64-pc-windows-msvc.zip",
+      "asset": "deno-x86_64-pc-windows-msvc.zip",
+      "size": 44360302,
+      "sha256": "efdeb5d780faba02b4af2dddaaae6b360c188f97f0e43774df56e0240b7aeade",
+      "sums": {
+        "url": "https://github.com/denoland/deno/releases/download/v2.9.9/deno-x86_64-pc-windows-msvc.zip.sha256sum",
+        "format": "powershell"
+      },
+      "archive": "zip",
+      "files": [{"from": "deno.exe", "to": "deno.exe"}],
+      "exe": "deno.exe",
+      "probes": [{"args": ["--version"], "want": "deno 2.9.9"}],
+      "installedSize": 101419296,
+      "license": "MIT"
+    }
+  ]
+}

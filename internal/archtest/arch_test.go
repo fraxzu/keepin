@@ -17,6 +17,7 @@ import (
 // core lists the shared packages, relative to internal/.
 var core = []string{
 	"apperr",
+	"components",
 	"engine",
 	"fsutil",
 	"i18n",
