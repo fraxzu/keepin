@@ -459,6 +459,10 @@ func TestCloseWhileRunningAsks(t *testing.T) {
 	h.app.AskClose()
 	h.until("dialog", func() bool { return h.tt.HasText("Masih ada unduhan yang berjalan") })
 	h.shot("13-tutup-terang")
+	// Enter on the dialog as it opens keeps the downloads (PRD 4.4).
+	if !h.tt.Focused("Tetap di sini") {
+		t.Error("the safe choice does not have the focus")
+	}
 	if err := h.tt.Click("Batalkan dan keluar"); err != nil {
 		t.Fatal(err)
 	}
