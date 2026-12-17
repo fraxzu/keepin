@@ -29,10 +29,11 @@ import (
 
 // fakeLooker answers lookups as the engine would, without the network.
 type fakeLooker struct {
-	mu    sync.Mutex
-	block chan struct{}
-	err   error
-	calls int
+	mu         sync.Mutex
+	thumbBlock chan struct{}
+	block      chan struct{}
+	err        error
+	calls      int
 }
 
 var bunnyOptions = planner.Options(&platform.Media{Duration: 634566 * time.Millisecond, Streams: []platform.Stream{
@@ -71,6 +72,12 @@ func (f *fakeLooker) Lookup(ctx context.Context, text string) (*engine.Lookup, e
 
 // Thumbnail returns a generated 16:9 picture.
 func (f *fakeLooker) Thumbnail(ctx context.Context, m *platform.Media) ([]byte, error) {
+	f.mu.Lock()
+	block := f.thumbBlock
+	f.mu.Unlock()
+	if block != nil {
+		<-block
+	}
 	img := image.NewRGBA(image.Rect(0, 0, 320, 180))
 	for y := range 180 {
 		for x := range 320 {
@@ -454,18 +461,35 @@ func TestCloseWhileRunningAsks(t *testing.T) {
 	}
 }
 
+// TestLoadErrorMessage: a settings file that cannot be read says so, not
+// that a change failed to save (found by the UI Automation run).
+func TestLoadErrorMessage(t *testing.T) {
+	if err := RegisterFonts(); err != nil {
+		t.Fatal(err)
+	}
+	d := Deps{Looker: &fakeLooker{}, Jobs: &fakeJobs{}, Initial: settings.Defaults(), DefaultDir: `C:\x`,
+		LoadErr: errors.New("state_write_failed: settings.json is damaged")}
+	tt := ui.NewTester(View(d, nil, nil), 960, 680)
+	defer tt.Close()
+	tt.Frame()
+	if !tt.HasText("Pengaturan tidak terbaca") || tt.HasText("Perubahan belum tersimpan") {
+		t.Fatalf("load error shown as %v", tt.Texts())
+	}
+}
+
 // TestAccessibilityTree checks that every control the flows use has a
 // name and a role screen readers read (PRD 5.8).
 func TestAccessibilityTree(t *testing.T) {
 	h := newHarness(t, 960, 680, false, settings.Defaults())
+	block := make(chan struct{})
+	h.looker.thumbBlock = block
+	defer close(block)
 	h.search(bunnyURL)
 	h.until("result", func() bool { return h.tt.HasText("1920 × 1080") })
 	tree := fmt.Sprintf("%+v", h.tt.Access())
-	for _, want := range []string{"Tempel tautan", "Tempel", "Cari", "Navigasi utama", "Unduh 1920 × 1080 H.264", "Jenis unduhan", "Ubah folder tujuan"} {
+	for _, want := range []string{"Tempel tautan", "Tempel", "Cari", "Navigasi utama", "Unduh 1920 × 1080 H.264", "Jenis unduhan", "Ubah folder tujuan", "Memuat gambar pratinjau"} {
 		if !strings.Contains(tree, want) {
 			t.Errorf("the accessibility tree lacks %q", want)
 		}
 	}
 }
-
-var _ = errors.New

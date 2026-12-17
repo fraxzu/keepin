@@ -68,7 +68,7 @@ func downloadScreen(m *Model, root ui.Element) {
 		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.PaddingX(contentPad), s.PaddingBottom(contentPad), s.Gap(16)).Children(func() {
 				ui.Show(func() bool { return m.loadErr.Get() != "" }, func() {
-					banner(kindWarning, m.t("settings.savefailed"), func() string { return m.loadErr.Get() }, func() {
+					banner(kindWarning, m.t("settings.loadfailed"), func() string { return m.loadErr.Get() }, func() {
 						button("ghost", nil, m.t("bulk.ignore"), func() { m.loadErr.Set("") }).Style(smallPill)
 					})
 				})
@@ -192,7 +192,7 @@ func loadingState(m *Model) {
 				ui.Box().Style(s.Width(s.Percent(80)), s.Height(18), s.Radius(9), s.Background(neutralBg))
 				ui.Box().Style(s.Width(s.Percent(45)), s.Height(14), s.Radius(7), s.Background(neutralBg))
 				ui.Row().Style(s.Gap(10), s.Align(s.Center), s.MarginTop(8)).Children(func() {
-					ui.Spinner().Style(s.Width(18), s.Height(18))
+					ui.Spinner().Style(s.Width(18), s.Height(18)).Label(m.t("lookup.loading"))
 					ui.Text(m.t("lookup.loading")).Style(mutedText)
 				})
 			})
@@ -240,7 +240,7 @@ func resultState(m *Model, compact func() bool) {
 					ui.Column().Style(fill, s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 						ui.Show(func() bool { return m.thumbErr.Get() }, func() {
 							ui.Text(m.t("preview.nothumb")).Style(metaText)
-						}, func() { ui.Spinner().Style(s.Width(18), s.Height(18)) })
+						}, func() { ui.Spinner().Style(s.Width(18), s.Height(18)).Label(m.t("preview.loading")) })
 					})
 				})
 			})
