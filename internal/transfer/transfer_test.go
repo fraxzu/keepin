@@ -1,0 +1,330 @@
+package transfer
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"keepin.my.id/desktop/internal/apperr"
+)
+
+// rangeServer serves data with byte ranges; misbehave may alter a response.
+func rangeServer(t *testing.T, data []byte, misbehave func(w http.ResponseWriter, r *http.Request, first, last int64) bool) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rng := r.Header.Get("Range")
+		if rng == "" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		var first, last int64
+		if _, err := fmt.Sscanf(rng, "bytes=%d-%d", &first, &last); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if last >= int64(len(data)) {
+			last = int64(len(data)) - 1
+		}
+		if misbehave != nil && misbehave(w, r, first, last) {
+			return
+		}
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", first, last, len(data)))
+		w.Header().Set("Content-Length", strconv.FormatInt(last-first+1, 10))
+		w.WriteHeader(http.StatusPartialContent)
+		w.Write(data[first : last+1])
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func testData(n int) []byte {
+	b := make([]byte, n)
+	rand.Read(b)
+	return b
+}
+
+func newDL(srv *httptest.Server) *Downloader {
+	d := New(srv.Client())
+	d.Chunk = 1000
+	d.Sleep = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
+	return d
+}
+
+func tempFile(t *testing.T) *os.File {
+	f, err := os.Create(filepath.Join(t.TempDir(), "part"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	return f
+}
+
+func readAll(t *testing.T, f *os.File) []byte {
+	b, err := os.ReadFile(f.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestFetchWhole(t *testing.T) {
+	data := testData(10_500)
+	srv := rangeServer(t, data, nil)
+	f := tempFile(t)
+	var progress int64
+	n, err := newDL(srv).Fetch(context.Background(), Source{URL: srv.URL, Size: int64(len(data))}, f, 0, func(k int64) { progress += k }, nil)
+	if err != nil || n != int64(len(data)) || progress != n {
+		t.Fatalf("Fetch = %d, %v (progress %d)", n, err, progress)
+	}
+	if !bytes.Equal(readAll(t, f), data) {
+		t.Fatal("content differs")
+	}
+}
+
+func TestFetchUnknownSize(t *testing.T) {
+	data := testData(2_345)
+	srv := rangeServer(t, data, nil)
+	f := tempFile(t)
+	n, err := newDL(srv).Fetch(context.Background(), Source{URL: srv.URL}, f, 0, nil, nil)
+	if err != nil || n != int64(len(data)) || !bytes.Equal(readAll(t, f), data) {
+		t.Fatalf("Fetch = %d, %v", n, err)
+	}
+}
+
+func TestFetchResumeFromOffset(t *testing.T) {
+	data := testData(5_000)
+	srv := rangeServer(t, data, nil)
+	f := tempFile(t)
+	f.Write(data[:1_234])
+	n, err := newDL(srv).Fetch(context.Background(), Source{URL: srv.URL, Size: int64(len(data))}, f, 1_234, nil, nil)
+	if err != nil || n != int64(len(data)) || !bytes.Equal(readAll(t, f), data) {
+		t.Fatalf("resume = %d, %v", n, err)
+	}
+}
+
+func TestFetchRejectsUnsafeAnswers(t *testing.T) {
+	data := testData(3_000)
+	cases := map[string]struct {
+		mis  func(w http.ResponseWriter, r *http.Request, first, last int64) bool
+		code apperr.Code
+	}{
+		"206 wrong position": {func(w http.ResponseWriter, r *http.Request, first, last int64) bool {
+			if first == 1000 {
+				w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", first+10, last, len(data)))
+				w.WriteHeader(http.StatusPartialContent)
+				w.Write(data[first+10 : last+1])
+				return true
+			}
+			return false
+		}, apperr.RestartNeeded},
+		"206 other total": {func(w http.ResponseWriter, r *http.Request, first, last int64) bool {
+			if first == 1000 {
+				w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", first, last, len(data)+1))
+				w.WriteHeader(http.StatusPartialContent)
+				w.Write(data[first : last+1])
+				return true
+			}
+			return false
+		}, apperr.RestartNeeded},
+		"200 mid-file": {func(w http.ResponseWriter, r *http.Request, first, last int64) bool {
+			if first == 1000 {
+				w.WriteHeader(http.StatusOK)
+				w.Write(data)
+				return true
+			}
+			return false
+		}, apperr.RestartNeeded},
+		"416": {func(w http.ResponseWriter, r *http.Request, first, last int64) bool {
+			if first == 1000 {
+				w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+				return true
+			}
+			return false
+		}, apperr.RestartNeeded},
+		"429": {func(w http.ResponseWriter, r *http.Request, first, last int64) bool {
+			w.Header().Set("Retry-After", "30")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return true
+		}, apperr.RateLimited},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			srv := rangeServer(t, data, c.mis)
+			f := tempFile(t)
+			n, err := newDL(srv).Fetch(context.Background(), Source{URL: srv.URL, Size: int64(len(data))}, f, 0, nil, nil)
+			if apperr.CodeOf(err) != c.code {
+				t.Fatalf("err = %v, want %s", err, c.code)
+			}
+			// Nothing after the bad answer was appended.
+			if got := readAll(t, f); int64(len(got)) != n || !bytes.Equal(got, data[:n]) {
+				t.Fatalf("appended unsafe bytes: n=%d len=%d", n, len(got))
+			}
+		})
+	}
+}
+
+func TestFetchRetriesTransient(t *testing.T) {
+	data := testData(4_000)
+	var fails atomic.Int32
+	srv := rangeServer(t, data, func(w http.ResponseWriter, r *http.Request, first, last int64) bool {
+		if first == 2000 && fails.Add(1) <= 2 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return true
+		}
+		return false
+	})
+	f := tempFile(t)
+	var waits []time.Duration
+	d := newDL(srv)
+	d.Sleep = func(ctx context.Context, w time.Duration) error { waits = append(waits, w); return nil }
+	n, err := d.Fetch(context.Background(), Source{URL: srv.URL, Size: int64(len(data))}, f, 0, nil, nil)
+	if err != nil || n != int64(len(data)) || !bytes.Equal(readAll(t, f), data) {
+		t.Fatalf("Fetch = %d, %v", n, err)
+	}
+	if len(waits) != 2 || waits[0] != 2*time.Second || waits[1] != 8*time.Second {
+		t.Fatalf("waits = %v", waits)
+	}
+	// A third failure in a row gives up.
+	fails.Store(-10)
+	f2 := tempFile(t)
+	if _, err := d.Fetch(context.Background(), Source{URL: srv.URL, Size: int64(len(data))}, f2, 0, nil, nil); apperr.CodeOf(err) != apperr.Offline {
+		t.Fatalf("persistent 503: %v", err)
+	}
+}
+
+func TestFetchCutShortIsRetried(t *testing.T) {
+	data := testData(3_000)
+	var once atomic.Bool
+	srv := rangeServer(t, data, func(w http.ResponseWriter, r *http.Request, first, last int64) bool {
+		if first == 1000 && once.CompareAndSwap(false, true) {
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", first, last, len(data)))
+			w.Header().Set("Content-Length", strconv.FormatInt(last-first+1, 10))
+			w.WriteHeader(http.StatusPartialContent)
+			w.Write(data[first : first+100]) // connection ends early
+			return true
+		}
+		return false
+	})
+	f := tempFile(t)
+	n, err := newDL(srv).Fetch(context.Background(), Source{URL: srv.URL, Size: int64(len(data))}, f, 0, nil, nil)
+	if err != nil || n != int64(len(data)) || !bytes.Equal(readAll(t, f), data) {
+		t.Fatalf("Fetch = %d, %v", n, err)
+	}
+}
+
+func TestFetchRefreshesExpiredURL(t *testing.T) {
+	data := testData(3_000)
+	srv := rangeServer(t, data, func(w http.ResponseWriter, r *http.Request, first, last int64) bool {
+		if first >= 1000 && !strings.Contains(r.URL.RawQuery, "fresh") {
+			w.WriteHeader(http.StatusForbidden)
+			return true
+		}
+		return false
+	})
+	src := Source{URL: srv.URL + "/?old", Size: int64(len(data)), Identity: "v1"}
+	refresh := func(ctx context.Context) (Source, error) {
+		return Source{URL: srv.URL + "/?fresh", Size: int64(len(data)), Identity: "v1"}, nil
+	}
+	f := tempFile(t)
+	n, err := newDL(srv).Fetch(context.Background(), src, f, 0, nil, refresh)
+	if err != nil || n != int64(len(data)) || !bytes.Equal(readAll(t, f), data) {
+		t.Fatalf("Fetch = %d, %v", n, err)
+	}
+	// A refresh that returns another version must not be appended to.
+	other := func(ctx context.Context) (Source, error) {
+		return Source{URL: srv.URL + "/?fresh", Size: int64(len(data)), Identity: "v2"}, nil
+	}
+	f2 := tempFile(t)
+	if _, err := newDL(srv).Fetch(context.Background(), src, f2, 0, nil, other); apperr.CodeOf(err) != apperr.RestartNeeded {
+		t.Fatalf("other version: %v", err)
+	}
+	// A second refusal after the one renewal is final.
+	var calls int
+	stale := func(ctx context.Context) (Source, error) {
+		calls++
+		return Source{URL: srv.URL + "/?still-old", Size: int64(len(data)), Identity: "v1"}, nil
+	}
+	f4 := tempFile(t)
+	if _, err := newDL(srv).Fetch(context.Background(), src, f4, 0, nil, stale); apperr.CodeOf(err) != apperr.SourceRefused || calls != 1 {
+		t.Fatalf("refused renewal: %v after %d renewals", err, calls)
+	}
+	// Without a refresh, the refusal is final.
+	f3 := tempFile(t)
+	if _, err := newDL(srv).Fetch(context.Background(), src, f3, 0, nil, nil); apperr.CodeOf(err) != apperr.SourceRefused {
+		t.Fatalf("no refresh: %v", err)
+	}
+}
+
+func TestFetchSourceChunk(t *testing.T) {
+	data := testData(5_000)
+	var ranges atomic.Int32
+	srv := rangeServer(t, data, func(w http.ResponseWriter, r *http.Request, first, last int64) bool {
+		ranges.Add(1)
+		return false
+	})
+	f := tempFile(t)
+	if _, err := newDL(srv).Fetch(context.Background(), Source{URL: srv.URL, Size: 5_000, Chunk: 500}, f, 0, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if ranges.Load() != 10 {
+		t.Fatalf("%d ranges, want 10 of 500 bytes", ranges.Load())
+	}
+}
+
+func TestFetchCancel(t *testing.T) {
+	data := testData(50_000)
+	ctx, cancel := context.WithCancel(context.Background())
+	srv := rangeServer(t, data, func(w http.ResponseWriter, r *http.Request, first, last int64) bool {
+		if first >= 5000 {
+			cancel()
+		}
+		return false
+	})
+	f := tempFile(t)
+	_, err := newDL(srv).Fetch(ctx, Source{URL: srv.URL, Size: int64(len(data))}, f, 0, nil, nil)
+	if apperr.CodeOf(err) != apperr.Canceled {
+		t.Fatalf("cancel: %v", err)
+	}
+}
+
+func TestCheck(t *testing.T) {
+	data := testData(3_000)
+	var last string
+	srv := rangeServer(t, data, func(w http.ResponseWriter, r *http.Request, first, last_ int64) bool {
+		last = r.Header.Get("Range")
+		if strings.Contains(r.URL.RawQuery, "refused") && first > 1000 {
+			w.WriteHeader(http.StatusForbidden)
+			return true
+		}
+		return false
+	})
+	d := newDL(srv)
+	if _, err := d.Check(context.Background(), Source{URL: srv.URL, Size: 3_000}); err != nil || last != "bytes=2999-2999" {
+		t.Fatalf("check = %v, range %q", err, last)
+	}
+	if _, err := d.Check(context.Background(), Source{URL: srv.URL + "/?refused", Size: 3_000}); err != ErrRefused {
+		t.Fatalf("refused check = %v", err)
+	}
+}
+
+func TestParseContentRange(t *testing.T) {
+	a, b, c, ok := parseContentRange("bytes 0-9/100")
+	if !ok || a != 0 || b != 9 || c != 100 {
+		t.Fatal("valid range")
+	}
+	for _, bad := range []string{"", "bytes */100", "items 0-9/100", "bytes 0-9/*", "bytes 0-x/100"} {
+		if _, _, _, ok := parseContentRange(bad); ok {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}
