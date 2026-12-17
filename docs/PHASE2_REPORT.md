@@ -447,7 +447,8 @@ cc144eb fix(ui): give the title bar the theme setting
 975d2a8 test(jobs): resolve each bulk item on its own (PRD U23)
 ```
 
-PR: <<PR_URL>>
+PR: https://github.com/fraxzu/keepin-desktop/pull/4 (commit dokumen
+`eb74a4a`, `c5cbc6a`, `91b9ec1` menyusul daftar di atas).
 
 `scripts/build.ps1` di branch ini berbeda dari versi PR #3
 (`fix/phase1-followups`); konflik kecil diperkirakan saat keduanya
