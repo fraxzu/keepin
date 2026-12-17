@@ -139,12 +139,66 @@ func Parse(raw string) (Link, error) {
 		return Link{}, apperr.New(apperr.Unsupported, "domain is not a supported platform")
 	}
 	if p != YouTube {
-		u.Scheme = "https"
-		u.Host = host
-		u.User = nil
-		return Link{Platform: p, URL: u.String()}, nil
+		return parseOther(p, host, u)
 	}
 	return parseYouTube(host, u)
+}
+
+// shapes are the link forms of one post per platform (PRD 6.1): a
+// profile, a feed or a story is not one media. The first group, when
+// there is one, is the media ID.
+var shapes = map[Platform][]*regexp.Regexp{
+	TikTok: {
+		regexp.MustCompile(`^(?:www\.|m\.)?tiktok\.com/@[^/]+/video/(\d+)/?$`),
+		regexp.MustCompile(`^(?:www\.|m\.)?tiktok\.com/(?:v|embed/v2|embed)/(\d+)(?:\.html)?/?$`),
+		regexp.MustCompile(`^(?:www\.)?tiktok\.com/t/[A-Za-z0-9]+/?$`),
+		regexp.MustCompile(`^(?:vm|vt)\.tiktok\.com/[A-Za-z0-9]+/?$`),
+	},
+	Instagram: {
+		regexp.MustCompile(`^(?:www\.)?instagram\.com/(?:[A-Za-z0-9._]+/)?(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)/?$`),
+	},
+	Facebook: {
+		regexp.MustCompile(`^(?:www\.|m\.|web\.)?facebook\.com/(?:watch/?|video\.php)$`), // ?v=ID
+		regexp.MustCompile(`^(?:www\.|m\.|web\.)?facebook\.com/[^/]+/videos/(?:[^/]+/)?(\d+)/?$`),
+		regexp.MustCompile(`^(?:www\.|m\.|web\.)?facebook\.com/(?:reel|reels)/(\d+)/?$`),
+		regexp.MustCompile(`^(?:www\.|m\.|web\.)?facebook\.com/share/(?:v|r)/[A-Za-z0-9]+/?$`),
+		regexp.MustCompile(`^(?:www\.|m\.|web\.)?facebook\.com/[^/]+/posts/[A-Za-z0-9]+/?$`),
+		regexp.MustCompile(`^(?:www\.)?fb\.watch/[A-Za-z0-9_-]+/?$`),
+	},
+	X: {
+		regexp.MustCompile(`^(?:www\.|mobile\.)?(?:x|twitter)\.com/(?:[A-Za-z0-9_]+|i(?:/web)?)/status/(\d+)(?:/(?:video|photo)/\d)?/?$`),
+	},
+}
+
+// parseOther checks a link of a platform read through yt-dlp. Its query is
+// kept only where it names the media (Facebook's ?v=); tracking parameters
+// go.
+func parseOther(p Platform, host string, u *url.URL) (Link, error) {
+	path := strings.TrimSuffix(host+u.EscapedPath(), "")
+	var id string
+	matched := false
+	for _, re := range shapes[p] {
+		if m := re.FindStringSubmatch(path); m != nil {
+			matched = true
+			if len(m) > 1 {
+				id = m[1]
+			}
+			break
+		}
+	}
+	if !matched {
+		return Link{}, apperr.New(apperr.InvalidLink, "%s link without one post", p.Name())
+	}
+	query := ""
+	if p == Facebook && (strings.HasSuffix(u.Path, "/watch") || strings.HasSuffix(u.Path, "/watch/") || strings.HasSuffix(u.Path, "video.php")) {
+		v := u.Query().Get("v")
+		if v == "" || strings.Trim(v, "0123456789") != "" {
+			return Link{}, apperr.New(apperr.InvalidLink, "Facebook watch link without a video")
+		}
+		id, query = v, "v="+v
+	}
+	clean := url.URL{Scheme: "https", Host: host, Path: u.Path, RawQuery: query}
+	return Link{Platform: p, URL: clean.String(), ID: id}, nil
 }
 
 // isPrivate reports addresses that never belong to a public platform.
