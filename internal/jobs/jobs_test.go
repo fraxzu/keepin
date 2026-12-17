@@ -247,6 +247,7 @@ func TestBulkLines(t *testing.T) {
 	f := newFake()
 	f.lookupBlock = true
 	m := New(f, 2)
+	m.Missing = func(tool string) bool { return tool == "yt-dlp" } // not installed
 	defer m.Shutdown(context.Background())
 	m.AddChosen(media("eeeeeeeeee1"), opt1080, "D:/out") // unfinished, for the duplicate
 	text := "https://youtu.be/eeeeeeeeee1\nhttps://youtu.be/eeeeeeeeee2\nhttps://youtu.be/eeeeeeeeee3\nhttps://youtu.be/eeeeeeeeee4\n\nhttps://vt.tiktok.com/ZSabc/\nhalo\nhttps://example.com/x"
@@ -258,7 +259,7 @@ func TestBulkLines(t *testing.T) {
 	if !js[1].Duplicate || js[1].State != NeedsAction {
 		t.Errorf("duplicate link: %+v", js[1])
 	}
-	if js[5].State != WaitingTool || js[5].Err != apperr.ToolRequired || js[5].Line != 6 {
+	if js[5].State != WaitingTool || js[5].Err != apperr.ToolRequired || js[5].Line != 6 || js[5].Tool != "yt-dlp" {
 		t.Errorf("tiktok line: %+v", js[5])
 	}
 	// At most two lookups at once.

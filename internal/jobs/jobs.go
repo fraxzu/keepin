@@ -34,10 +34,11 @@ type State string
 const (
 	Waiting     State = "waiting"  // accepted, waiting for its turn
 	Looking     State = "looking"  // reading the link's media
-	WaitingTool State = "tool"     // needs a component (Phase 3)
+	WaitingTool State = "tool"     // waits for a component (Job.Tool)
 	NeedsAction State = "action"   // a choice is the user's
 	Downloading State = "download" // bytes moving
 	Muxing      State = "mux"
+	Converting  State = "convert" // FFmpeg's MP3 conversion
 	Verifying   State = "verify"
 	Finalizing  State = "finalize"
 	Done        State = "done"
@@ -51,7 +52,7 @@ func (s State) Finished() bool { return s == Done || s == Failed || s == Cancele
 // Busy reports a state whose work runs now.
 func (s State) Busy() bool {
 	switch s {
-	case Looking, Downloading, Muxing, Verifying, Finalizing:
+	case Looking, Downloading, Muxing, Converting, Verifying, Finalizing:
 		return true
 	}
 	return false
@@ -101,6 +102,9 @@ type Job struct {
 	// Options are the choices of a job whose preferred quality was not
 	// offered, for the user to pick one.
 	Options []planner.Option
+	// Tool is the component a WaitingTool job waits for: "yt-dlp",
+	// "ffmpeg" or "deno".
+	Tool string
 }
 
 // Fraction returns the share done, or -1 while the total is unknown.
@@ -158,6 +162,11 @@ type Manager struct {
 	Every time.Duration
 	// Now reads the clock; tests replace it.
 	Now func() time.Time
+	// Missing reports a component that is not ready to run ("yt-dlp",
+	// "ffmpeg", "deno"); nil knows of none. A job that needs one waits for
+	// it before the step that needs it, lookups included (PRD 7.1, 8.1),
+	// and takes no transfer slot meanwhile.
+	Missing func(tool string) bool
 }
 
 // New returns a manager running at most maxActive transfers at once.
@@ -237,6 +246,9 @@ func (m *Manager) AddChosen(media *platform.Media, opt planner.Option, dir strin
 	e.job.HasOption = true
 	e.job.Dir = dir
 	m.holdSilentLocked(e)
+	if e.job.State == Waiting {
+		m.waitToolLocked(e)
+	}
 	j := e.job
 	m.mu.Unlock()
 	m.notify(true)
@@ -273,12 +285,11 @@ func (m *Manager) AddLines(lines []link.Line, pref planner.Preference, dir strin
 		e.job.MediaID = l.Link.ID
 		e.job.Dir = dir
 		switch {
-		case l.Link.Platform != link.YouTube:
-			e.job.State = WaitingTool
-			e.job.Err = apperr.ToolRequired
 		case dup:
 			e.job.State = NeedsAction
 			e.job.Duplicate = true
+		default:
+			m.waitToolLocked(e)
 		}
 		sum.Queued++
 	}
@@ -351,13 +362,8 @@ func (m *Manager) Retry(id int) {
 	e.job.Attempt++
 	e.job.Err, e.job.ErrDetail, e.job.RetryAfter = "", "", 0
 	e.job.Done, e.job.Total, e.job.Speed, e.job.ETA = 0, 0, 0, -1
-	if e.job.Platform != string(link.YouTube) {
-		e.job.State = WaitingTool
-		e.job.Err = apperr.ToolRequired
-	} else {
-		e.job.Duplicate = m.duplicateLocked(e)
-		m.resumeLocked(e)
-	}
+	e.job.Duplicate = m.duplicateLocked(e)
+	m.resumeLocked(e)
 	m.mu.Unlock()
 	m.notify(true)
 	m.schedule()
@@ -384,7 +390,7 @@ func (m *Manager) Confirm(id int) {
 // else its turn. Consent to save without audio holds only for the option
 // the user agreed to (quietOK); any other silent option is asked again.
 func (m *Manager) resumeLocked(e *entry) {
-	e.job.Silent = false
+	e.job.Silent, e.job.Tool = false, ""
 	switch {
 	case e.job.Duplicate:
 		e.job.State = NeedsAction
@@ -399,6 +405,48 @@ func (m *Manager) resumeLocked(e *entry) {
 	default:
 		e.job.State = Waiting
 		m.holdSilentLocked(e)
+		if e.job.State == Waiting {
+			m.waitToolLocked(e)
+		}
+	}
+}
+
+// waitToolLocked puts a job ready for its next step in WaitingTool when
+// that step needs a component that is missing: yt-dlp to read a link of a
+// platform other than YouTube, or the chosen option's (FFmpeg for MP3).
+func (m *Manager) waitToolLocked(e *entry) {
+	if m.Missing == nil {
+		return
+	}
+	need := ""
+	switch {
+	case e.media == nil && e.job.Platform != "" && e.job.Platform != string(link.YouTube):
+		need = "yt-dlp"
+	case e.job.HasOption && e.job.Option.Tool != "":
+		need = e.job.Option.Tool
+	}
+	if need != "" && m.Missing(need) {
+		e.job.State, e.job.Err, e.job.Tool = WaitingTool, apperr.ToolRequired, need
+	}
+}
+
+// ToolReady resumes the jobs waiting for the component, each at the step
+// it stopped before (PRD 9.2.6). A canceled or failed install calls
+// nothing: the jobs keep waiting, and nothing restarts by itself.
+func (m *Manager) ToolReady(tool string) {
+	m.mu.Lock()
+	n := 0
+	for _, e := range m.entries {
+		if e.job.State == WaitingTool && e.job.Tool == tool && !e.busy {
+			e.job.Err, e.job.ErrDetail = "", ""
+			m.resumeLocked(e)
+			n++
+		}
+	}
+	m.mu.Unlock()
+	if n > 0 {
+		m.notify(true)
+		m.schedule()
 	}
 }
 
@@ -466,8 +514,7 @@ func (m *Manager) Choose(id int, optionID string) error {
 	e.job.Option, e.job.HasOption, e.job.OptionID = opt, true, opt.ID
 	e.job.Options = nil
 	e.job.Err = ""
-	e.job.State = Waiting
-	m.holdSilentLocked(e)
+	m.resumeLocked(e)
 	m.mu.Unlock()
 	m.notify(true)
 	m.schedule()
@@ -598,8 +645,7 @@ func (m *Manager) lookup(ctx context.Context, e *entry, gen int) {
 		return
 	}
 	e.job.Option, e.job.HasOption, e.job.OptionID = opt, true, opt.ID
-	e.job.State = Waiting
-	m.holdSilentLocked(e)
+	m.resumeLocked(e)
 }
 
 func (m *Manager) run(ctx context.Context, e *entry, gen int) {
@@ -633,6 +679,13 @@ func (m *Manager) failLocked(e *entry, err error) {
 		e.job.State = Canceled
 		return
 	}
+	if code == apperr.ToolRequired {
+		// The component went missing (removed, or found broken): the job
+		// waits for it rather than failing.
+		e.job.State, e.job.Err, e.job.Tool = WaitingTool, code, apperr.ToolOf(err)
+		e.job.ErrDetail = err.Error()
+		return
+	}
 	e.job.State = Failed
 	e.job.Err = code
 	e.job.ErrDetail = err.Error()
@@ -645,6 +698,7 @@ func (m *Manager) failLocked(e *entry, err error) {
 var stageStates = map[engine.Stage]State{
 	engine.StageDownloading: Downloading,
 	engine.StageMuxing:      Muxing,
+	engine.StageConverting:  Converting,
 	engine.StageVerifying:   Verifying,
 	engine.StageFinalizing:  Finalizing,
 }

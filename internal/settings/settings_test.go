@@ -2,9 +2,12 @@ package settings
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"keepin.my.id/desktop/internal/apperr"
@@ -13,7 +16,7 @@ import (
 func TestLoadMissingGivesDefaults(t *testing.T) {
 	st := &Store{Path: filepath.Join(t.TempDir(), "Keepin", "settings.json")}
 	s, err := st.Load()
-	if err != nil || s != Defaults() {
+	if err != nil || !reflect.DeepEqual(s, Defaults()) {
 		t.Fatalf("Load = %+v, %v", s, err)
 	}
 	if s.Quality != "1080" || s.MaxActive != 2 || s.Language != "id" || s.Theme != ThemeSystem {
@@ -30,7 +33,7 @@ func TestSaveAndReload(t *testing.T) {
 	}
 	got, err := (&Store{Path: st.Path}).Load()
 	want.SchemaVersion = SchemaVersion
-	if err != nil || got != want {
+	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("reloaded %+v, %v; want %+v", got, err, want)
 	}
 	// No temporary file is left beside it.
@@ -63,7 +66,7 @@ func TestDamagedFileKeepsDefaultsAndIsNotOverwrittenOnLoad(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "settings.json")
 	os.WriteFile(p, []byte("{not json"), 0o644)
 	s, err := (&Store{Path: p}).Load()
-	if apperr.CodeOf(err) != apperr.StateWriteFailed || s != Defaults() {
+	if apperr.CodeOf(err) != apperr.StateWriteFailed || !reflect.DeepEqual(s, Defaults()) {
 		t.Fatalf("damaged: %+v, %v", s, err)
 	}
 	if b, _ := os.ReadFile(p); string(b) != "{not json" {
@@ -105,5 +108,70 @@ func TestFailedReplaceKeepsOldFile(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(filepath.Dir(p)); len(entries) != 1 {
 		t.Fatalf("a failed save left %d entries", len(entries))
+	}
+}
+
+// TestUpdateKeepsComponentChoices: the interface and the component manager
+// both write through Update, and neither loses the other's change.
+func TestUpdateKeepsComponentChoices(t *testing.T) {
+	st := &Store{Path: filepath.Join(t.TempDir(), "settings.json")}
+	if _, err := st.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Update(func(s *Settings) {
+		s.Components = map[string]Choice{"yt-dlp": {"granted", "yt-dlp/yt-dlp"}}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Update(func(s *Settings) { s.Language = "en" }); err != nil {
+		t.Fatal(err)
+	}
+	back, err := (&Store{Path: st.Path}).Load()
+	if err != nil || back.Language != "en" || back.Components["yt-dlp"].Decision != "granted" {
+		t.Fatalf("after restart = %+v %v", back, err)
+	}
+	// Concurrent updates lose nothing.
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			st.Update(func(s *Settings) {
+				if s.Components == nil {
+					s.Components = map[string]Choice{}
+				}
+				s.Components[fmt.Sprintf("c%d", i)] = Choice{"later", "p"}
+			})
+		}()
+	}
+	wg.Wait()
+	if n := len(st.Current().Components); n != 21 {
+		t.Errorf("%d choices kept, want 21", n)
+	}
+}
+
+func TestBadChoicesAreNoConsent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	os.WriteFile(path, []byte(`{"schemaVersion":1,"components":{"yt-dlp":{"decision":"yes","publisher":"yt-dlp/yt-dlp"},"ffmpeg":{"decision":"granted"},"deno":{"decision":"later","publisher":"denoland/deno"}}}`), 0o644)
+	s, err := (&Store{Path: path}).Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Components) != 1 || s.Components["deno"].Decision != "later" {
+		t.Errorf("choices = %+v", s.Components)
+	}
+}
+
+func TestFailedUpdateChangesNothing(t *testing.T) {
+	dir := t.TempDir()
+	st := &Store{Path: filepath.Join(dir, "settings.json")}
+	st.Load()
+	st.Update(func(s *Settings) { s.Theme = ThemeDark })
+	st.Replace = func(src, dst string) error { return errors.New("disk said no") }
+	if _, err := st.Update(func(s *Settings) { s.Components = map[string]Choice{"yt-dlp": {"granted", "p"}} }); err == nil {
+		t.Fatal("update reported success")
+	}
+	if c := st.Current(); c.Components != nil || c.Theme != ThemeDark {
+		t.Errorf("memory changed: %+v", c)
 	}
 }

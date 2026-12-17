@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"keepin.my.id/desktop/internal/apperr"
 	"keepin.my.id/desktop/internal/planner"
@@ -41,6 +42,17 @@ type Settings struct {
 	Quality string `json:"quality"`
 	// MaxActive is how many transfers run at once, 1 to 4.
 	MaxActive int `json:"maxActive"`
+	// Components holds the user's decision about each optional component
+	// (yt-dlp, ffmpeg, deno), with the publisher it was given for (PRD 9.2,
+	// 10.1). A missing or unreadable entry is no consent.
+	Components map[string]Choice `json:"components,omitempty"`
+}
+
+// Choice is a decision about one component: "granted" (Pasang) or "later"
+// (Nanti), for one publisher.
+type Choice struct {
+	Decision  string `json:"decision"`
+	Publisher string `json:"publisher"`
 }
 
 // Defaults are the PRD's proposed defaults (5.5): system theme,
@@ -75,6 +87,16 @@ func (s Settings) Normalize() Settings {
 	if s.Folder != "" && !filepath.IsAbs(s.Folder) {
 		s.Folder = ""
 	}
+	clean := map[string]Choice{}
+	for name, c := range s.Components {
+		if (c.Decision == "granted" || c.Decision == "later") && c.Publisher != "" && name != "" {
+			clean[name] = c
+		}
+	}
+	s.Components = nil
+	if len(clean) > 0 {
+		s.Components = clean
+	}
 	s.SchemaVersion = SchemaVersion
 	return s
 }
@@ -87,6 +109,9 @@ type Store struct {
 	Replace func(src, dst string) error
 	// readOnly is set when the file was written by a newer Keepin.
 	readOnly bool
+	mu       sync.Mutex
+	cur      Settings
+	loaded   bool
 }
 
 // ErrNewer marks a file written by a newer Keepin: it is read as far as
@@ -97,6 +122,14 @@ var ErrNewer = errors.New("settings: written by a newer Keepin")
 // error; an unreadable or damaged one gives the defaults and an error to
 // show, and is left untouched until the user saves.
 func (st *Store) Load() (Settings, error) {
+	s, err := st.load()
+	st.mu.Lock()
+	st.cur, st.loaded = s, true
+	st.mu.Unlock()
+	return s, err
+}
+
+func (st *Store) load() (Settings, error) {
 	raw, err := os.ReadFile(st.Path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return Defaults(), nil
@@ -122,6 +155,59 @@ func (st *Store) Load() (Settings, error) {
 // synced and closed, read back and checked, then moved over the target in
 // one step. On any failure the old file stays as it was.
 func (st *Store) Save(s Settings) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if err := st.save(s); err != nil {
+		return err
+	}
+	st.cur, st.loaded = s.Normalize(), true
+	return nil
+}
+
+// Current returns the settings as last read or saved.
+func (st *Store) Current() Settings {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if !st.loaded {
+		return Defaults()
+	}
+	return clone(st.cur)
+}
+
+// Update changes the settings under one lock and saves them: the one way
+// the interface and the component manager both write settings.json, so
+// neither loses the other's change (PRD 10.2). On failure nothing changes.
+// A store without a path keeps the change in memory only (tests).
+func (st *Store) Update(fn func(*Settings)) (Settings, error) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	next := Defaults()
+	if st.loaded {
+		next = clone(st.cur)
+	}
+	fn(&next)
+	next = next.Normalize()
+	if st.Path != "" {
+		if err := st.save(next); err != nil {
+			return clone(st.cur), err
+		}
+	}
+	st.cur, st.loaded = next, true
+	return clone(next), nil
+}
+
+func clone(s Settings) Settings {
+	if s.Components != nil {
+		c := make(map[string]Choice, len(s.Components))
+		for k, v := range s.Components {
+			c[k] = v
+		}
+		s.Components = c
+	}
+	return s
+}
+
+func (st *Store) save(s Settings) error {
 	if st.readOnly {
 		return apperr.Wrap(apperr.StateWriteFailed, ErrNewer, "settings.json belongs to a newer Keepin")
 	}
@@ -169,6 +255,6 @@ func (st *Store) Save(s Settings) error {
 // String describes the settings for diagnostics, without the folder path,
 // which is personal.
 func (s Settings) String() string {
-	return fmt.Sprintf("schema=%d lang=%s theme=%s quality=%s active=%d customFolder=%v",
-		s.SchemaVersion, s.Language, s.Theme, s.Quality, s.MaxActive, s.Folder != "")
+	return fmt.Sprintf("schema=%d lang=%s theme=%s quality=%s active=%d customFolder=%v components=%d",
+		s.SchemaVersion, s.Language, s.Theme, s.Quality, s.MaxActive, s.Folder != "", len(s.Components))
 }
