@@ -59,7 +59,10 @@ type Deps struct {
 	Reveal func(path string) error
 	// Writable checks that a folder takes files.
 	Writable func(dir string) error
-	Version  string
+	// Appearance gives the window's own parts, which the view does not
+	// draw (the title bar, menus), the theme setting: system, light or dark.
+	Appearance func(theme string)
+	Version    string
 }
 
 // Screens.

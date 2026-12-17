@@ -35,7 +35,11 @@ func View(d Deps, onReady func(*App), onQuit func()) func() {
 		// The theme follows the setting: the system's light or dark, or
 		// one of them (PRD 5.5). Changing it keeps the view as it is.
 		ui.Effect(func() {
-			switch m.theme.Get() {
+			theme := m.theme.Get()
+			if d.Appearance != nil {
+				d.Appearance(theme) // the title bar and menus follow too
+			}
+			switch theme {
 			case settings.ThemeLight:
 				c.SetTheme(Theme(false))
 			case settings.ThemeDark:

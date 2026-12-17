@@ -87,10 +87,12 @@ func main() {
 			}
 			return paths[0], nil
 		},
-		Reveal:   hostfs.Reveal,
-		Writable: writable,
-		Version:  version,
+		Reveal:     hostfs.Reveal,
+		Writable:   writable,
+		Appearance: appearance,
+		Version:    version,
 	}
+	appearance(initial.Theme) // the first frame already in it
 
 	mygo.App.WhenReady(func() {
 		win = mygo.NewWindow(mygo.WindowOptions{
@@ -151,4 +153,17 @@ func appIcon() []byte {
 		return nil
 	}
 	return buf.Bytes()
+}
+
+// appearance sets the app's light or dark appearance from the theme
+// setting, which Windows also uses for the title bar.
+func appearance(theme string) {
+	switch theme {
+	case settings.ThemeLight:
+		mygo.Theme.SetSource(mygo.ThemeLight)
+	case settings.ThemeDark:
+		mygo.Theme.SetSource(mygo.ThemeDark)
+	default:
+		mygo.Theme.SetSource(mygo.ThemeSystem)
+	}
 }

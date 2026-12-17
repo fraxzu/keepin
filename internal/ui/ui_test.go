@@ -502,3 +502,23 @@ func TestJobNameUsesSavedFile(t *testing.T) {
 		t.Fatalf("jobName = %q", got)
 	}
 }
+
+// TestAppearanceFollowsTheme: the window's own parts (the title bar) get
+// the theme setting too (seen on the real window: a light title bar over
+// the dark theme).
+func TestAppearanceFollowsTheme(t *testing.T) {
+	if err := RegisterFonts(); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	init := settings.Defaults()
+	init.Theme = settings.ThemeDark
+	d := Deps{Looker: &fakeLooker{}, Jobs: &fakeJobs{}, Initial: init, DefaultDir: `C:\x`,
+		Appearance: func(theme string) { got = append(got, theme) }}
+	tt := ui.NewTester(View(d, nil, nil), 960, 680)
+	defer tt.Close()
+	tt.Frame()
+	if len(got) == 0 || got[len(got)-1] != settings.ThemeDark {
+		t.Fatalf("appearance calls %v", got)
+	}
+}
