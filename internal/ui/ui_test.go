@@ -529,3 +529,51 @@ func TestAppearanceFollowsTheme(t *testing.T) {
 		t.Fatalf("appearance calls %v", got)
 	}
 }
+
+// TestKeyboardTraversal: Tab reaches every control of the first screen and
+// comes round to the link field (no trap), Shift+Tab goes back, and Ctrl+L
+// brings the link field back from another screen (PRD 5.8).
+func TestKeyboardTraversal(t *testing.T) {
+	h := newHarness(t, 960, 680, false, settings.Defaults())
+	names := []string{"Tempel tautan", "Tempel", "Ubah folder tujuan", "Kualitas antrean", "Lihat antrean",
+		"Unduh", "Antrean", "Riwayat", "Pengaturan"}
+	at := func() string {
+		for _, n := range names {
+			if h.tt.Focused(n) {
+				return n
+			}
+		}
+		return "?"
+	}
+	if at() != "Tempel tautan" {
+		t.Fatalf("first focus on %q", at())
+	}
+	var order []string
+	seen := map[string]bool{}
+	for range 2 * len(names) {
+		h.tt.Key(0, ui.KeyTab)
+		n := at()
+		order = append(order, n)
+		seen[n] = true
+		if n == "Tempel tautan" {
+			break
+		}
+	}
+	for _, n := range names {
+		if !seen[n] {
+			t.Errorf("Tab never reaches %q; order %v", n, order)
+		}
+	}
+	t.Logf("Tab order: %v", order)
+	if order[len(order)-1] != "Tempel tautan" {
+		t.Fatalf("Tab does not come round to the link field: %v", order)
+	}
+	h.tt.Key(ui.Shift, ui.KeyTab)
+	if back := at(); back != order[len(order)-2] {
+		t.Errorf("Shift+Tab from the link field goes to %q, want %q", back, order[len(order)-2])
+	}
+	h.tt.Key(ui.Cmd, ui.KeyComma)
+	h.until("settings", func() bool { return h.tt.HasText("Tampilan") })
+	h.tt.Key(ui.Cmd, ui.KeyL)
+	h.until("link field", func() bool { return h.tt.Focused("Tempel tautan") && h.tt.HasText("Unduh dari tautan") })
+}
