@@ -29,6 +29,7 @@ const (
 	MP4  Container = "mp4"  // video with sound
 	M4A  Container = "m4a"  // AAC audio
 	WebM Container = "webm" // Opus audio, saved as the source gives it
+	MP3  Container = "mp3"  // converted locally by FFmpeg (PRD 6.2)
 )
 
 // Ext returns the file extension of c, with its dot.
@@ -59,6 +60,9 @@ type Option struct {
 	NoAudio bool
 	// Muxed tells that a single source file holds video and audio.
 	Muxed bool
+	// Tool names the component the option needs ("ffmpeg" for MP3), ""
+	// for none.
+	Tool string
 }
 
 // Vertical reports a portrait video option.
@@ -197,17 +201,58 @@ func Options(m *platform.Media) []Option {
 		opts = append(opts, o)
 	}
 	slices.SortFunc(opts, func(a, b Option) int { return cmp.Compare(b.Class, a.Class) })
-	if audio != nil {
-		o := Option{ID: "a-m4a", Kind: Audio, Container: M4A, AudioCodec: audio.AudioCodec, Streams: []platform.Stream{*audio}}
+	// AAC audio: its own track, or else the sound of the smallest video
+	// file that holds it, separated natively (PRD 6.2). The video's own
+	// sound is kept; no other track replaces it.
+	aac := audio
+	if aac == nil {
+		aac = smallestMuxed(m.Streams)
+	}
+	if aac != nil {
+		o := Option{ID: "a-m4a", Kind: Audio, Container: M4A, AudioCodec: aac.AudioCodec, Streams: []platform.Stream{*aac}}
 		o.Size, o.SizeEstimated = size(o.Streams, m.Duration)
 		opts = append(opts, o)
 	}
-	if opus := bestAudio(m.Streams, isOpusWebM); opus != nil {
+	opus := bestAudio(m.Streams, isOpusWebM)
+	if opus != nil {
 		o := Option{ID: "a-opus", Kind: Audio, Container: WebM, AudioCodec: "opus", Streams: []platform.Stream{*opus}}
 		o.Size, o.SizeEstimated = size(o.Streams, m.Duration)
 		opts = append(opts, o)
 	}
+	// MP3 is converted locally with FFmpeg from the best audio there is:
+	// AAC, else Opus. FFmpeg only ever reads audio (PRD 7.1).
+	if src := cmp.Or(aac, opus); src != nil {
+		o := Option{ID: "a-mp3", Kind: Audio, Container: MP3, AudioCodec: "mp3", Streams: []platform.Stream{*src}, Tool: "ffmpeg"}
+		o.Size, o.SizeEstimated = size(o.Streams, m.Duration)
+		opts = append(opts, o)
+	}
 	return opts
+}
+
+// smallestMuxed returns the smallest single file holding H.264 video and
+// AAC-LC sound, to take its sound from.
+func smallestMuxed(streams []platform.Stream) *platform.Stream {
+	var best *platform.Stream
+	for i := range streams {
+		s := &streams[i]
+		if !s.HasVideo() || s.Container != "mp4" || s.AudioCodec != "mp4a.40.2" || videoRank(s.VideoCodec) == 0 {
+			continue
+		}
+		if best == nil || weight(s) < weight(best) {
+			best = s
+		}
+	}
+	return best
+}
+
+func weight(s *platform.Stream) int64 {
+	if s.Size > 0 {
+		return s.Size
+	}
+	if s.Bitrate > 0 {
+		return s.Bitrate
+	}
+	return 1 << 62
 }
 
 func codecTag(codec string) string {
@@ -302,6 +347,7 @@ const (
 	Up480    Preference = "480"
 	PrefM4A  Preference = "m4a"
 	PrefOpus Preference = "opus"
+	PrefMP3  Preference = "mp3"
 )
 
 // ParsePreference accepts the preference names, also "1080p" and "mp4".
@@ -316,6 +362,8 @@ func ParsePreference(s string) (Preference, error) {
 		return PrefM4A, nil
 	case "opus", "webm":
 		return PrefOpus, nil
+	case "mp3":
+		return PrefMP3, nil
 	}
 	return "", fmt.Errorf("unknown quality %q", s)
 }
@@ -326,11 +374,8 @@ func ParsePreference(s string) (Preference, error) {
 // unavailable audio format is never silently replaced.
 func Choose(opts []Option, p Preference) (Option, error) {
 	switch p {
-	case PrefM4A, PrefOpus:
-		want := M4A
-		if p == PrefOpus {
-			want = WebM
-		}
+	case PrefM4A, PrefOpus, PrefMP3:
+		want := map[Preference]Container{PrefM4A: M4A, PrefOpus: WebM, PrefMP3: MP3}[p]
 		for _, o := range opts {
 			if o.Kind == Audio && o.Container == want {
 				return o, nil

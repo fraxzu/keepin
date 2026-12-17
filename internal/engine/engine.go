@@ -23,14 +23,18 @@ import (
 	"time"
 
 	"keepin.my.id/desktop/internal/apperr"
+	"keepin.my.id/desktop/internal/components"
 	"keepin.my.id/desktop/internal/fsutil"
 	"keepin.my.id/desktop/internal/link"
+	"keepin.my.id/desktop/internal/media/mp3check"
 	"keepin.my.id/desktop/internal/media/mp4check"
 	"keepin.my.id/desktop/internal/media/mp4mux"
 	"keepin.my.id/desktop/internal/media/webm"
 	"keepin.my.id/desktop/internal/planner"
 	"keepin.my.id/desktop/internal/platform"
 	"keepin.my.id/desktop/internal/platform/youtube"
+	"keepin.my.id/desktop/internal/platform/ytdlp"
+	"keepin.my.id/desktop/internal/tool"
 	"keepin.my.id/desktop/internal/transfer"
 )
 
@@ -40,8 +44,10 @@ type Stage string
 const (
 	StageDownloading Stage = "downloading"
 	StageMuxing      Stage = "muxing"
-	StageVerifying   Stage = "verifying"
-	StageFinalizing  Stage = "finalizing"
+	// StageConverting is FFmpeg's MP3 conversion.
+	StageConverting Stage = "converting"
+	StageVerifying  Stage = "verifying"
+	StageFinalizing Stage = "finalizing"
 )
 
 // Progress is a job's state at one moment. Total is 0 while unknown; then
@@ -81,6 +87,21 @@ type Engine struct {
 	ProgressEvery time.Duration
 	// Margin is free space kept beyond the job's needs.
 	Margin int64
+	// YtDlp reads TikTok, Instagram, Facebook and X, and YouTube when its
+	// native route cannot read an answer. Nil: those need yt-dlp.
+	YtDlp *ytdlp.Client
+	// Tools leases installed components (FFmpeg for MP3); Runner runs
+	// them. Nil Tools: MP3 needs FFmpeg.
+	Tools  Tools
+	Runner tool.Runner
+
+	convertOnce sync.Once
+	converting  chan struct{}
+}
+
+// Tools leases installed components.
+type Tools interface {
+	Acquire(name components.Name) (*components.Lease, error)
 }
 
 // New returns an engine with the default clients, storing through st.
@@ -112,26 +133,47 @@ type Lookup struct {
 	Options []planner.Option
 }
 
-// Lookup finds the link in text and reads its media. Only YouTube has a
-// native route; the other platforms need yt-dlp (Phase 3).
+// Lookup finds the link in text and reads its media (PRD 6.1, 7.1).
+// YouTube goes through Keepin's native route; only a technical
+// incompatibility of that route (a failure marked Fallback, never a
+// refusal) goes on to yt-dlp. TikTok, Instagram, Facebook and X go through
+// yt-dlp. A missing component fails with tool_required naming it.
 func (e *Engine) Lookup(ctx context.Context, text string) (*Lookup, error) {
 	l, err := link.ParseText(text)
 	if err != nil {
 		return nil, err
 	}
-	if l.Platform != link.YouTube {
-		return nil, apperr.New(apperr.ToolRequired, "%s needs yt-dlp, which arrives in Phase 3", l.Platform.Name())
+	var m *platform.Media
+	if l.Platform == link.YouTube {
+		m, err = e.YouTube.Fetch(ctx, l.ID)
+		if err == nil {
+			m.PageURL = l.URL
+			if opts := planner.Options(m); len(opts) > 0 {
+				return &Lookup{Link: l, Media: m, Options: opts}, nil
+			}
+			err = (&apperr.Error{Code: apperr.NoFormat, Detail: "no stream the native route can save"}).WithFallback()
+		}
+		var ae *apperr.Error
+		if !errors.As(err, &ae) || !ae.Fallback {
+			return nil, err
+		}
 	}
-	m, err := e.YouTube.Fetch(ctx, l.ID)
+	m, err = e.viaYtDlp(ctx, l)
 	if err != nil {
 		return nil, err
 	}
-	m.PageURL = l.URL
 	opts := planner.Options(m)
 	if len(opts) == 0 {
-		return nil, (&apperr.Error{Code: apperr.NoFormat, Detail: "no stream the native route can save"}).WithFallback()
+		return nil, apperr.New(apperr.NoFormat, "no format Keepin can save")
 	}
 	return &Lookup{Link: l, Media: m, Options: opts}, nil
+}
+
+func (e *Engine) viaYtDlp(ctx context.Context, l link.Link) (*platform.Media, error) {
+	if e.YtDlp == nil {
+		return nil, apperr.NeedTool(string(components.YtDlp), "%s is read through yt-dlp", l.Platform.Name())
+	}
+	return e.YtDlp.Fetch(ctx, l)
 }
 
 // maxThumbnail bounds a thumbnail download.
@@ -188,6 +230,8 @@ type Result struct {
 	MP4 *mp4check.Report
 	// WebM is the check of a WebM result.
 	WebM *webm.Report
+	// MP3 is the check of an MP3 result.
+	MP3 *mp3check.Report
 	// Downloaded is the bytes transferred.
 	Downloaded int64
 	// Refreshes counts the stream URLs renewed after the media server
@@ -211,6 +255,20 @@ func (e *Engine) Run(ctx context.Context, job Job, progress func(Progress)) (res
 	}
 	if opt.NoAudio && !job.AllowNoAudio {
 		return nil, apperr.New(apperr.NoFormat, "the source has no sound; confirm to save it without audio")
+	}
+	// A component the option needs is leased before any media moves, so
+	// nothing is downloaded for a conversion that cannot run.
+	var lease *components.Lease
+	if opt.Tool != "" {
+		if e.Tools == nil || e.Runner == nil {
+			return nil, apperr.NeedTool(opt.Tool, "%s needs %s", opt.Container, opt.Tool)
+		}
+		l, err := e.Tools.Acquire(components.Name(opt.Tool))
+		if err != nil {
+			return nil, err
+		}
+		lease = l
+		defer lease.Release()
 	}
 	if err := os.MkdirAll(job.Dir, 0o755); err != nil {
 		return nil, apperr.Wrap(apperr.FolderDenied, err, "creating the destination")
@@ -251,6 +309,11 @@ func (e *Engine) Run(ctx context.Context, job Job, progress func(Progress)) (res
 		}
 		rep.stage(StageVerifying, 0, 0)
 		want := expectFor(opt, job.Media.Duration)
+		if job.Media.Route == ytdlp.Route {
+			// yt-dlp's lengths are often rounded: the sources' own files
+			// are the reference.
+			want = expectFromSources(opt, paths)
+		}
 		res.MP4, err = mp4check.File(out, want)
 		if err != nil {
 			return nil, apperr.Wrap(apperr.MediaInvalid, err, "result check")
@@ -264,6 +327,12 @@ func (e *Engine) Run(ctx context.Context, job Job, progress func(Progress)) (res
 			return nil, apperr.Wrap(apperr.MediaInvalid, err, "result check")
 		}
 		res.Duration = res.WebM.Duration
+	case planner.MP3:
+		out, res.MP3, err = e.toMP3(ctx, lease, opt, paths[0], work, rep)
+		if err != nil {
+			return nil, err
+		}
+		res.Duration = res.MP3.Duration
 	default:
 		return nil, apperr.New(apperr.NoFormat, "container %s", opt.Container)
 	}
@@ -461,6 +530,9 @@ func firstError(errs []error) error {
 // refresher looks the media up once more for a new URL of the same stream
 // when the old one expired (PRD 8.2).
 func (e *Engine) refresher(m *platform.Media, s platform.Stream) transfer.Refresh {
+	if m.Route == ytdlp.Route {
+		return e.ytdlpRefresher(m, s)
+	}
 	if m.Platform != string(link.YouTube) {
 		return nil
 	}

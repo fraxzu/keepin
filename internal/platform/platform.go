@@ -24,6 +24,9 @@ type Media struct {
 	// FetchedAt and Expires bound the validity of the stream URLs.
 	FetchedAt time.Time
 	Expires   time.Time
+	// Route is how the media was read: "" for Keepin's native route,
+	// "yt-dlp" for yt-dlp.
+	Route string
 }
 
 // Thumbnail is a preview image.

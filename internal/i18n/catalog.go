@@ -33,6 +33,7 @@ var catalog = map[string][2]string{
 	"quality.480":          {"MP4 · hingga 480p", "MP4 · up to 480p"},
 	"quality.m4a":          {"Audio · M4A", "Audio · M4A"},
 	"quality.opus":         {"Audio · Opus", "Audio · Opus"},
+	"quality.mp3":          {"Audio · MP3", "Audio · MP3"},
 	"lookup.loading":       {"Mencari informasi…", "Looking up…"},
 	"lookup.cancel":        {"Batal", "Cancel"},
 	"lookup.retry":         {"Coba lagi", "Try again"},

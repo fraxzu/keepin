@@ -68,6 +68,8 @@ func optionName(l i18n.Lang, o planner.Option) string {
 		return i18n.F(l, "format.class", planner.ClassLabel(o.Class))
 	case o.Container == planner.WebM:
 		return i18n.T(l, "quality.opus")
+	case o.Container == planner.MP3:
+		return i18n.T(l, "quality.mp3")
 	}
 	return i18n.T(l, "quality.m4a")
 }

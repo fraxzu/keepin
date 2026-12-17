@@ -50,7 +50,7 @@ func TestOptionsBunny(t *testing.T) {
 	for _, o := range opts {
 		ids = append(ids, o.ID)
 	}
-	want := []string{"v2160-av1", "v1440-av1", "v1080-h264", "v720-h264", "v480-h264", "v360-h264", "a-m4a", "a-opus"}
+	want := []string{"v2160-av1", "v1440-av1", "v1080-h264", "v720-h264", "v480-h264", "v360-h264", "a-m4a", "a-opus", "a-mp3"}
 	if len(ids) != len(want) {
 		t.Fatalf("ids = %v, want %v", ids, want)
 	}
