@@ -313,10 +313,21 @@ func timeline(t *track) (*planTrack, error) {
 		pt.edited = true
 	}
 	pt.delay = uint64(math.Round(delaySec * MovieTimescale))
-	// The media edit lasts from its media time to the media's end, or less
-	// when the input's edit said so (a segment duration of 0 in a
-	// fragmented file means "to the end").
-	avail := int64(t.mediaDur) - mt
+	// The media edit lasts from its media time to the end of the last
+	// presented frame, or less when the input's edit said so (an explicit
+	// trim; a segment duration of 0 in a fragmented file means "to the
+	// end"). With B-frames, frames are presented after they are decoded:
+	// the presentation ends at the largest decode time + composition
+	// offset + duration, past the end of the decode timeline by the
+	// reorder delay. Measuring from the decode end would cut the last
+	// frames (review of Phase 1, R2-01).
+	end := presentationEnd(t)
+	if end > t.mediaDur && !pt.edited {
+		// No edit list: an identity edit, from media time 0, makes the
+		// track's duration cover every frame without moving any.
+		pt.edited = true
+	}
+	avail := int64(end) - mt
 	if avail <= 0 {
 		return nil, fmt.Errorf("%w: edit list starts after the media ends", ErrInput)
 	}
@@ -332,6 +343,20 @@ func timeline(t *track) (*planTrack, error) {
 	}
 	pt.segDur = segDur
 	return pt, nil
+}
+
+// presentationEnd returns the end of the track's last presented frame on
+// its rebased media timeline (decode times from 0): the largest decode
+// time + composition offset + duration of its samples, and at least the
+// end of the decode timeline.
+func presentationEnd(t *track) uint64 {
+	end := int64(t.mediaDur)
+	var dts int64
+	for _, s := range t.samples {
+		end = max(end, dts+int64(s.cto)+int64(s.dur))
+		dts += int64(s.dur)
+	}
+	return uint64(end)
 }
 
 // write lays out and writes the whole file.

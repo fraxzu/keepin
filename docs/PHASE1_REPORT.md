@@ -1,21 +1,23 @@
-# Laporan serah terima Phase 1 — Keepin Desktop (Revisi 1)
+# Laporan serah terima Phase 1 — Keepin Desktop (Revisi 2)
 
 ```text
-Keepin Desktop · Phase 1 · Revisi 1 (0.1.0-phase1) · 17 Desember 2026 · acuan PRD v1.2
-Keputusan        Diajukan untuk independent re-review GPT Codex (keputusan lulus ada pada pemilik)
-Cakupan          Perbaikan 4 temuan review Phase 1 + source_refused dan penyelarasan PRD 6.1,
-                 uji regresi Codex terintegrasi, uji ulang nyata, benchmark ulang, Android ARM64
-Artefak          dist\keepin-engine.exe · 8.917.504 byte
-                 SHA-256 598ade73350802012b6c6e6ea7598e5f255b1cb02ec0463810a2ace1714605d7
-Artefak lama     98ae6cea…2b02 (8.908.800 byte, serah terima awal) — digantikan
+Keepin Desktop · Phase 1 · Revisi 2 (0.1.0-phase1) · 17 Desember 2026 · acuan PRD v1.2
+Keputusan        Diajukan untuk independent review GPT Codex (keputusan lulus ada pada pemilik)
+Cakupan          R2-01 (akhir presentasi video B-frame) dan R2-02 (preflight satu byte tidak
+                 lengkap); Revisi 1 sudah dinyatakan lolos re-review Codex
+Repositori       github.com/fraxzu/keepin-desktop (PRIVATE), branch fix/phase1-revision-2
+Artefak          dist\keepin-engine.exe · 8.920.576 byte
+                 SHA-256 8d8ccee647504156bc0ffe24ae62ddd0ff9a28ac6846bfc800163a7a501be1aa
+Artefak lama     598ade73…05d7 (Revisi 1, 8.917.504 byte) · 98ae6cea…2b02 (awal) — digantikan
 Metrik           Target (v1.2)  Opus (engine CLI tanpa UI)                    Status
 EXE              < 25 MB        keepin-engine.exe 8,92 MB (bukan Keepin.exe)  Belum terukur untuk Keepin.exe (UI Phase 2)
-RAM privat idle  < 70 MB        1,58–1,63 MB (P95 WS-Private)                 Belum terukur untuk aplikasi UI
-Startup          < 1 dtk        engine siap: median 35,6–47,4 ms              Belum terukur untuk startup UI
-CPU idle         < 1%           ≤ 0,0028% (≤ 15,6 ms CPU per ~71 dtk)          Belum terukur untuk aplikasi UI
+RAM privat idle  < 70 MB        1,59–1,75 MB (P95 WS-Private)                 Belum terukur untuk aplikasi UI
+Startup          < 1 dtk        engine siap: median 69–72 ms saat mesin sibuk Belum terukur untuk startup UI
+                                (A/B sama kondisi: Revisi 1 = Revisi 2)
+CPU idle         < 1%           0 ms CPU dalam 3 × ~72 dtk                     Belum terukur untuk aplikasi UI
 Installer        < 15 MB        —                                             Belum terukur (Phase 5)
-Belum diuji      Galeri Android, sinkron bibir perseptual, Narrator, pemutaran AV1/WebM (§12)
-Tindak lanjut    Re-review Codex; tambahan kode source_refused ke tabel PRD 11 (wewenang Codex)
+Belum diuji      Galeri Android, sinkron bibir perseptual, Narrator, hitung frame dengan decoder (§12)
+Tindak lanjut    Review Codex atas PR Revisi 2; source_refused ke tabel PRD 11 (wewenang Codex)
 ```
 
 Semua angka diukur di mesin acuan, kecuali yang diberi label **estimasi**.
@@ -24,7 +26,35 @@ Semua angka diukur di mesin acuan, kecuali yang diberi label **estimasi**.
 
 ---
 
-## 0. Tanggapan atas review independen GPT Codex
+## 0. Revisi 2 — tanggapan atas re-review GPT Codex
+
+Paket `keepin-review-r1.zip` dibaca dan diekstrak di luar proyek. Kedua masalah **direproduksi lebih dulu** dengan tes dan fixture Codex pada branch `fix/phase1-revision-2`, lalu diperbaiki. Tes reproduksi dan perbaikan di-commit terpisah, sesuai urutan pengerjaan.
+
+| # | Temuan | Akar masalah | Perbaikan | Commit | Bukti |
+| --- | --- | --- | --- | --- | --- |
+| R2-01 · HIGH | Video H.264 dengan B-frame kehilangan 80 ms di akhir presentasi (25 → 23 frame tampil) | Durasi edit media diukur dari **akhir timeline decode** (`mediaDur − media_time`). Dengan B-frame, frame terakhir tampil sesudah di-decode, sehingga presentasi berakhir di `max(dts + cto + dur)`, lebih lambat sebesar reorder delay | Durasi edit diukur dari **akhir presentasi** (`max(dts + cto + dur)` pada timeline rebase) dikurangi `media_time` (`presentationEnd`, `internal/media/mp4mux/mux.go`). Trim eksplisit sumber tetap menjadi batas atas; empty edit dan priming AAC tidak berubah. Sumber tanpa edit list yang frame-nya melewati akhir decode diberi edit identitas (`media_time 0`), sehingga durasinya mencakup semua frame tanpa menggeser sinkronisasi. Toleransi validasi **tidak** diubah | `12e74a9` (tes) → `78a40a9` (fix) | Tes Codex `TestReviewPresentationEnd`: 6/6 subkasus (progresif dan terfragmentasi; 1/30/240 dtk) gagal sebelum fix, lulus sesudahnya. `TestMuxPresentationEndCases`: 8 subkasus (B-frame dengan dan tanpa edit list, trim eksplisit 3,5 dtk, mulai belakangan + priming AAC; progresif dan terfragmentasi). `TestMuxRealBFrameFixture` dengan fixture Codex `one-b2`/`one-b0`. Helper `verify` kini juga memeriksa akhir presentasi tiap trek; dengan itu **6 tes lama juga gagal tanpa fix**, artinya pemotongan yang sama sebelumnya tidak terdeteksi oleh tes saya |
+| R2-02 · MEDIUM | Preflight menerima 206 yang terputus setelah 1 byte (`Content-Length: 2`, atau chunked tanpa chunk penutup) | Error baca diabaikan bila 1 byte sudah diterima | `Content-Length` yang dinyatakan harus tepat 1. Error baca apa pun menolak jawaban (`offline`, atau error context saat dibatalkan). 206 sah tanpa `Content-Length` tetap lulus. Celah serupa di transfer juga ditutup: 206 yang `Content-Length`-nya bertentangan dengan `Content-Range` ditolak sebelum menulis byte | `a23aff5` (tes) → `22f8af5` (fix) | Tes Codex `TestReviewIncompleteProbe` dan `TestReviewIncompleteChunkedProbe`, serta `TestCheckRejectsIncompleteAnswers` dan `TestFetchRejectsContradictoryLength`: gagal sebelum fix, lulus sesudahnya. Kasus `empty-body` di `TestCheckIsStrict` kini diharapkan `offline` (koneksi terputus) dan bukan `restart_needed` (sumber berubah) |
+
+**Fixture Codex lewat CLI** (`keepin-engine mux`, lalu `check`; dibaca juga oleh Windows Shell):
+
+| Fixture | Revisi 1 (keluaran Codex) | Revisi 2 | Windows |
+| --- | --- | --- | --- |
+| `one-b2` (B-frame, 25 frame) | video 0,920 dtk | **1,000 dtk**, 25 sampel | 1 dtk |
+| `one-b0` (kontrol) | 1,000 dtk | 1,000 dtk | 1 dtk |
+| `fixture30` (vertikal 90×160) | 29,92 dtk (748 frame tampil) | **30,000 dtk**, 750 sampel | 30 dtk |
+| `fixture240` | 239,92 dtk (5998 frame tampil) | **240,000 dtk**, 6000 sampel | 240 dtk; putar dan seek ke 120 dtk dan 235 dtk lulus |
+
+Hanya `one-b2` dan `one-b0` (±10 KB, sintetis) yang masuk repositori sebagai `internal/media/mp4mux/testdata`, dengan README asal-usul dan SHA-256. Fixture 30 dan 240 detik tetap di luar repositori. Jumlah frame yang tampil **belum dihitung ulang dengan decoder** di sisi Opus (PyAV tidak dipasang); `scripts/frames.py` milik Codex dapat menjalankannya.
+
+**Dampak pada YouTube nyata.** Fix ini mengembalikan **satu frame terakhir** pada setiap video H.264 yang diuji:
+
+| Video | Revisi 1 | Revisi 2 | Acuan API |
+| --- | --- | --- | --- |
+| BBB 1080p60 | 634,550 dtk | **634,567 dtk** | 634,566 dtk |
+| Short 1080×1920 60fps | 32,333 dtk | **32,350 dtk** | — |
+| Agent 327 720p 24fps | 231,417 dtk | **231,458 dtk** (sama dengan versi AV1) | — |
+
+## 0.1 Revisi 1 — tanggapan atas review independen GPT Codex (lolos re-review)
 
 Paket bukti Codex (`keepin-review-phase1.zip`) dibaca dan diekstrak di luar proyek. Keempat uji reproduksinya **gagal pada artefak lama** (sesuai `review.log`), dan setelah perbaikan **lulus 3/3** dengan `go test -count=3 -run '^TestReview' ./internal/transfer ./internal/engine` pada salinan terpisah. Satu-satunya adaptasi: `Check` kini juga mengembalikan validator (`if _, err := newDL(srv).Check(…)`). Versi yang lebih ketat dari uji tersebut kini ada di proyek (`internal/transfer/review_test.go`, `internal/engine/review_test.go`).
 
@@ -117,17 +147,18 @@ Build reproducible: membangun ulang menghasilkan SHA-256 yang sama.
 
 | Berkas | Byte | SHA-256 |
 | --- | --- | --- |
-| `dist\keepin-engine.exe` (di folder proyek) | 8.917.504 | `598ade73350802012b6c6e6ea7598e5f255b1cb02ec0463810a2ace1714605d7` |
+| `dist\keepin-engine.exe` (di folder proyek) | 8.920.576 | `8d8ccee647504156bc0ffe24ae62ddd0ff9a28ac6846bfc800163a7a501be1aa` |
 
 Ini executable uji engine (CLI), **bukan** `Keepin.exe`. Acuan ukuran MyGo + engine dari Codex (16.483.328 B) dicatat di §15.
 
 ## 6. Hasil pengujian otomatis
 
-- `go test -count=1 -v ./...`: **64 uji tingkat atas + 12 subtes lulus, 0 gagal, 0 dilewati.**
+- `go test -count=1 -v ./...`: **71 uji tingkat atas + 28 subtes lulus, 0 gagal, 0 dilewati.**
 - `go vet ./...` dan `gofmt -l .` bersih.
-- Uji regresi Codex asli: **4/4 lulus × 3 pengulangan.**
+- Uji regresi Codex: Revisi 1 4/4 lulus × 3; Revisi 2 (`TestReviewPresentationEnd`, `TestReviewIncompleteProbe`, `TestReviewIncompleteChunkedProbe`) kini bagian permanen proyek dan lulus.
+- Kompilasi Android ARM64: build, vet, dan link 10/10 biner uji core lulus.
 
-Uji baru di revisi ini:
+Uji baru di Revisi 2: lihat §0. Uji baru di Revisi 1:
 
 | Uji | Temuan |
 | --- | --- |
@@ -146,22 +177,22 @@ Cakupan lama tetap berlaku:
 - Nama berkas Windows.
 - Pipeline penuh, batal tanpa sisa, `archtest`.
 
-## 7. Uji nyata YouTube (build final `598ade73…`)
+## 7. Uji nyata YouTube (build Revisi 2 `8d8ccee6…`)
 
 Media berizin: **Big Buck Bunny** (Blender Foundation, CC BY 3.0), **Agent 327: Operation Barbershop** (Blender Studio, CC BY), dan Short **"Blending on-the-go"** dari kanal resmi Blender. Tanpa yt-dlp, FFmpeg, atau Deno. RAM disampling dari luar proses (~600 ms).
 
 | Uji | Hasil | Ukuran / waktu | Durasi Keepin = Windows | Puncak WS-Private |
 | --- | --- | --- | --- | --- |
-| BBB 1080p60 H.264+AAC, horizontal | Percobaan 1: **`source_refused` saat preflight**, 0 byte media. Percobaan 2: lulus | 292.404.184 B · 39,2 dtk | 634,625 dtk | 19,67 MB (WS total 33,6 MB; private bytes 65,4 MB) |
-| Short **vertikal** 1080×1920 60fps | Lulus | 23.804.137 B · 3,9 dtk | 32,438 dtk | 7,63 MB |
-| Short → M4A | Lulus | 525.496 B | 32,438 dtk | 3,59 MB |
-| Short → Opus `.webm` | Lulus | 515.811 B | 32,401 dtk | 3,62 MB |
-| Agent 327 720p (1280×536), 3:51 | Lulus | 14.147.775 B · 2,4 dtk | 231,549 dtk | 14,42 MB |
-| Agent 327 AV1 2048×858 | Lulus | 42.038.778 B · 6,0 dtk | 231,549 dtk | 7,42 MB |
-| Batal di tengah BBB (6 dtk, setelah 14 range) | Exit 130, folder **kosong**, tidak ada proses tersisa | — | — | 6,98 MB |
+| BBB 1080p60 H.264+AAC, horizontal | Percobaan 1: **`source_refused` saat preflight**, 0 byte media. Percobaan 2: lulus | 292.404.184 B · 35,9 dtk | film 634,625 dtk; video **634,567 dtk** | 18,55 MB (WS total 32,5 MB; private bytes 65,2 MB) |
+| Short **vertikal** 1080×1920 60fps | Lulus | 23.804.137 B · 3,3 dtk | film 32,438 dtk; video **32,350 dtk** | 7,67 MB |
+| Short → M4A | Lulus | 525.496 B | 32,438 dtk | 3,47 MB |
+| Short → Opus `.webm` | Lulus | 515.811 B | 32,401 dtk | 3,39 MB |
+| Agent 327 720p (1280×536), 3:51 | Percobaan 1: `source_refused` saat preflight. Percobaan 2: lulus | 14.147.775 B · 2,0 dtk | film 231,549 dtk; video **231,458 dtk** | 14,38 MB |
+| Agent 327 AV1 2048×858 | Lulus | 42.038.778 B · 6,4 dtk | film 231,549 dtk; video 231,458 dtk | 7,39 MB |
+| Batal di tengah BBB (6 dtk, setelah 15 range) | Exit 130, folder **kosong**, tidak ada proses tersisa | — | — | 6,80 MB |
 | Keandalan 10× Agent 327 M4A | **7/10 lulus**, 3/10 `source_refused` saat preflight (0 byte media, tanpa tanda cadangan, tanpa sisa) | — | 231,549 dtk | — |
 
-**Validator di lalu lintas nyata.** Server media YouTube **tidak mengirim ETag**, tetapi mengirim **`Last-Modified` yang konsisten per representasi** (diperiksa langsung; trek dub Agent 327 punya `Last-Modified` berbeda). Aturan validator aktif tanpa satu pun `restart_needed` palsu: 0 dari 60 range `206` + 10 preflight `206` pada set utama di atas (dihitung dari log trace).
+**Validator di lalu lintas nyata.** Server media YouTube **tidak mengirim ETag**, tetapi mengirim **`Last-Modified` yang konsisten per representasi** (diperiksa langsung; trek dub Agent 327 punya `Last-Modified` berbeda). Aturan validator aktif tanpa satu pun `restart_needed` palsu: 0 dari 60 range `206` + 10 preflight `206` pada set utama Revisi 1 (dihitung dari log trace), dan 0 dari 60 range `206` + 10 preflight `206` pada set Revisi 2.
 
 **Pembaca media Windows** (tanpa kode Keepin):
 - Shell property handler membaca durasi dan dimensi yang benar untuk semua berkas.
@@ -174,21 +205,24 @@ Media berizin: **Big Buck Bunny** (Blender Foundation, CC BY 3.0), **Agent 327: 
 | --- | --- |
 | Serah terima awal | Keandalan 6/10 |
 | Build antara | 8/10 |
-| Final | 7/10 |
-| **Total keandalan** | **21/30 (70%)** |
+| Revisi 1 | 7/10 |
+| Revisi 2 | 7/10 |
+| **Total keandalan** | **28/40 (70%)** |
 
-Pada set utama build final ada 1 penolakan dari 7 pekerjaan. Semua penolakan terdeteksi saat preflight, dengan 0 byte media.
+Pada set utama build Revisi 2 ada 2 penolakan dari 8 pekerjaan. Semua penolakan terdeteksi saat preflight, dengan 0 byte media.
 
-## 8. Benchmark (PRD 12.2 butir 7, engine tanpa UI, build final)
+## 8. Benchmark (PRD 12.2 butir 7, engine tanpa UI, build Revisi 2)
 
 | Metrik | Hasil mentah | Metode |
 | --- | --- | --- |
-| Ukuran EXE engine | 8.917.504 B | `scripts/build.ps1` |
-| RAM privat idle | P95 WS-Private 1.576.960 / 1.634.304 / 1.576.960 B. P95 WS total 8,05–8,11 MB. P95 private bytes 46,7–47,0 MB | 3 putaran; stabil 30 dtk, sampel tiap detik selama 60 dtk; jendela tersembunyi; jaringan aktif; tanpa transfer |
-| CPU idle | 0 / 15,6 / 15,6 ms CPU dalam 74,1 / 71,0 / 71,4 dtk → **0 / 0,0028 / 0,0027%** dari 8 prosesor logis | `TotalProcessorTime`, resolusi ~15,6 ms |
-| Waktu siap engine (21 peluncuran, eksternal) | Putaran A: median 47,4, P95 71,5, maks 178,4 ms. Putaran B: median **35,6**, P95 **53,2**, maks 79,0 ms. Internal B: 34,0 / 51,3 ms | Putaran A menunjukkan tren naik saat beban latar mesin ~21% (terukur). Keduanya dilaporkan |
-| RAM puncak unduh + mux | 19,67 MB WS-Private (BBB 292 MB); saat unduh saja ~7 MB | Sampling eksternal |
+| Ukuran EXE engine | 8.920.576 B (+3.072 B dari Revisi 1) | `scripts/build.ps1` |
+| RAM privat idle | P95 WS-Private 1.589.248 / 1.740.800 / 1.748.992 B. P95 WS total 8,10–8,26 MB. P95 private bytes 46,99–47,18 MB | 3 putaran; stabil 30 dtk, sampel tiap detik selama 60 dtk; jendela tersembunyi; jaringan aktif; tanpa transfer |
+| CPU idle | 0 / 0 / 0 ms CPU dalam 71,9 / 71,7 / 73,2 dtk → **< 0,003%** dari 8 prosesor logis | `TotalProcessorTime`, resolusi ~15,6 ms |
+| Waktu siap engine (21 peluncuran, eksternal) | Median **69,4**, P95 77,1, maks 94,9 ms; internal 67,4 / 74,8 ms. **A/B kondisi sama**, Revisi 1 (dibangun ulang dari `main`, hash identik `598ade73…`) vs Revisi 2, berselang-seling: Rev1 median 70,9 dan 71,1 ms; Rev2 71,6 dan 71,2 ms | Mesin sedang sibuk oleh proses lain (beban CPU 19–50% terukur). Angka absolut lebih tinggi dari pengukuran sebelumnya (median 34–47 ms), tetapi A/B menunjukkan **tidak ada perbedaan antara Revisi 1 dan 2** |
+| RAM puncak unduh + mux | 18,55 MB WS-Private (BBB 292 MB); saat unduh saja ~7 MB | Sampling eksternal |
 | Proses anak | 0 di semua uji | `Win32_Process` |
+
+Catatan proses: percobaan pertama benchmark idle Revisi 2 macet di dalam PowerShell (kueri WMI) selama ±1 jam tanpa proses `keepin-engine` berjalan. Proses itu milik Opus, sudah dihentikan, lalu diulang di foreground dengan batas waktu; angka di atas berasal dari pengulangan tersebut.
 
 **Belum terukur**:
 - `Keepin.exe`, startup interaktif, dan RAM/CPU aplikasi UI: Phase 2.
@@ -242,6 +276,7 @@ Keberhasilan jalur utama pada uji keandalan adalah 21/30. Untuk target ≥ 90% p
 | Galeri Android (30 dtk dan 4 menit) | **Belum dapat diverifikasi** | Tidak ada perangkat; berkas uji siap |
 | Sinkron bibir perseptual | **Belum dapat diverifikasi** | FFmpeg audit (scratchpad) diblokir mode auto dan tidak dijalankan; diganti bukti timestamp per sampel |
 | Pemutaran AV1 dan WebM | Belum dapat diverifikasi | WPF MediaPlayer tidak memutarnya; perlu cek manual di Media Player |
+| Hitung frame tampil dengan decoder setelah fix R2-01 | Belum dapat diverifikasi di sisi Opus | PyAV/FFmpeg tidak dijalankan (FFmpeg diblokir mode auto); bukti Opus: durasi trek 1,000/30,000/240,000 dtk dengan 25/750/6000 sampel, frame terakhir `one-b2` berakhir tepat di ujung jendela edit (uji), serta pembacaan Windows. Codex dapat mengulang `frames.py` |
 | Narrator / UIA | Phase 2 (MyGo) | Belum ada UI |
 | Sumber nyata satu berkas | Tidak tersedia dari visionOS | — |
 | Disk penuh dan folder ditolak nyata | Sebagian | Pemetaan galat dan cek ruang ada; belum diuji pada volume penuh |

@@ -335,8 +335,9 @@ func WriteProgressive(path string, moovLast bool, tracks ...Track) error {
 // fragmented file read by ReadTrack, its presentation time in seconds on
 // the movie timeline.
 type Read struct {
-	Handler string
-	Samples []Sample
+	Handler   string
+	Timescale uint32
+	Samples   []Sample
 	// Times are the presentation times in seconds.
 	Times []float64
 }
@@ -399,7 +400,7 @@ func ReadTracks(path string) ([]Read, error) {
 		} else {
 			offsets = stbl.Co64.ChunkOffset
 		}
-		r := Read{Handler: trak.Mdia.Hdlr.HandlerType}
+		r := Read{Handler: trak.Mdia.Hdlr.HandlerType, Timescale: trak.Mdia.Mdhd.Timescale}
 		nr := uint32(0)
 		e := 0
 		var dts uint64
@@ -420,6 +421,34 @@ func ReadTracks(path string) ([]Read, error) {
 		out = append(out, r)
 	}
 	return out, nil
+}
+
+// PresentationEnd returns, in seconds on the movie timeline, when the
+// presentation of a synthetic input track ends, as the input file plays
+// it: its leading empty edits, plus the media edit's segment duration when
+// the input states one (an explicit trim), else the end of its last
+// presented frame (the largest decode time + composition offset +
+// duration) less the media edit's start.
+func PresentationEnd(t Track, movieTS uint32) float64 {
+	delay, mediaTime, seg := 0.0, 0.0, 0.0
+	for _, e := range t.Edits {
+		if e.MediaTime == -1 {
+			delay += float64(e.SegmentDuration) / float64(movieTS)
+			continue
+		}
+		mediaTime = float64(e.MediaTime) / float64(t.Timescale)
+		seg = float64(e.SegmentDuration) / float64(movieTS)
+		break
+	}
+	last := 0.0
+	for _, s := range t.SamplesOf() {
+		last = max(last, (float64(s.DTS)+float64(s.Cto)+float64(s.Dur))/float64(t.Timescale))
+	}
+	end := last - mediaTime
+	if seg > 0 {
+		end = min(end, seg)
+	}
+	return delay + end
 }
 
 // PresentationTimes returns the presentation times in seconds of the

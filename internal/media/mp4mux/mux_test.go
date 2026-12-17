@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -62,6 +63,15 @@ func verify(t *testing.T, out string, inputs []mp4test.Track, want mp4check.Expe
 	}
 	if len(got) != len(inputs) {
 		t.Fatalf("%d tracks, want %d", len(got), len(inputs))
+	}
+	// Each track is presented exactly as long as the input presents it:
+	// to the end of its last presented frame, or to an explicit trim
+	// (review of Phase 1, R2-01). The movie timescale rounds to 0.5 ms.
+	for ti, in := range inputs {
+		want := mp4test.PresentationEnd(in, 1000)
+		if d := math.Abs(rep.Tracks[ti].Duration.Seconds() - want); d > 0.0006 {
+			t.Fatalf("track %d presented for %.4f s, input for %.4f s", ti, rep.Tracks[ti].Duration.Seconds(), want)
+		}
 	}
 	for ti, in := range inputs {
 		wantSamples := in.SamplesOf()
@@ -127,6 +137,85 @@ func TestMuxYouTubeSampleFlags(t *testing.T) {
 	rep := verify(t, out, []mp4test.Track{v, a}, mp4check.Expect{Video: true, Audio: true})
 	if rep.Video().SyncCount != 4 {
 		t.Fatalf("sync samples = %d, want 4", rep.Video().SyncCount)
+	}
+}
+
+// TestMuxPresentationEndCases: B-frames move the last frames' presentation
+// past the decode end; the result must still show them, while an explicit
+// trim, AAC priming and a later start keep their meaning (R2-01).
+func TestMuxPresentationEndCases(t *testing.T) {
+	bframes := []int32{7200, 14400, 3600, 3600, 7200} // 0,2,3,1,4 display order at 25 fps
+	cases := map[string][]mp4test.Track{
+		"B-frames, reorder edit, to the end": {{Video: true, Timescale: 90000, Samples: 100, Dur: 3600, GOP: 25, SampleSize: 50, PerFragment: 25,
+			CtoPattern: bframes, Edits: []mp4.ElstEntry{{SegmentDuration: 0, MediaTime: 7200, MediaRateInteger: 1}}}},
+		"B-frames without an edit list": {{Video: true, Timescale: 90000, Samples: 100, Dur: 3600, GOP: 25, SampleSize: 50, PerFragment: 25,
+			CtoPattern: bframes}},
+		"B-frames, explicit trim to 3.5 s": {{Video: true, Timescale: 90000, Samples: 100, Dur: 3600, GOP: 25, SampleSize: 50, PerFragment: 25,
+			CtoPattern: bframes, Edits: []mp4.ElstEntry{{SegmentDuration: 3500, MediaTime: 7200, MediaRateInteger: 1}}}},
+		"B-frames starting after audio, AAC priming": {
+			{Video: true, Timescale: 90000, Samples: 100, Dur: 3600, GOP: 25, SampleSize: 50, PerFragment: 25, Origin: 9000,
+				CtoPattern: bframes, Edits: []mp4.ElstEntry{{SegmentDuration: 0, MediaTime: 7200, MediaRateInteger: 1}}},
+			{Timescale: 48000, Samples: 190, Dur: 1024, SampleSize: 20, PerFragment: 47, Mark: 1,
+				Edits: []mp4.ElstEntry{{SegmentDuration: 0, MediaTime: 1024, MediaRateInteger: 1}}},
+		},
+	}
+	for name, tracks := range cases {
+		for _, fragmented := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/fragmented=%v", name, fragmented), func(t *testing.T) {
+				in := tracks
+				if !fragmented {
+					// A progressive file's timeline starts at 0.
+					in = append([]mp4test.Track(nil), tracks...)
+					for i := range in {
+						in[i].Origin = 0
+					}
+				}
+				p := write(t, "in.mp4", func(p string) error {
+					if fragmented {
+						return mp4test.WriteFragmented(p, in...)
+					}
+					return mp4test.WriteProgressive(p, false, in...)
+				})
+				out := filepath.Join(t.TempDir(), "out.mp4")
+				opt := Options{Video: true, Audio: len(in) > 1}
+				if _, err := Mux(context.Background(), []string{p}, out, opt); err != nil {
+					t.Fatal(err)
+				}
+				verify(t, out, in, mp4check.Expect{Video: true, Audio: len(in) > 1})
+			})
+		}
+	}
+}
+
+// TestMuxRealBFrameFixture muxes Codex's synthetic H.264 clip with
+// B-frames (one-b2) and its control without (one-b0): 25 frames at 25 fps,
+// so the video must be presented for 1.000 s, its last frame included.
+func TestMuxRealBFrameFixture(t *testing.T) {
+	for _, name := range []string{"one-b2", "one-b0"} {
+		t.Run(name, func(t *testing.T) {
+			out := filepath.Join(t.TempDir(), "out.mp4")
+			in := []string{filepath.Join("testdata", name+".mp4"), filepath.Join("testdata", name+".m4a")}
+			if _, err := Mux(context.Background(), in, out, Options{Video: true, Audio: true}); err != nil {
+				t.Fatal(err)
+			}
+			rep, err := mp4check.File(out, mp4check.Expect{Video: true, Audio: true,
+				VideoDuration: time.Second, AudioDuration: time.Second, Tolerance: time.Millisecond})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := mp4test.ReadTracks(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v := got[0]
+			last := 0.0
+			for i, s := range v.Samples {
+				last = max(last, v.Times[i]+float64(s.Dur)/float64(v.Timescale))
+			}
+			if rep.Video().Samples != 25 || math.Abs(last-rep.Video().Duration.Seconds()) > 0.0006 {
+				t.Fatalf("%d samples, last frame ends at %.4f s, track presented for %v", rep.Video().Samples, last, rep.Video().Duration)
+			}
+		})
 	}
 }
 

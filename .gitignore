@@ -19,6 +19,9 @@
 *.webm
 *.mp3
 .keepin-*/
+# ...except the small synthetic test fixtures, which are reviewed sources.
+!internal/**/testdata/*.mp4
+!internal/**/testdata/*.m4a
 
 # Secrets and personal data: never commit these
 .env
