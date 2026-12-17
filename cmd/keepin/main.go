@@ -38,8 +38,14 @@ func main() {
 	}
 
 	store := &settings.Store{Replace: hostfs.Replace}
-	if dir, err := hostfs.DataDir(); err == nil {
-		store.Path = filepath.Join(dir, "settings.json")
+	// KEEPIN_DATA_DIR gives a test or benchmark its own profile (PRD 12.2),
+	// so it never reads or writes the user's.
+	dataDir := os.Getenv("KEEPIN_DATA_DIR")
+	if dataDir == "" {
+		dataDir, _ = hostfs.DataDir()
+	}
+	if dataDir != "" {
+		store.Path = filepath.Join(dataDir, "settings.json")
 	}
 	initial, loadErr := settings.Defaults(), error(nil)
 	if store.Path != "" {
