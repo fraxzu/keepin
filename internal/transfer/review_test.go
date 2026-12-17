@@ -140,8 +140,14 @@ func TestCheckIsStrict(t *testing.T) {
 			}
 			return true
 		})
-		if _, err := newDL(srv).Check(context.Background(), Source{URL: srv.URL, Size: 100}); apperr.CodeOf(err) != apperr.RestartNeeded {
-			t.Errorf("%s: preflight = %v, want restart_needed", mode, err)
+		// A body cut short is a broken connection (offline); any other
+		// wrong answer cannot be the byte asked for (restart_needed).
+		want := apperr.RestartNeeded
+		if mode == "empty-body" {
+			want = apperr.Offline
+		}
+		if _, err := newDL(srv).Check(context.Background(), Source{URL: srv.URL, Size: 100}); apperr.CodeOf(err) != want {
+			t.Errorf("%s: preflight = %v, want %s", mode, err, want)
 		}
 	}
 	// A correct answer passes and returns the validators.
@@ -152,6 +158,93 @@ func TestCheckIsStrict(t *testing.T) {
 	v, err := newDL(srv).Check(context.Background(), Source{URL: srv.URL, Size: 100})
 	if err != nil || v.ETag != `"v"` {
 		t.Fatalf("valid check = %+v, %v", v, err)
+	}
+}
+
+// TestCheckRejectsIncompleteAnswers (review R2-02): one byte received, but
+// a longer stated length or a body that does not end cleanly is no answer.
+// A valid 206 without Content-Length still passes, and cancellation stays
+// cancellation.
+func TestCheckRejectsIncompleteAnswers(t *testing.T) {
+	cases := map[string]struct {
+		serve func(w http.ResponseWriter)
+		code  apperr.Code
+	}{
+		"Content-Length 2, cut after 1 byte": {func(w http.ResponseWriter) {
+			w.Header().Set("Content-Range", "bytes 99-99/100")
+			w.Header().Set("Content-Length", "2")
+			w.WriteHeader(206)
+			w.Write([]byte("A"))
+		}, apperr.RestartNeeded},
+		"chunked without the final chunk": {func(w http.ResponseWriter) {
+			w.Header().Set("Content-Range", "bytes 99-99/100")
+			w.WriteHeader(206)
+			w.Write([]byte("A"))
+			w.(http.Flusher).Flush()
+			panic(http.ErrAbortHandler)
+		}, apperr.Offline},
+		"Content-Length 0": {func(w http.ResponseWriter) {
+			w.Header().Set("Content-Range", "bytes 99-99/100")
+			w.Header().Set("Content-Length", "0")
+			w.WriteHeader(206)
+		}, apperr.RestartNeeded},
+	}
+	for name, c := range cases {
+		srv := rangeServer(t, testData(100), func(w http.ResponseWriter, r *http.Request, a, b int64) bool {
+			c.serve(w)
+			return true
+		})
+		if _, err := newDL(srv).Check(context.Background(), Source{URL: srv.URL, Size: 100}); apperr.CodeOf(err) != c.code {
+			t.Errorf("%s: %v, want %s", name, err, c.code)
+		}
+	}
+	// A complete chunked 206 of one byte, without Content-Length, passes.
+	srv := rangeServer(t, testData(100), func(w http.ResponseWriter, r *http.Request, a, b int64) bool {
+		w.Header().Set("Content-Range", "bytes 99-99/100")
+		w.Header().Set("Last-Modified", "Mon, 01 Dec 2026 10:00:00 GMT")
+		w.WriteHeader(206)
+		w.(http.Flusher).Flush()
+		w.Write([]byte("A"))
+		return true
+	})
+	v, err := newDL(srv).Check(context.Background(), Source{URL: srv.URL, Size: 100})
+	if err != nil || v.LastModified == "" {
+		t.Fatalf("valid chunked check: %+v, %v", v, err)
+	}
+	// Cancellation while the answer is held is reported as such.
+	hold := make(chan struct{})
+	slow := rangeServer(t, testData(100), func(w http.ResponseWriter, r *http.Request, a, b int64) bool {
+		w.Header().Set("Content-Range", "bytes 99-99/100")
+		w.WriteHeader(206)
+		w.(http.Flusher).Flush()
+		select {
+		case <-hold:
+		case <-r.Context().Done():
+		}
+		return true
+	})
+	defer close(hold)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if _, err := newDL(slow).Check(ctx, Source{URL: slow.URL, Size: 100}); apperr.CodeOf(err) != apperr.Canceled && !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("canceled check: %v", err)
+	}
+}
+
+// TestFetchRejectsContradictoryLength: a 206 whose Content-Length differs
+// from its Content-Range writes nothing.
+func TestFetchRejectsContradictoryLength(t *testing.T) {
+	srv := rangeServer(t, testData(3000), func(w http.ResponseWriter, r *http.Request, a, b int64) bool {
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/3000", a, b))
+		w.Header().Set("Content-Length", fmt.Sprint(b-a+2))
+		w.WriteHeader(206)
+		w.Write(make([]byte, b-a+2))
+		return true
+	})
+	f := tempFile(t)
+	n, err := newDL(srv).Fetch(context.Background(), Source{URL: srv.URL, Size: 3000}, f, 0, nil, nil)
+	if apperr.CodeOf(err) != apperr.RestartNeeded || n != 0 || len(readAll(t, f)) != 0 {
+		t.Fatalf("Fetch = %d, %v; wrote %d bytes", n, err, len(readAll(t, f)))
 	}
 }
 
