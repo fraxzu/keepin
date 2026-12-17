@@ -1,0 +1,455 @@
+package ui
+
+import (
+	"fmt"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"keepin.my.id/desktop/internal/apperr"
+	"keepin.my.id/desktop/internal/i18n"
+	"keepin.my.id/desktop/internal/link"
+	"keepin.my.id/desktop/internal/planner"
+)
+
+// qualityKeys are the queue preferences, in the order Settings lists them.
+var qualityKeys = []struct {
+	pref planner.Preference
+	key  string
+}{
+	{planner.Highest, "quality.best"},
+	{planner.Up1080, "quality.1080"},
+	{planner.Up720, "quality.720"},
+	{planner.Up480, "quality.480"},
+	{planner.PrefM4A, "quality.m4a"},
+	{planner.PrefOpus, "quality.opus"},
+}
+
+func qualityLabel(l i18n.Lang, pref string) string {
+	for _, q := range qualityKeys {
+		if string(q.pref) == pref {
+			return i18n.T(l, q.key)
+		}
+	}
+	return pref
+}
+
+// qualitySelect chooses the queue quality; the choice is saved at once.
+func qualitySelect(m *Model) ui.Element {
+	label := ui.NewSignal("")
+	ui.Effect(func() { label.Set(qualityLabel(m.lang.Get(), m.quality.Get())) })
+	return ui.Select(label, func() []string {
+		var out []string
+		for _, q := range qualityKeys {
+			out = append(out, i18n.T(m.lang.Get(), q.key))
+		}
+		return out
+	}).Label(m.t("quality.label")).OnChange(func() {
+		for _, q := range qualityKeys {
+			if i18n.T(m.lang.Peek(), q.key) == label.Peek() {
+				m.quality.Set(string(q.pref))
+				m.save()
+			}
+		}
+	})
+}
+
+// downloadScreen is the link field fixed at the top and the results below
+// it, which scroll on their own (PRD 5.1).
+func downloadScreen(m *Model, root ui.Element) {
+	compact := func() bool { w := root.Size().Get().Width; return w > 0 && w < compactWidth }
+	ui.Column().Style(fill, s.MinHeight(0)).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.PaddingX(contentPad), s.PaddingTop(contentPad), s.PaddingBottom(12), s.Gap(16)).Children(func() {
+			ui.Show(func() bool { st := m.state.Get(); return st == lkIdle || st == lkBulk }, func() {
+				ui.Text(m.t("download.title")).Style(titleText).Role(ui.RoleHeading).Level(1)
+			})
+			inputGroup(m, compact)
+		})
+		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.PaddingX(contentPad), s.PaddingBottom(contentPad), s.Gap(16)).Children(func() {
+				ui.Show(func() bool { return m.loadErr.Get() != "" }, func() {
+					banner(kindWarning, m.t("settings.savefailed"), func() string { return m.loadErr.Get() }, func() {
+						button("ghost", nil, m.t("bulk.ignore"), func() { m.loadErr.Set("") }).Style(smallPill)
+					})
+				})
+				ui.Show(func() bool { return m.state.Get() == lkIdle }, func() { idleState(m) })
+				ui.Show(func() bool { return m.state.Get() == lkLoading }, func() { loadingState(m) })
+				ui.Show(func() bool { return m.state.Get() == lkError }, func() { errorState(m) })
+				ui.Show(func() bool { return m.state.Get() == lkResult }, func() { resultState(m, compact) })
+				ui.Show(func() bool { return m.state.Get() == lkBulk }, func() { bulkState(m) })
+			})
+		})
+	})
+}
+
+// inputGroup is the platform's name, the field, Clear, Paste and Search,
+// read as one group (Astryx InputGroup). Below 640 DIPs the actions take
+// a second row.
+func inputGroup(m *Model, compact func() bool) {
+	group := ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Group().Label(m.t("input.group"))
+	group.Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(52), s.Radius(pillRadius), s.BorderWidth(1),
+			s.BorderColor(controlEdge), s.Background(s.Palette.Surface), s.PaddingLeft(18), s.PaddingRight(6),
+			s.Gap(8), s.Align(s.Center),
+			s.FocusWithin(s.BorderColor(s.Palette.Text), s.BorderWidth(2))).Children(func() {
+			// The link icon becomes the platform's name once recognized.
+			ui.Show(func() bool { return m.recognized() == "" }, func() {
+				ui.Icon(iconLink).Style(s.Width(18), s.Height(18), s.TextColor(s.Palette.TextMuted))
+			}, func() {
+				badge(kindNeutral, func() string { return link.Platform(m.recognized()).Name() })
+			})
+			m.inputEl = ui.TextInputBase(m.input).
+				Placeholder(m.t("input.placeholder")).
+				OnSubmit(m.search).
+				OnPaste(m.onPaste).
+				OnChange(func() {
+					// A changed link cancels the lookup of the old one.
+					if m.state.Peek() == lkLoading {
+						m.stopLookup()
+					}
+				}).
+				Label(m.t("input.label")).
+				AutoFocus().
+				Style(s.Grow(1), s.MinWidth(80), s.Height(s.Fill), s.FontSize(sizeBody), s.TextColor(s.Palette.Text),
+					s.PlaceholderColor(s.Palette.TextMuted))
+			m.hasInput = true
+			ui.Show(func() bool { return !compact() }, func() { inputActions(m) })
+		})
+		ui.Show(compact, func() {
+			ui.Row().Style(s.Gap(8), s.Justify(s.End), s.Width(s.Fill)).Children(func() { inputActions(m) })
+		})
+	})
+}
+
+func inputActions(m *Model) {
+	ui.Show(func() bool { return m.input.Get() != "" }, func() {
+		button("ghost", iconClose, m.t("input.clear"), m.clear).Style(s.Height(40), s.PaddingX(12))
+	})
+	button("secondary", iconPaste, m.t("input.paste"), m.pasteButton).Style(s.Height(40))
+	button("primary", iconSearch, m.t("input.search"), m.search).Style(s.Height(40)).
+		Disabled(func() bool { return m.input.Get() == "" })
+}
+
+// idleState teaches the two flows and shows where files go and at what
+// quality the queue saves, before anything is pasted (PRD 5.2).
+func idleState(m *Model) {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(20)).Children(func() {
+		ui.Row().Style(s.Gap(8), s.Wrap(true), s.Align(s.Center)).Group().Label(m.t("platforms.label")).Children(func() {
+			for _, p := range []link.Platform{link.YouTube, link.TikTok, link.Instagram, link.Facebook, link.X} {
+				p := p
+				on := func() bool { return m.recognized() == string(p) }
+				ui.Text(p.Name()).Style(s.FontSize(sizeMeta), s.FontWeight(s.Medium), s.PaddingX(12), s.PaddingY(5),
+					s.Radius(pillRadius), s.BorderWidth(1), s.BorderColor(hairline), s.TextColor(s.Palette.TextMuted),
+					s.When(on, s.Of(s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText), s.BorderColor(s.Palette.Accent))))
+			}
+		})
+		ui.Column().Style(s.Gap(4)).Children(func() {
+			ui.Text(m.t("hint.single")).Style(bodyText)
+			ui.Text(m.t("hint.bulk")).Style(bodyText)
+			ui.Text(m.t("platforms.phase3")).Style(metaText, s.MarginTop(4))
+		})
+		ui.Column().Style(s.Width(s.Fill), s.Gap(0), s.BorderWidth(s.Pad(1, 0, 0, 0)), s.BorderColor(hairline)).Children(func() {
+			settingRow(m.t("dest.label"), func() string { return displayDirIn(m) }, func() {
+				button("secondary", iconFolder, m.t("dest.change"), m.chooseFolder).Style(smallPill).Label(m.t("dest.change.label"))
+			})
+			settingRow(m.t("quality.label"), nil, func() { qualitySelect(m) })
+		})
+	})
+}
+
+func displayDirIn(m *Model) string {
+	d := m.dir()
+	if d == m.d.DefaultDir {
+		if m.lang.Get() == i18n.EN {
+			return "Downloads › Keepin"
+		}
+		return "Unduhan › Keepin"
+	}
+	return d
+}
+
+// settingRow is a label, its value and its control, on a hairline.
+func settingRow(label func() string, value func() string, control func()) {
+	ui.Row().Style(s.Width(s.Fill), s.MinHeight(56), s.Gap(16), s.Align(s.Center), s.PaddingY(8),
+		s.BorderWidth(s.Pad(0, 0, 1, 0)), s.BorderColor(hairline), s.Wrap(true)).Children(func() {
+		ui.Text(label).Style(s.FontSize(sizeBody), s.TextColor(s.Palette.TextMuted), s.Width(150), s.NoShrink(true))
+		if value != nil {
+			ui.Text(value).Style(s.FontSize(sizeBody), s.FontWeight(s.Medium), s.TextColor(s.Palette.Text),
+				s.Grow(1), s.MaxLines(1), s.Ellipsis("…"), s.MinWidth(120)).Tooltip(value)
+		} else {
+			ui.Spacer()
+		}
+		control()
+	})
+}
+
+// loadingState is the skeleton of a result, with Cancel (PRD 5.2).
+func loadingState(m *Model) {
+	ui.Column().Style(card).Busy(true).Label(m.t("lookup.loading")).Children(func() {
+		ui.Row().Style(s.Gap(20), s.Width(s.Fill), s.Wrap(true)).Children(func() {
+			ui.Box().Style(s.Width(240), s.Height(135), s.Radius(imageRadius), s.Background(neutralBg))
+			ui.Column().Style(s.Grow(1), s.Gap(12), s.MinWidth(200)).Children(func() {
+				ui.Box().Style(s.Width(s.Percent(80)), s.Height(18), s.Radius(9), s.Background(neutralBg))
+				ui.Box().Style(s.Width(s.Percent(45)), s.Height(14), s.Radius(7), s.Background(neutralBg))
+				ui.Row().Style(s.Gap(10), s.Align(s.Center), s.MarginTop(8)).Children(func() {
+					ui.Spinner().Style(s.Width(18), s.Height(18))
+					ui.Text(m.t("lookup.loading")).Style(mutedText)
+				})
+			})
+		})
+		ui.Row().Style(s.Justify(s.End), s.Width(s.Fill)).Children(func() {
+			button("secondary", iconClose, m.t("lookup.cancel"), m.stopLookup).Style(smallPill).Tooltip("Esc")
+		})
+	})
+}
+
+// errorState shows the failure near the field, in words and its stable
+// code, with what can be done (PRD 11).
+func errorState(m *Model) {
+	banner(kindError, func() string {
+		return i18n.Error(m.lang.Get(), m.fail.Get().Code)
+	}, func() string {
+		f := m.fail.Get()
+		out := i18n.F(m.lang.Get(), "error.code", f.Code)
+		if f.RetryAfter > 0 {
+			out += " · " + i18n.F(m.lang.Get(), "error.retryin", f.RetryAfter)
+		}
+		return out
+	}, func() {
+		ui.Show(func() bool {
+			c := m.fail.Get().Code
+			return c != apperr.InvalidLink && c != apperr.Unsupported
+		}, func() {
+			button("secondary", iconRetry, m.t("lookup.retry"), m.search).Style(smallPill)
+		})
+	})
+}
+
+// resultState is the preview and the formats of the found media (PRD 5.3).
+func resultState(m *Model, compact func() bool) {
+	ui.Column().Style(card).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(20), s.Wrap(true)).Children(func() {
+			// The picture keeps its own ratio, with neutral room around it;
+			// a picture that does not load never holds the result back.
+			ui.ZStack().Style(s.Width(240), s.Height(135), s.Radius(imageRadius), s.Background(neutralBg),
+				s.Overflow(s.Clip), s.NoShrink(true)).Children(func() {
+				ui.Show(func() bool { return m.thumb.Get() != nil }, func() {
+					ui.Image(func() ui.ImageSource { return m.thumb.Get() }).Fit(ui.Contain).
+						Style(fill).Label(m.t("preview.thumbnail"))
+				}, func() {
+					ui.Column().Style(fill, s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						ui.Show(func() bool { return m.thumbErr.Get() }, func() {
+							ui.Text(m.t("preview.nothumb")).Style(metaText)
+						}, func() { ui.Spinner().Style(s.Width(18), s.Height(18)) })
+					})
+				})
+			})
+			ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(220), s.Gap(6)).Children(func() {
+				title := func() string {
+					if lk := m.result.Get(); lk != nil {
+						return lk.Media.Title
+					}
+					return ""
+				}
+				// Two lines at most; the whole title by focus, pointer and
+				// screen reader.
+				ui.Text(title).Style(subText, s.MaxLines(2), s.Ellipsis("…")).Role(ui.RoleHeading).Level(1).
+					Tooltip(title).Focusable().Label(title)
+				ui.Text(func() string {
+					lk := m.result.Get()
+					if lk == nil {
+						return ""
+					}
+					parts := []string{lk.Link.Platform.Name(), i18n.Clock(lk.Media.Duration)}
+					if lk.Media.Author != "" {
+						parts = append(parts, lk.Media.Author)
+					}
+					return join(parts)
+				}).Style(metaText, s.MaxLines(1), s.Ellipsis("…"))
+				ui.Row().Style(s.Gap(10), s.Align(s.Center), s.MarginTop(8), s.Width(s.Fill)).Children(func() {
+					ui.Icon(iconFolder).Style(s.Width(16), s.Height(16), s.TextColor(s.Palette.TextMuted))
+					ui.Text(func() string { return displayDirIn(m) }).Style(metaText, s.Grow(1), s.MaxLines(1), s.Ellipsis("…")).
+						Tooltip(func() string { return m.dir() })
+					button("ghost", nil, m.t("dest.change"), m.chooseFolder).Style(smallPill).Label(m.t("dest.change.label"))
+				})
+			})
+		})
+		// Video and Audio, switched with the arrow keys (Astryx TabList).
+		ui.Tabs(m.tab, i18n.T(m.lang.Peek(), "tab.video"), i18n.T(m.lang.Peek(), "tab.audio")).Label(m.t("tabs.label"))
+		ui.DynamicOn(func() string { return fmt.Sprint(m.tab.Get(), m.lang.Get(), m.result.Get() != nil, m.quality.Get()) }, func(string) {
+			formatRows(m, compact)
+		})
+	})
+}
+
+func join(parts []string) string {
+	out := ""
+	for i, p := range parts {
+		if i > 0 {
+			out += " · "
+		}
+		out += p
+	}
+	return out
+}
+
+// formatRows lists the formats of the tab: dimensions, container, size and
+// one Download per row; the row of the preferred quality has the primary
+// button (PRD 5.3).
+func formatRows(m *Model, compact func() bool) {
+	lk := m.result.Peek()
+	if lk == nil {
+		return
+	}
+	kind := planner.Video
+	if m.tab.Peek() == 1 {
+		kind = planner.Audio
+	}
+	pref, _ := planner.ParsePreference(m.quality.Peek())
+	preferred, _ := planner.Choose(lk.Options, pref)
+	l := m.lang.Peek()
+	var rows []planner.Option
+	for _, o := range lk.Options {
+		if o.Kind == kind {
+			rows = append(rows, o)
+		}
+	}
+	list := ui.Column().Style(s.Width(s.Fill)).Role(ui.RoleList).Label(i18n.F(l, "format.list", i18n.T(l, "tab."+string(kind))))
+	list.Children(func() {
+		if len(rows) == 0 {
+			ui.Text(i18n.T(l, "format.none")).Style(mutedText, s.PaddingY(12))
+		}
+		for i, o := range rows {
+			o := o
+			ui.Row().Style(s.Width(s.Fill), s.MinHeight(56), s.Gap(16), s.Align(s.Center), s.PaddingY(8), s.Wrap(true),
+				s.When(i > 0, s.Of(s.BorderWidth(s.Pad(1, 0, 0, 0)), s.BorderColor(hairline)))).
+				Role(ui.RoleListItem).PositionInSet(i+1, len(rows)).Children(func() {
+				ui.Row().Style(s.Grow(1), s.Basis(0), s.MinWidth(200), s.Gap(10), s.Align(s.Center), s.Wrap(true)).Children(func() {
+					primary := fmt.Sprintf("%d × %d", o.Width, o.Height)
+					if o.Kind == planner.Audio {
+						primary = planner.CodecName(o.AudioCodec)
+					}
+					ui.Text(primary).Style(s.FontSize(sizeBody), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text), s.FontFeatures("tnum"), s.NoWrap(true))
+					meta := []string{string(o.Container)}
+					if o.Kind == planner.Video {
+						meta = []string{"MP4", planner.CodecName(o.VideoCodec)}
+						if o.FPS > 30 {
+							meta = append(meta, fmt.Sprintf("%dfps", o.FPS))
+						}
+					} else {
+						meta = []string{o.Container.Ext()}
+					}
+					ui.Text(join(meta)).Style(metaText, s.NoWrap(true))
+					if o.Highest {
+						badge(kindSuccess, i18n.T(l, "format.highest"))
+					}
+					if o.Kind == planner.Video && o.Vertical() {
+						badge(kindNeutral, i18n.T(l, "format.vertical"))
+					}
+					if o.NoAudio {
+						badge(kindWarning, i18n.T(l, "format.noaudio"))
+					}
+				})
+				ui.Text(m.fmtSize(o)).Style(numText, s.NoWrap(true))
+				kindBtn := "secondary"
+				if o.ID == preferred.ID {
+					kindBtn = "primary"
+				}
+				name := primary(o)
+				button(kindBtn, iconDownload, func() string {
+					if m.queued.Get() == o.ID {
+						return i18n.T(m.lang.Get(), "format.queued")
+					}
+					return i18n.T(m.lang.Get(), "format.download")
+				}, func() { m.download(o) }).Style(smallPill).Label(i18n.F(l, "format.download.name", name))
+			})
+		}
+	})
+}
+
+func primary(o planner.Option) string {
+	if o.Kind == planner.Audio {
+		return fmt.Sprintf("%s %s", planner.CodecName(o.AudioCodec), o.Container.Ext())
+	}
+	return fmt.Sprintf("%d × %d %s", o.Width, o.Height, planner.CodecName(o.VideoCodec))
+}
+
+// bulkState sums up a bulk paste: what was queued, and the lines to check
+// with their numbers and reasons, to fix or ignore (PRD 4.2).
+func bulkState(m *Model) {
+	ignored := ui.NewSignalFunc(map[int]bool{}, nil)
+	ui.Column().Style(card).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center), s.Wrap(true)).Children(func() {
+			ui.Icon(iconCheck).Style(s.Width(20), s.Height(20), s.TextColor(successFg))
+			ui.Text(func() string {
+				b := m.bulk.Get()
+				if b == nil {
+					return ""
+				}
+				l := m.lang.Get()
+				left := 0
+				for _, p := range b.Problems {
+					if !ignored.Get()[p.No] {
+						left++
+					}
+				}
+				if left == 0 {
+					return i18n.F(l, "bulk.queued", b.Queued)
+				}
+				return i18n.F(l, "bulk.summary", b.Queued, left)
+			}).Style(subText, s.Grow(1)).Role(ui.RoleStatus)
+			button("secondary", iconQueue, m.t("queue.see"), func() { m.goTo(scrQueue) }).Style(smallPill)
+		})
+		ui.Text(func() string { return displayDirIn(m) + " · " + qualityLabel(m.lang.Get(), m.quality.Get()) }).Style(metaText)
+		ui.DynamicOn(func() string { return fmt.Sprint(m.bulk.Get(), m.lang.Get(), len(ignored.Get())) }, func(string) {
+			b := m.bulk.Peek()
+			if b == nil {
+				return
+			}
+			l := m.lang.Peek()
+			ui.Column().Style(s.Width(s.Fill)).Role(ui.RoleList).Children(func() {
+				for _, p := range b.Problems {
+					p := p
+					if ignored.Peek()[p.No] {
+						continue
+					}
+					ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center), s.PaddingY(10), s.Wrap(true),
+						s.BorderWidth(s.Pad(1, 0, 0, 0)), s.BorderColor(hairline)).Role(ui.RoleListItem).Children(func() {
+						badge(kindWarning, i18n.F(l, "bulk.line", p.No))
+						ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(200), s.Gap(2)).Children(func() {
+							ui.Text(p.Text).Style(bodyText, s.MaxLines(1), s.Ellipsis("…")).Tooltip(p.Text)
+							ui.Text(lineReason(l, p)).Style(s.FontSize(sizeMeta), s.TextColor(warningFg))
+						})
+						button("secondary", nil, i18n.T(l, "bulk.fix"), func() {
+							m.input.Set(p.Text)
+							if m.hasInput {
+								m.inputEl.Focus()
+							}
+						}).Style(smallPill).Label(i18n.T(l, "bulk.fix") + " " + i18n.F(l, "bulk.line", p.No))
+						button("ghost", nil, i18n.T(l, "bulk.ignore"), func() {
+							ignored.Update(func(mp map[int]bool) map[int]bool {
+								out := map[int]bool{p.No: true}
+								for k, v := range mp {
+									out[k] = v
+								}
+								return out
+							})
+						}).Style(smallPill).Label(i18n.T(l, "bulk.ignore") + " " + i18n.F(l, "bulk.line", p.No))
+					})
+				}
+			})
+		})
+	})
+}
+
+func lineReason(l i18n.Lang, p link.Line) string {
+	switch {
+	case p.Several:
+		return i18n.T(l, "line.several")
+	case p.Problem == apperr.Unsupported:
+		return i18n.T(l, "line.unsupported")
+	case len(link.FindURLs(p.Text)) == 0:
+		return i18n.T(l, "line.nolink")
+	}
+	return i18n.T(l, "line.invalid")
+}

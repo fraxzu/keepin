@@ -13,6 +13,7 @@ var catalog = map[string][2]string{
 	// Download screen
 	"download.title":       {"Unduh dari tautan", "Download from a link"},
 	"input.label":          {"Tempel tautan", "Paste a link"},
+	"input.group":          {"Tautan yang akan diunduh", "Link to download"},
 	"input.placeholder":    {"Tempel tautan di sini", "Paste a link here"},
 	"input.paste":          {"Tempel", "Paste"},
 	"input.search":         {"Cari", "Search"},
