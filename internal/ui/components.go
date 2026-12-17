@@ -119,3 +119,19 @@ func banner(kind string, title func() string, desc func() string, actions func()
 func sectionTitle(text func() string) ui.Element {
 	return ui.Text(text).Style(subText).Role(ui.RoleHeading).Level(2)
 }
+
+// segmented gives a Segmented of n choices Keepin's pill look, after
+// Astryx's SegmentedControl: a tinted track, and the chosen segment a
+// raised surface with a control edge (3:1 against the track) whose label
+// turns from muted to full text in semibold, so the choice never rests on
+// a fill alone.
+func segmented(ch *ui.ChoiceElement, n int) *ui.ChoiceElement {
+	ch.Style(s.Background(neutralBg), s.Radius(pillRadius), s.BorderColor(hairline))
+	for i := 0; i < n; i++ {
+		ch.Choice(i).Style(s.Radius(pillRadius), s.PaddingX(14), s.TextColor(s.Palette.TextMuted),
+			s.Hover(s.TextColor(s.Palette.Text)),
+			s.Checked(s.Background(s.Palette.Surface), s.TextColor(s.Palette.Text), s.FontWeight(s.Semibold),
+				s.BorderWidth(1), s.BorderColor(controlEdge)))
+	}
+	return ch
+}

@@ -30,7 +30,7 @@ func settingsScreen(m *Model) {
 				settingRow(m.t("settings.quality"), nil, func() { qualitySelect(m) })
 				settingRow(m.t("settings.active"), nil, func() {
 					active := ui.NewSignal(m.maxActive.Peek() - 1)
-					ui.Segmented(active, "1", "2", "3", "4").Label(m.t("settings.active")).OnChange(func() {
+					segmented(ui.Segmented(active, "1", "2", "3", "4"), 4).Label(m.t("settings.active")).OnChange(func() {
 						m.maxActive.Set(active.Peek() + 1)
 						m.save()
 					})
@@ -41,8 +41,8 @@ func settingsScreen(m *Model) {
 			group(m.t("settings.appearance"), func() {
 				settingRow(m.t("settings.theme"), nil, func() {
 					idx := ui.NewSignal(indexOf(themeOrder, m.theme.Peek()))
-					ui.Segmented(idx, i18n.T(m.lang.Peek(), "settings.theme.system"), i18n.T(m.lang.Peek(), "settings.theme.light"),
-						i18n.T(m.lang.Peek(), "settings.theme.dark")).Label(m.t("settings.theme")).OnChange(func() {
+					segmented(ui.Segmented(idx, i18n.T(m.lang.Peek(), "settings.theme.system"), i18n.T(m.lang.Peek(), "settings.theme.light"),
+						i18n.T(m.lang.Peek(), "settings.theme.dark")), 3).Label(m.t("settings.theme")).OnChange(func() {
 						m.theme.Set(themeOrder[idx.Peek()])
 						m.save()
 					})
@@ -54,7 +54,7 @@ func settingsScreen(m *Model) {
 						idx.Set(1)
 					}
 					// Each language named in itself.
-					ui.Segmented(idx, "Indonesia", "English").Label(m.t("settings.language")).OnChange(func() {
+					segmented(ui.Segmented(idx, "Indonesia", "English"), 2).Label(m.t("settings.language")).OnChange(func() {
 						if idx.Peek() == 1 {
 							m.lang.Set(i18n.EN)
 						} else {

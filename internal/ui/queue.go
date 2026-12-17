@@ -19,9 +19,9 @@ func queueScreen(m *Model) {
 		ui.Column().Style(s.Width(s.Fill), s.PaddingX(contentPad), s.PaddingTop(contentPad), s.PaddingBottom(12), s.Gap(14)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(16), s.Align(s.Center), s.Wrap(true)).Children(func() {
 				ui.Text(m.t("queue.title")).Style(titleText, s.Grow(1)).Role(ui.RoleHeading).Level(1)
-				ui.Segmented(m.filter,
+				segmented(ui.Segmented(m.filter,
 					i18n.T(m.lang.Peek(), "queue.filter.all"), i18n.T(m.lang.Peek(), "queue.filter.active"),
-					i18n.T(m.lang.Peek(), "queue.filter.action"), i18n.T(m.lang.Peek(), "queue.filter.done")).
+					i18n.T(m.lang.Peek(), "queue.filter.action"), i18n.T(m.lang.Peek(), "queue.filter.done")), 4).
 					Label(m.t("queue.filter"))
 			})
 			ui.Text(m.t("queue.phase4")).Style(metaText)

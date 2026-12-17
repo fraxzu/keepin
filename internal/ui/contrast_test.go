@@ -57,6 +57,11 @@ func TestContrast(t *testing.T) {
 		{"focus ring on background", colPrimary, colBackground, 3},
 		{"focus ring on surface", colPrimary, colSurface, 3},
 		{"progress fill on track", colPrimary, colTrack, 3},
+		// Segmented: labels on the tinted track, the chosen pill's edge
+		// against it, and the focus ring on it.
+		{"segment label on its track", colText, colNeutralBg, 4.5},
+		{"chosen segment edge on its track", colControlEdge, colNeutralBg, 3},
+		{"focus ring on segment track", colPrimary, colNeutralBg, 3},
 	}
 	for _, c := range checks {
 		for i, theme := range []string{"light", "dark"} {
