@@ -1,0 +1,35 @@
+//go:build !windows
+
+package hostfs
+
+import (
+	"os"
+	"path/filepath"
+
+	"golang.org/x/sys/unix"
+)
+
+// DownloadsDir returns ~/Downloads. Keepin targets Windows; this keeps the
+// engine buildable and testable elsewhere.
+func DownloadsDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, "Downloads"), nil
+}
+
+// FreeSpace returns the bytes available to the user on dir's volume.
+func FreeSpace(dir string) (uint64, error) {
+	var st unix.Statfs_t
+	if err := unix.Statfs(dir, &st); err != nil {
+		return 0, err
+	}
+	return uint64(st.Bavail) * uint64(st.Bsize), nil
+}
+
+// Hide does nothing outside Windows.
+func Hide(string) {}
+
+// Replace moves src over dst.
+func Replace(src, dst string) error { return os.Rename(src, dst) }
