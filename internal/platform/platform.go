@@ -1,0 +1,94 @@
+// Package platform holds the one result shape every platform adapter
+// returns (PRD 7.2): the media's identity, what may be shown and stored, and
+// the temporary source locations, which live in memory only.
+package platform
+
+import (
+	"net/http"
+	"time"
+)
+
+// Media describes one video as a platform presents it.
+type Media struct {
+	Platform string // "youtube"
+	ID       string // platform media ID
+	PageURL  string // public page URL, safe to store
+	Title    string
+	Author   string
+	Duration time.Duration
+	// Thumbnails, smallest first.
+	Thumbnails []Thumbnail
+	// Streams are the sources the platform offered. Their URLs are
+	// temporary and signed: never log or persist them.
+	Streams []Stream
+	// FetchedAt and Expires bound the validity of the stream URLs.
+	FetchedAt time.Time
+	Expires   time.Time
+}
+
+// Thumbnail is a preview image.
+type Thumbnail struct {
+	URL           string
+	Width, Height int
+}
+
+// Best returns the largest thumbnail, or false when there is none.
+func (m *Media) BestThumbnail() (Thumbnail, bool) {
+	var best Thumbnail
+	for _, t := range m.Thumbnails {
+		if t.Width*t.Height >= best.Width*best.Height {
+			best = t
+		}
+	}
+	return best, best.URL != ""
+}
+
+// Stream is one downloadable source of a media: a video track, an audio
+// track, or a file holding both.
+type Stream struct {
+	// ID identifies the stream within its media (YouTube's itag).
+	ID       string
+	URL      string // temporary, memory only
+	Header   http.Header
+	MimeType string
+	// Container is "mp4" or "webm".
+	Container string
+	// VideoCodec and AudioCodec are the RFC 6381 codec strings, empty when
+	// the stream has no such track.
+	VideoCodec string
+	AudioCodec string
+	Width      int
+	Height     int
+	FPS        int
+	// Bitrate in bits per second (average when known).
+	Bitrate int64
+	// Size in bytes, 0 when unknown.
+	Size int64
+	// Duration as the platform states it, 0 when unknown.
+	Duration      time.Duration
+	AudioChannels int
+	SampleRate    int
+	// AudioTrack is the audio track ID of a video with several (dubs), and
+	// AudioOriginal tells that this is the original track.
+	AudioTrack    string
+	AudioOriginal bool
+	// Identity is a strong marker of the source version (YouTube's
+	// lastModified), used to check that a refreshed URL serves the same
+	// bytes.
+	Identity string
+	// Fragmented tells that the source is a fragmented MP4 (DASH).
+	Fragmented bool
+}
+
+// HasVideo reports whether the stream carries video.
+func (s *Stream) HasVideo() bool { return s.VideoCodec != "" }
+
+// HasAudio reports whether the stream carries audio.
+func (s *Stream) HasAudio() bool { return s.AudioCodec != "" }
+
+// ShortSide returns the smaller of width and height, the quality class
+// (PRD 6.2: 1080x1920 and 1920x1080 are both 1080p).
+func (s *Stream) ShortSide() int { return min(s.Width, s.Height) }
+
+// Vertical reports a portrait video.
+func (s *Stream) Vertical() bool { return s.Height > s.Width }

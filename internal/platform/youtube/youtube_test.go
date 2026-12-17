@@ -1,0 +1,214 @@
+package youtube
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"keepin.my.id/desktop/internal/apperr"
+)
+
+const id = "jNQXAC9IVRw"
+
+func answer(status, reason, visitor string) map[string]any {
+	ans := map[string]any{
+		"responseContext":   map[string]any{"visitorData": visitor},
+		"playabilityStatus": map[string]any{"status": status, "reason": reason},
+	}
+	if status == "OK" {
+		ans["videoDetails"] = map[string]any{"videoId": id, "title": " Me at the zoo ", "lengthSeconds": "19", "author": "jawed"}
+		ans["streamingData"] = map[string]any{
+			"expiresInSeconds": "21540",
+			"formats": []any{map[string]any{ // muxed, as itag 18
+				"itag": 18, "url": "https://rr1.googlevideo.com/videoplayback?itag=18", "mimeType": `video/mp4; codecs="avc1.42001E, mp4a.40.2"`,
+				"width": 320, "height": 240, "bitrate": 300000, "approxDurationMs": "18900",
+			}},
+			"adaptiveFormats": []any{
+				map[string]any{"itag": 133, "url": "https://rr1.googlevideo.com/videoplayback?itag=133", "mimeType": `video/mp4; codecs="avc1.4D400C"`,
+					"width": 320, "height": 240, "fps": 15, "bitrate": 183848, "contentLength": "433081", "approxDurationMs": "18933",
+					"indexRange": map[string]any{"start": "741", "end": "900"}, "lastModified": "1"},
+				// A URL that needs a challenge solved: dropped.
+				map[string]any{"itag": 134, "url": "https://rr1.googlevideo.com/videoplayback?itag=134&n=abc", "mimeType": `video/mp4; codecs="avc1.4D400C"`},
+				// A host other than googlevideo.com: dropped.
+				map[string]any{"itag": 135, "url": "https://evil.example/videoplayback", "mimeType": `video/mp4; codecs="avc1.4D400C"`},
+				// Stable-volume audio: dropped.
+				map[string]any{"itag": 140, "url": "https://rr1.googlevideo.com/videoplayback?itag=140&drc=1", "mimeType": `audio/mp4; codecs="mp4a.40.2"`, "isDrc": true},
+				map[string]any{"itag": 140, "url": "https://rr1.googlevideo.com/videoplayback?itag=140", "mimeType": `audio/mp4; codecs="mp4a.40.2"`,
+					"bitrate": 130171, "contentLength": "309288", "approxDurationMs": "19063", "audioChannels": 2, "audioSampleRate": "44100"},
+			},
+		}
+	}
+	return ans
+}
+
+func server(t *testing.T, answers ...map[string]any) (*Client, *atomic.Int32, *[]string) {
+	t.Helper()
+	var calls atomic.Int32
+	var visitors []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/visitor_id") {
+			fmt.Fprint(w, `{"responseContext":{"visitorData":"first"}}`)
+			return
+		}
+		visitors = append(visitors, r.Header.Get("X-Goog-Visitor-Id"))
+		n := int(calls.Add(1)) - 1
+		json.NewEncoder(w).Encode(answers[min(n, len(answers)-1)])
+	}))
+	t.Cleanup(srv.Close)
+	c := New()
+	c.BaseURL = srv.URL
+	return c, &calls, &visitors
+}
+
+func TestFetchParses(t *testing.T) {
+	c, _, _ := server(t, answer("OK", "", "first"))
+	m, err := c.Fetch(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Title != "Me at the zoo" || m.Duration != 18933*time.Millisecond || m.Author != "jawed" {
+		t.Errorf("media = %+v", m)
+	}
+	var ids []string
+	for _, s := range m.Streams {
+		ids = append(ids, s.ID)
+	}
+	if strings.Join(ids, ",") != "18,133,140" {
+		t.Fatalf("streams = %v", ids)
+	}
+	if s := m.Streams[0]; !s.HasVideo() || !s.HasAudio() || s.Fragmented {
+		t.Errorf("muxed stream = %+v", s)
+	}
+	if s := m.Streams[1]; !s.Fragmented || s.Size != 433081 || s.Header.Get("User-Agent") == "" {
+		t.Errorf("adaptive stream = %+v", s)
+	}
+}
+
+// TestRefusalsStopWithoutRetry: a verification such as YouTube's bot check,
+// a sign-in, or any refusal stops at once: the request is not repeated and
+// no fallback is offered (PRD 6.1, review of Phase 1).
+func TestRefusalsStopWithoutRetry(t *testing.T) {
+	cases := []struct {
+		status, reason string
+		code           apperr.Code
+	}{
+		{"LOGIN_REQUIRED", "Sign in to confirm you're not a bot", apperr.SourceRefused},
+		{"LOGIN_REQUIRED", "Sign in to confirm your age", apperr.Restricted},
+		{"AGE_CHECK_REQUIRED", "", apperr.Restricted},
+		{"UNPLAYABLE", "Video unavailable for this app", apperr.Unavailable},
+		{"UNPLAYABLE", "This video is private", apperr.Restricted},
+		{"ERROR", "Video unavailable", apperr.Unavailable},
+	}
+	for _, c := range cases {
+		cl, calls, _ := server(t, answer(c.status, c.reason, "fresh"), answer("OK", "", "fresh"))
+		_, err := cl.Fetch(context.Background(), id)
+		var ae *apperr.Error
+		if !errors.As(err, &ae) || ae.Code != c.code || ae.Fallback {
+			t.Errorf("%s %q: %v (fallback %v), want %s without fallback", c.status, c.reason, err, ae != nil && ae.Fallback, c.code)
+		}
+		if calls.Load() != 1 {
+			t.Errorf("%s %q: player asked %d times, want once", c.status, c.reason, calls.Load())
+		}
+	}
+	// A status the client cannot interpret is a technical mismatch.
+	cl, _, _ := server(t, answer("SOMETHING_NEW", "", "v"))
+	var ae *apperr.Error
+	if _, err := cl.Fetch(context.Background(), id); !errors.As(err, &ae) || !ae.Fallback {
+		t.Errorf("unknown status: %v, want a fallback", err)
+	}
+}
+
+func TestPlayerHTTPRefusal(t *testing.T) {
+	for status, want := range map[int]struct {
+		code     apperr.Code
+		fallback bool
+	}{
+		403: {apperr.SourceRefused, false},
+		401: {apperr.SourceRefused, false},
+		429: {apperr.RateLimited, false},
+		503: {apperr.Offline, false},
+		400: {apperr.Internal, true},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasSuffix(r.URL.Path, "/visitor_id") {
+				fmt.Fprint(w, `{"responseContext":{"visitorData":"v"}}`)
+				return
+			}
+			w.WriteHeader(status)
+		}))
+		c := New()
+		c.BaseURL = srv.URL
+		_, err := c.Fetch(context.Background(), id)
+		var ae *apperr.Error
+		if !errors.As(err, &ae) || ae.Code != want.code || ae.Fallback != want.fallback {
+			t.Errorf("HTTP %d: %v, want %s fallback=%v", status, err, want.code, want.fallback)
+		}
+		srv.Close()
+	}
+}
+
+// TestNetworkFailureRetried: a dropped connection is retried twice, after
+// 2 and 8 seconds (PRD 8.2); a third failure is offline.
+func TestNetworkFailureRetried(t *testing.T) {
+	var drops atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if drops.Add(-1) >= 0 {
+			conn, _, _ := w.(http.Hijacker).Hijack()
+			conn.Close()
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/visitor_id") {
+			fmt.Fprint(w, `{"responseContext":{"visitorData":"v"}}`)
+			return
+		}
+		json.NewEncoder(w).Encode(answer("OK", "", "v"))
+	}))
+	defer srv.Close()
+	var waits []time.Duration
+	newClient := func() *Client {
+		c := New()
+		c.BaseURL = srv.URL
+		c.Sleep = func(ctx context.Context, d time.Duration) error { waits = append(waits, d); return nil }
+		return c
+	}
+	drops.Store(2)
+	if _, err := newClient().Fetch(context.Background(), id); err != nil {
+		t.Fatalf("after two drops: %v", err)
+	}
+	if len(waits) != 2 || waits[0] != 2*time.Second || waits[1] != 8*time.Second {
+		t.Fatalf("waits = %v", waits)
+	}
+	drops.Store(3)
+	if _, err := newClient().Fetch(context.Background(), id); apperr.CodeOf(err) != apperr.Offline {
+		t.Fatalf("after three drops: %v", err)
+	}
+}
+
+func TestMediaAllowed(t *testing.T) {
+	c := New()
+	for raw, want := range map[string]bool{
+		"https://rr3---sn-abc.googlevideo.com/videoplayback": true,
+		"http://rr3---sn-abc.googlevideo.com/videoplayback":  false,
+		"https://googlevideo.com.evil.example/x":             false,
+		"https://rr3.googlevideo.com:8443/x":                 false,
+	} {
+		u, _ := url.Parse(raw)
+		if got := c.mediaAllowed(u); got != want {
+			t.Errorf("%s: %v", raw, got)
+		}
+	}
+}
+
+func TestRejectsMalformedID(t *testing.T) {
+	if _, err := New().Fetch(context.Background(), "../../etc"); apperr.CodeOf(err) != apperr.InvalidLink {
+		t.Fatal(err)
+	}
+}
