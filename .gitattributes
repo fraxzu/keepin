@@ -1,0 +1,5 @@
+# Keep LF everywhere, so gofmt sees the same bytes on every system.
+* text=auto eol=lf
+*.exe binary
+*.png binary
+*.jpg binary

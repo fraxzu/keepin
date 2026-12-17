@@ -1,0 +1,50 @@
+# Build output
+/dist/
+*.exe
+*.exe~
+*.test
+*.out
+*.prof
+
+# Benchmark and local test outputs
+*.log
+*.csv
+*.zip
+/scratch/
+/tmp/
+
+# Downloaded media and local test output
+*.mp4
+*.m4a
+*.webm
+*.mp3
+.keepin-*/
+
+# Secrets and personal data: never commit these
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+*.spc
+*.cer
+*.crt
+*.jks
+*.keystore
+id_rsa*
+id_ed25519*
+*.ppk
+cookies*.txt
+*cookies*.json
+credentials*.json
+settings.local.json
+
+# Editors and OS
+.vscode/
+.idea/
+.claude/
+*.swp
+Thumbs.db
+desktop.ini
+.DS_Store
