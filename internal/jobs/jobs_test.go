@@ -29,6 +29,7 @@ type fakeEngine struct {
 	byID        map[string][]planner.Option // a video's own formats, if set
 	quiet       map[string]bool             // AllowNoAudio of each run, by media ID
 	lookupBlock bool
+	looked      []string // every lookup's media ID, in order
 }
 
 func newFake() *fakeEngine {
@@ -44,6 +45,7 @@ func (f *fakeEngine) Lookup(ctx context.Context, text string) (*engine.Lookup, e
 	f.mu.Lock()
 	f.lookups++
 	f.maxLookups = max(f.maxLookups, f.lookups)
+	f.looked = append(f.looked, text[len(text)-11:])
 	block := f.lookupBlock
 	f.mu.Unlock()
 	defer func() { f.mu.Lock(); f.lookups--; f.mu.Unlock() }()

@@ -1063,3 +1063,22 @@ func TestSilentConsentThroughUI(t *testing.T) {
 		tt.Close()
 	}
 }
+
+// TestDuplicateAsksBeforeFormat (review P2-R1-01): a job retried beside an
+// equal one asks about the duplicate first; its format picker waits until
+// the user chooses to download again.
+func TestDuplicateAsksBeforeFormat(t *testing.T) {
+	h := newHarness(t, 960, 680, false, settings.Defaults())
+	opts := u22Videos()["hd720bbbbbb"].opts
+	job := jobs.Job{ID: 1, Group: 1, Title: "Kelas keramik", State: jobs.NeedsAction, Duplicate: true, Err: apperr.NoFormat, ETA: -1, Options: opts}
+	h.jobs.set([]jobs.Job{job})
+	h.tt.Key(ui.Cmd, ui.KeyJ)
+	h.until("queue", func() bool { return h.tt.HasText("Kelas keramik") })
+	h.until("duplicate question", func() bool { return h.tt.HasText("Unduh lagi") && h.tt.HasText("Lewati") })
+	if _, ok := h.tt.AccessNamed("Pilih kualitas"); ok {
+		t.Error("the format picker shows before the duplicate is answered")
+	}
+	job.Duplicate = false
+	h.jobs.set([]jobs.Job{job})
+	h.until("format picker", func() bool { _, ok := h.tt.AccessNamed("Pilih kualitas"); return ok })
+}

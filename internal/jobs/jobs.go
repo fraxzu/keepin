@@ -336,7 +336,10 @@ func (m *Manager) CancelGroup(group int) {
 }
 
 // Retry runs a failed or canceled job again, under the same ID with a new
-// attempt number (PRD 8.1).
+// attempt number (PRD 8.1). A decision the job was still waiting on when
+// it stopped (whether to download a link queued twice, which format, or
+// whether to save a video without audio) is asked again before anything
+// runs: Retry never makes it for the user (review P2-R1-01).
 func (m *Manager) Retry(id int) {
 	m.mu.Lock()
 	e := m.find(id)
@@ -346,19 +349,22 @@ func (m *Manager) Retry(id int) {
 	}
 	e.gen++
 	e.job.Attempt++
-	e.job.State = Waiting
 	e.job.Err, e.job.ErrDetail, e.job.RetryAfter = "", "", 0
 	e.job.Done, e.job.Total, e.job.Speed, e.job.ETA = 0, 0, 0, -1
 	if e.job.Platform != string(link.YouTube) {
 		e.job.State = WaitingTool
 		e.job.Err = apperr.ToolRequired
+	} else {
+		e.job.Duplicate = m.duplicateLocked(e)
+		m.resumeLocked(e)
 	}
 	m.mu.Unlock()
 	m.notify(true)
 	m.schedule()
 }
 
-// Confirm lets a job marked Duplicate download anyway.
+// Confirm lets a job marked Duplicate download anyway. A choice it still
+// needs is asked next.
 func (m *Manager) Confirm(id int) {
 	m.mu.Lock()
 	e := m.find(id)
@@ -367,10 +373,53 @@ func (m *Manager) Confirm(id int) {
 		return
 	}
 	e.job.Duplicate = false
-	e.job.State = Waiting
+	m.resumeLocked(e)
 	m.mu.Unlock()
 	m.notify(true)
 	m.schedule()
+}
+
+// resumeLocked puts a job that is not running back at its next step: the
+// user's decision it still needs, in the order they are first asked, or
+// else its turn. Consent to save without audio holds only for the option
+// the user agreed to (quietOK); any other silent option is asked again.
+func (m *Manager) resumeLocked(e *entry) {
+	e.job.Silent = false
+	switch {
+	case e.job.Duplicate:
+		e.job.State = NeedsAction
+	case e.media != nil && !e.job.HasOption && len(e.job.Options) > 0:
+		// The preferred quality was not offered and no format was picked.
+		e.job.State = NeedsAction
+		e.job.Err = apperr.NoFormat
+	case e.media != nil && !e.job.HasOption:
+		// Nothing to pick from: read the link again.
+		e.media = nil
+		e.job.State = Waiting
+	default:
+		e.job.State = Waiting
+		m.holdSilentLocked(e)
+	}
+}
+
+// duplicateLocked reports whether another unfinished job already does what
+// e would, by the rules jobs are first queued with: the same choice in the
+// same folder for a single link (AddChosen), the same link for a pasted one
+// (AddLines). A job itself held as Duplicate does not count.
+func (m *Manager) duplicateLocked(e *entry) bool {
+	for _, o := range m.entries {
+		if o == e || o.job.State.Finished() || (o.job.Duplicate && o.job.State == NeedsAction) {
+			continue
+		}
+		if e.job.Group == 0 {
+			if o.job.MediaID == e.job.MediaID && o.job.OptionID == e.job.OptionID && o.job.Dir == e.job.Dir {
+				return true
+			}
+		} else if o.job.PageURL == e.job.PageURL {
+			return true
+		}
+	}
+	return false
 }
 
 // holdSilentLocked keeps a video without sound from starting until the
@@ -405,7 +454,7 @@ func (m *Manager) AllowNoAudio(id int) error {
 func (m *Manager) Choose(id int, optionID string) error {
 	m.mu.Lock()
 	e := m.find(id)
-	if e == nil || e.job.State != NeedsAction || e.media == nil {
+	if e == nil || e.job.State != NeedsAction || e.media == nil || e.job.Duplicate {
 		m.mu.Unlock()
 		return apperr.New(apperr.NoFormat, "job %d waits for no choice", id)
 	}

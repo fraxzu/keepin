@@ -321,7 +321,7 @@ func jobActions(m *Model, id int, get func() jobs.Job) {
 		button("secondary", iconCheck, m.t("job.allowsilent"), func() { _ = m.d.Jobs.AllowNoAudio(id) }).Style(smallPill).
 			Label(m.tf("job.allowsilent.of", name))
 	})
-	ui.Show(func() bool { return get().State == jobs.NeedsAction && len(get().Options) > 0 }, func() {
+	ui.Show(func() bool { j := get(); return j.State == jobs.NeedsAction && !j.Duplicate && len(j.Options) > 0 }, func() {
 		// The formats the video really offers, named as on the result.
 		choice := ui.NewSignal("")
 		ui.SelectNamed(choice, func() []string {
