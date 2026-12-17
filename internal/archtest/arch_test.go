@@ -30,6 +30,7 @@ var core = []string{
 	"platform",
 	"platform/youtube",
 	"settings",
+	"tool",
 	"transfer",
 }
 
