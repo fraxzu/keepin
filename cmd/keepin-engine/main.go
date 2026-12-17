@@ -193,20 +193,17 @@ func printOptions(opts []planner.Option) {
 		if o.Kind != planner.Video {
 			continue
 		}
-		mark := ""
-		if o.Highest {
-			mark = "Tertinggi"
-		}
+		mark := "MP4 · " + planner.ClassLabel(o.Class)
 		orient := "horizontal"
 		if o.Vertical() {
 			orient = "vertikal"
 		}
-		fmt.Printf("  %-14s %-34s %-10s %-9s %s\n", o.ID, o.Label(), orient, mark, sizeText(o))
+		fmt.Printf("  %-14s %-34s %-10s %-17s %s\n", o.ID, o.Label(), orient, mark, sizeText(o))
 	}
 	fmt.Println("Audio")
 	for _, o := range opts {
 		if o.Kind == planner.Audio {
-			fmt.Printf("  %-14s %-34s %-10s %-9s %s\n", o.ID, o.Label(), "", "", sizeText(o))
+			fmt.Printf("  %-14s %-34s %-10s %-17s %s\n", o.ID, o.Label(), "", "", sizeText(o))
 		}
 	}
 }
@@ -491,7 +488,6 @@ type optionJSON struct {
 	AudioCodec    string   `json:"audioCodec,omitempty"`
 	Size          int64    `json:"size"`
 	SizeEstimated bool     `json:"sizeEstimated,omitempty"`
-	Highest       bool     `json:"highest,omitempty"`
 	NoAudio       bool     `json:"noAudio,omitempty"`
 	Streams       []string `json:"streams"`
 }
@@ -501,7 +497,7 @@ func lookupJSON(lk *engine.Lookup, elapsed time.Duration) map[string]any {
 	for _, o := range lk.Options {
 		oj := optionJSON{ID: o.ID, Kind: string(o.Kind), Container: string(o.Container), Width: o.Width, Height: o.Height,
 			Class: o.Class, FPS: o.FPS, VideoCodec: o.VideoCodec, AudioCodec: o.AudioCodec, Size: o.Size,
-			SizeEstimated: o.SizeEstimated, Highest: o.Highest, NoAudio: o.NoAudio}
+			SizeEstimated: o.SizeEstimated, NoAudio: o.NoAudio}
 		for _, s := range o.Streams {
 			oj.Streams = append(oj.Streams, s.ID)
 		}

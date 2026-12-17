@@ -53,16 +53,22 @@ jobs:
         env:
           GOOS: windows
           GOARCH: amd64
-        run: go build -trimpath -ldflags "-s -w -X main.version=ci-${GITHUB_SHA::12}" -o dist/keepin-engine.exe ./cmd/keepin-engine
+        run: |
+          go build -trimpath -ldflags "-s -w -X main.version=ci-${GITHUB_SHA::12}" -o dist/keepin-engine.exe ./cmd/keepin-engine
+          go build -trimpath -ldflags "-s -w -H windowsgui -X main.version=ci-${GITHUB_SHA::12}" -o dist/Keepin.exe ./cmd/keepin
+          ls -l dist
 
+      # The shared core must build for Android without cgo. The MyGo UI layer
+      # (internal/ui) links with the NDK on phones (Phase 6), so it is left out.
       - name: Android ARM64 shared-core check
         shell: bash
         env:
           GOOS: android
           GOARCH: arm64
         run: |
-          go build ./internal/...
-          go vet ./internal/...
-          for p in engine media/mp4mux media/mp4check media/webm transfer planner link platform/youtube fsutil; do
+          core=$(go list ./internal/... | grep -v '/internal/ui$' | grep -v '/internal/archtest$')
+          go build $core
+          go vet $core
+          for p in engine jobs settings i18n media/mp4mux media/mp4check media/webm transfer planner link platform/youtube fsutil; do
             go test -c -o "$RUNNER_TEMP/android-$(basename "$p").test" "./internal/$p"
           done

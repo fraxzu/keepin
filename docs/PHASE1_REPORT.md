@@ -7,7 +7,7 @@ Keepin Desktop · Phase 1 · Revisi 2 (0.1.0-phase1) · 17 Desember 2026 · acua
 Keputusan        Diajukan untuk independent review GPT Codex (keputusan lulus ada pada pemilik)
 Cakupan          R2-01 (akhir presentasi video B-frame) dan R2-02 (preflight satu byte tidak
                  lengkap); Revisi 1 sudah dinyatakan lolos re-review Codex
-Repositori       github.com/fraxzu/keepin-desktop (PRIVATE), branch fix/phase1-revision-2
+Repositori       github.com/fraxzu/keepin (PRIVATE; dahulu keepin-desktop), branch fix/phase1-revision-2
 Artefak          dist\keepin-engine.exe · 8.920.576 byte
                  SHA-256 8d8ccee647504156bc0ffe24ae62ddd0ff9a28ac6846bfc800163a7a501be1aa
 Artefak lama     598ade73…05d7 (Revisi 1, 8.917.504 byte) · 98ae6cea…2b02 (awal) — digantikan
@@ -100,7 +100,7 @@ Paket bukti Codex (`keepin-review-phase1.zip`) dibaca dan diekstrak di luar proy
 ## 2. Struktur folder dan berkas
 
 ```text
-keepin-desktop/
+keepin/
   PRD.md (milik Codex, tidak diubah)  README.md  ARCHITECTURE.md  CONTRIBUTING.md
   THIRD_PARTY_NOTICES.md  LICENSE-MIT  LICENSE-GPL  .gitignore  go.mod  go.sum
   scripts/build.ps1                  build rilis + ukuran + SHA-256
@@ -134,7 +134,7 @@ Tidak ada credential, cookie, kunci, konfigurasi server, atau media di repositor
 ## 4. Cara build dan menjalankan
 
 ```powershell
-cd keepin-desktop
+cd keepin
 powershell -File scripts\build.ps1        # dist\keepin-engine.exe + ukuran + SHA-256
 go vet ./... ; go test ./...               # 64 uji + 12 subtes, offline
 dist\keepin-engine.exe info "https://youtu.be/aqz-KE-bpKQ" --thumb pratinjau.jpg

@@ -1,0 +1,742 @@
+package ui
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"keepin.my.id/desktop/internal/apperr"
+	"keepin.my.id/desktop/internal/engine"
+	"keepin.my.id/desktop/internal/i18n"
+	"keepin.my.id/desktop/internal/jobs"
+	"keepin.my.id/desktop/internal/link"
+	"keepin.my.id/desktop/internal/planner"
+	"keepin.my.id/desktop/internal/platform"
+	"keepin.my.id/desktop/internal/settings"
+)
+
+// Looker reads a link's media and its thumbnail: the engine.
+type Looker interface {
+	Lookup(ctx context.Context, text string) (*engine.Lookup, error)
+	Thumbnail(ctx context.Context, m *platform.Media) ([]byte, error)
+}
+
+// Jobs is the job manager the UI drives.
+type Jobs interface {
+	OnChange(fn func([]jobs.Job))
+	Snapshot() []jobs.Job
+	AddChosen(m *platform.Media, opt planner.Option, dir string) (jobs.Job, error)
+	AddLines(lines []link.Line, pref planner.Preference, dir string) jobs.Summary
+	Cancel(id int)
+	CancelGroup(group int)
+	Retry(id int)
+	Confirm(id int)
+	Choose(id int, optionID string) error
+	AllowNoAudio(id int) error
+	Remove(id int)
+	SetMaxActive(n int)
+	Running() bool
+}
+
+// Deps are what the host gives the interface.
+type Deps struct {
+	Looker   Looker
+	Jobs     Jobs
+	Settings *settings.Store
+	// Initial are the settings read at start, and LoadErr why they could
+	// not be read, to show once.
+	Initial settings.Settings
+	LoadErr error
+	// DefaultDir is the default destination (Downloads\Keepin).
+	DefaultDir string
+	// ChooseFolder shows the system's folder dialog; it blocks, from any
+	// goroutine, and returns "" when canceled.
+	ChooseFolder func(current string) (string, error)
+	// Reveal selects a file in File Explorer.
+	Reveal func(path string) error
+	// Writable checks that a folder takes files.
+	Writable func(dir string) error
+	// Appearance gives the window's own parts, which the view does not
+	// draw (the title bar, menus), the theme setting: system, light or dark.
+	Appearance func(theme string)
+	Version    string
+}
+
+// Screens.
+const (
+	scrDownload = "download"
+	scrQueue    = "queue"
+	scrHistory  = "history"
+	scrSettings = "settings"
+)
+
+// Lookup states of the download screen.
+const (
+	lkIdle = iota
+	lkLoading
+	lkResult
+	lkError
+	lkBulk
+)
+
+// failure is an error as the interface shows it.
+type failure struct {
+	Code       apperr.Code
+	Detail     string
+	RetryAfter int
+}
+
+func failureOf(err error) failure {
+	f := failure{Code: apperr.CodeOf(err), Detail: err.Error()}
+	var ae *apperr.Error
+	if errors.As(err, &ae) {
+		f.RetryAfter = ae.RetryAfter
+	}
+	return f
+}
+
+// Model is the interface's state: signals of the main thread.
+type Model struct {
+	d   Deps
+	ctx *ui.Context
+
+	lang      *ui.Signal[i18n.Lang]
+	theme     *ui.Signal[string]
+	folder    *ui.Signal[string] // as saved; "" is the default
+	quality   *ui.Signal[string]
+	maxActive *ui.Signal[int]
+	saveErr   *ui.Signal[string]
+	loadErr   *ui.Signal[string]
+
+	screen   *ui.Signal[string]
+	input    *ui.Signal[string]
+	state    *ui.Signal[int]
+	result   *ui.Signal[*engine.Lookup]
+	fail     *ui.Signal[failure]
+	thumb    *ui.Signal[*ui.Bitmap]
+	thumbErr *ui.Signal[bool]
+	tab      *ui.Signal[int]
+	// pick is the option ID chosen for the video on screen: the queue
+	// preference applied to its own formats, "" when none fits (PRD 6.2,
+	// v1.3). Choosing another never changes the preference.
+	pick *ui.Signal[string]
+	// lastPick keeps the last choice of each tab for the video on
+	// screen, "" for none, so going back to a tab restores it.
+	lastPick map[planner.Kind]string
+	bulk     *ui.Signal[*jobs.Summary]
+	jobs     *ui.Signal[[]jobs.Job]
+	filter   *ui.Signal[int]
+	askClose *ui.Signal[bool]
+
+	inputEl  ui.Element
+	hasInput bool
+	gen      int
+	cancel   context.CancelFunc
+	// asked is the link text of the result on screen; another text in
+	// the field clears that result.
+	asked string
+	// known keeps the states announced, to announce each change once.
+	known map[int]jobs.State
+}
+
+// newModel makes the model; it must run while the view is made.
+func newModel(d Deps) *Model {
+	st := d.Initial.Normalize()
+	m := &Model{
+		d:         d,
+		ctx:       ui.Current(),
+		lang:      ui.NewSignal(i18n.Parse(st.Language)),
+		theme:     ui.NewSignal(st.Theme),
+		folder:    ui.NewSignal(st.Folder),
+		quality:   ui.NewSignal(st.Quality),
+		maxActive: ui.NewSignal(st.MaxActive),
+		saveErr:   ui.NewSignal(""),
+		loadErr:   ui.NewSignal(""),
+		screen:    ui.NewSignal(scrDownload),
+		input:     ui.NewSignal(""),
+		state:     ui.NewSignal(lkIdle),
+		result:    ui.NewSignal[*engine.Lookup](nil),
+		fail:      ui.NewSignal(failure{}),
+		thumb:     ui.NewSignal[*ui.Bitmap](nil),
+		thumbErr:  ui.NewSignal(false),
+		pick:      ui.NewSignal(""),
+		tab:       ui.NewSignal(0),
+		bulk:      ui.NewSignal[*jobs.Summary](nil),
+		jobs:      ui.NewSignalFunc([]jobs.Job(nil), nil),
+		filter:    ui.NewSignal(0),
+		askClose:  ui.NewSignal(false),
+		known:     map[int]jobs.State{},
+	}
+	if d.LoadErr != nil {
+		m.loadErr.Set(d.LoadErr.Error())
+	}
+	m.jobs.Set(d.Jobs.Snapshot())
+	c := m.ctx
+	d.Jobs.OnChange(func(js []jobs.Job) {
+		c.Post(func() { m.jobsChanged(js) })
+	})
+	return m
+}
+
+// t returns a binding of a catalog string in the current language.
+func (m *Model) t(key string) func() string {
+	return func() string { return i18n.T(m.lang.Get(), key) }
+}
+
+// tf returns a binding of a formatted string.
+func (m *Model) tf(key string, args func() []any) func() string {
+	return func() string { return i18n.F(m.lang.Get(), key, args()...) }
+}
+
+// now reads a catalog string once, for handlers.
+func (m *Model) now(key string, args ...any) string {
+	return i18n.F(m.lang.Peek(), key, args...)
+}
+
+// dir returns the destination folder in effect.
+func (m *Model) dir() string {
+	if f := m.folder.Get(); f != "" {
+		return f
+	}
+	return m.d.DefaultDir
+}
+
+// recognized returns the platform the input's link belongs to, or "".
+func (m *Model) recognized() string {
+	l, err := link.ParseText(m.input.Get())
+	if err != nil {
+		return ""
+	}
+	return string(l.Platform)
+}
+
+// onPaste takes a paste into the link field, before the field flattens
+// its line breaks (PRD 4.2): several lines with links go to the queue at
+// once; one link fills the field and is looked up.
+func (m *Model) onPaste(text string) bool {
+	lines := link.Lines(text)
+	if link.IsBulk(lines) {
+		m.queueBulk(lines)
+		return true
+	}
+	m.input.Set(strings.TrimSpace(strings.Join(strings.Fields(text), " ")))
+	m.search()
+	return true
+}
+
+// pasteButton reads the clipboard once, on the user's press (PRD 10.3).
+func (m *Model) pasteButton() {
+	m.onPaste(m.ctx.Clipboard().Text())
+	if m.hasInput {
+		m.inputEl.Focus()
+	}
+}
+
+func (m *Model) queueBulk(lines []link.Line) {
+	m.stopLookup()
+	q, err := planner.ParsePreference(m.quality.Peek())
+	if err != nil {
+		q = planner.Up1080
+	}
+	sum := m.d.Jobs.AddLines(lines, q, m.dirNow())
+	m.bulk.Set(&sum)
+	m.input.Set("")
+	m.state.Set(lkBulk)
+	m.ctx.Announce(m.now("bulk.summary", sum.Queued, len(sum.Problems)))
+}
+
+func (m *Model) dirNow() string {
+	if f := m.folder.Peek(); f != "" {
+		return f
+	}
+	return m.d.DefaultDir
+}
+
+// search looks the field's link up. A newer search, a changed field or
+// Escape cancels it, and a late answer never replaces a newer one.
+func (m *Model) search() {
+	text := strings.TrimSpace(m.input.Peek())
+	m.stopLookup()
+	if text == "" {
+		m.state.Set(lkIdle)
+		return
+	}
+	lines := link.Lines(text)
+	if link.IsBulk(lines) {
+		m.queueBulk(lines)
+		return
+	}
+	m.gen++
+	gen := m.gen
+	ctx, cancel := context.WithCancel(context.Background())
+	m.cancel = cancel
+	m.state.Set(lkLoading)
+	m.result.Set(nil)
+	m.thumb.Set(nil)
+	m.thumbErr.Set(false)
+	m.pick.Set("")
+	m.asked = text
+	c := m.ctx
+	go func() {
+		lk, err := m.d.Looker.Lookup(ctx, text)
+		c.Post(func() {
+			if gen != m.gen {
+				return // a newer search took over
+			}
+			m.cancel = nil
+			if err != nil {
+				if apperr.CodeOf(err) == apperr.Canceled {
+					m.state.Set(lkIdle)
+					return
+				}
+				m.fail.Set(failureOf(err))
+				m.state.Set(lkError)
+				m.ctx.Announce(i18n.Error(m.lang.Peek(), apperr.CodeOf(err)))
+				return
+			}
+			m.result.Set(lk)
+			pref, _ := planner.ParsePreference(m.quality.Peek())
+			picked, perr := planner.Choose(lk.Options, pref)
+			kind := planner.Video
+			if !hasKind(lk.Options, planner.Video) || (perr == nil && picked.Kind == planner.Audio) {
+				kind = planner.Audio
+			}
+			// The preference as it applies to this video; "" asks the user
+			// (none fits), and is kept for its tab, never replaced silently.
+			m.lastPick = map[planner.Kind]string{kind: picked.ID}
+			m.pick.Set(picked.ID)
+			m.tab.Set(tabOf(kind))
+			m.state.Set(lkResult)
+			m.ctx.Announce(m.now("announce.found", lk.Media.Title))
+			m.loadThumb(gen, lk.Media)
+		})
+	}()
+}
+
+func hasKind(opts []planner.Option, k planner.Kind) bool {
+	for _, o := range opts {
+		if o.Kind == k {
+			return true
+		}
+	}
+	return false
+}
+
+// loadThumb fetches the preview image; a failure never blocks the result
+// (PRD 5.3). It keeps no more pixels than the preview shows.
+func (m *Model) loadThumb(gen int, media *platform.Media) {
+	c := m.ctx
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		data, err := m.d.Looker.Thumbnail(ctx, media)
+		var bm *ui.Bitmap
+		if err == nil {
+			bm, err = ui.DecodeBitmapScaled(data, 640)
+		}
+		c.Post(func() {
+			if gen != m.gen {
+				return
+			}
+			if err != nil {
+				m.thumbErr.Set(true)
+				return
+			}
+			m.thumb.Set(bm)
+		})
+	}()
+}
+
+// stopLookup cancels a lookup under way (Escape, a new search).
+func (m *Model) stopLookup() {
+	m.gen++
+	if m.cancel != nil {
+		m.cancel()
+		m.cancel = nil
+	}
+	if m.state.Peek() == lkLoading {
+		m.state.Set(lkIdle)
+	}
+}
+
+// linkChanged follows edits of the link field: a lookup under way stops,
+// and a result or failure of another link goes at once, with its
+// resolutions, so nothing of the old video shows beside the new link
+// (PRD 5.3, v1.3).
+func (m *Model) linkChanged() {
+	if m.state.Peek() == lkLoading {
+		m.stopLookup()
+		return
+	}
+	st := m.state.Peek()
+	if (st == lkResult || st == lkError) && strings.TrimSpace(m.input.Peek()) != m.asked {
+		m.dropResult()
+	}
+}
+
+// dropResult forgets the result on screen; a late thumbnail of it is
+// ignored.
+func (m *Model) dropResult() {
+	m.stopLookup()
+	m.state.Set(lkIdle)
+	m.result.Set(nil)
+	m.thumb.Set(nil)
+	m.thumbErr.Set(false)
+	m.pick.Set("")
+	m.lastPick = nil
+	m.asked = ""
+}
+
+func tabOf(k planner.Kind) int {
+	if k == planner.Audio {
+		return 1
+	}
+	return 0
+}
+
+func kindOfTab(tab int) planner.Kind {
+	if tab == 1 {
+		return planner.Audio
+	}
+	return planner.Video
+}
+
+func isAudioPref(p planner.Preference) bool { return p == planner.PrefM4A || p == planner.PrefOpus }
+
+// syncPick keeps the choice on the tab shown (review P2-01): the main
+// Download never acts on a format of the other tab. Coming to a tab
+// restores its last choice, or else the preference as it applies to this
+// video (Audio: the preferred audio or the first offered; Video: the
+// largest within the preference); none leaves Download off, with a reason.
+func (m *Model) syncPick(tab int) {
+	lk := m.result.Peek()
+	if lk == nil {
+		return
+	}
+	kind := kindOfTab(tab)
+	if o, ok := planner.Find(lk.Options, m.pick.Peek()); ok && o.Kind == kind {
+		return
+	}
+	if m.lastPick == nil {
+		m.lastPick = map[planner.Kind]string{}
+	}
+	if id, ok := m.lastPick[kind]; ok {
+		if o, found := planner.Find(lk.Options, id); id == "" || (found && o.Kind == kind) {
+			m.pick.Set(id)
+			return
+		}
+	}
+	m.pick.Set(defaultPick(lk.Options, m.quality.Peek(), kind))
+}
+
+// defaultPick is the option of kind a preference gives a video, "" for
+// none.
+func defaultPick(opts []planner.Option, quality string, kind planner.Kind) string {
+	pref, _ := planner.ParsePreference(quality)
+	if kind == planner.Audio {
+		if isAudioPref(pref) {
+			if o, err := planner.Choose(opts, pref); err == nil {
+				return o.ID
+			}
+		}
+		for _, o := range opts {
+			if o.Kind == planner.Audio {
+				return o.ID
+			}
+		}
+		return ""
+	}
+	if isAudioPref(pref) {
+		pref = planner.Auto
+	}
+	if o, err := planner.Choose(opts, pref); err == nil {
+		return o.ID
+	}
+	return ""
+}
+
+// rememberPick keeps the choice for its tab.
+func (m *Model) rememberPick(id string) {
+	lk := m.result.Peek()
+	if lk == nil || id == "" {
+		return
+	}
+	if o, ok := planner.Find(lk.Options, id); ok {
+		if m.lastPick == nil {
+			m.lastPick = map[planner.Kind]string{}
+		}
+		m.lastPick[o.Kind] = id
+	}
+}
+
+// picked returns the option chosen for the video on screen.
+func (m *Model) picked() (planner.Option, bool) {
+	lk := m.result.Get()
+	if lk == nil || m.pick.Get() == "" {
+		return planner.Option{}, false
+	}
+	return planner.Find(lk.Options, m.pick.Get())
+}
+
+// clear empties the field and the result.
+func (m *Model) clear() {
+	m.input.Set("")
+	m.dropResult()
+	if m.hasInput {
+		m.inputEl.Focus()
+	}
+}
+
+// download queues the chosen option: one press, one job (PRD 4.1).
+func (m *Model) download(opt planner.Option) {
+	lk := m.result.Peek()
+	if lk == nil {
+		return
+	}
+	j, err := m.d.Jobs.AddChosen(lk.Media, opt, m.dirNow())
+	if err == nil {
+		m.ctx.Announce(m.now("announce.start", j.Title))
+	}
+	if m.hasInput {
+		m.inputEl.Focus()
+	}
+}
+
+// inQueue reports whether an unfinished job saves option opt of the media
+// on screen: its button then says so, and says "Download" again once the
+// job ends.
+func (m *Model) inQueue(opt planner.Option) bool {
+	lk := m.result.Get()
+	if lk == nil {
+		return false
+	}
+	for _, j := range m.jobs.Get() {
+		if j.MediaID == lk.Media.ID && j.OptionID == opt.ID && !j.State.Finished() {
+			return true
+		}
+	}
+	return false
+}
+
+// jobsChanged takes a snapshot of the jobs, and announces each job's
+// arrival at done or failed once, never every byte (PRD 5.8).
+func (m *Model) jobsChanged(js []jobs.Job) {
+	m.jobs.Set(js)
+	for _, j := range js {
+		prev, seen := m.known[j.ID]
+		m.known[j.ID] = j.State
+		if seen && prev == j.State {
+			continue
+		}
+		switch j.State {
+		case jobs.Done:
+			m.ctx.Announce(m.now("announce.done", j.Title))
+		case jobs.Failed:
+			m.ctx.Announce(m.now("announce.fail", j.Title, i18n.Error(m.lang.Peek(), j.Err)))
+		}
+	}
+}
+
+// counts returns the queue's active, waiting, attention and done jobs.
+func (m *Model) counts() (active, waiting, attention, done int) {
+	for _, j := range m.jobs.Get() {
+		switch {
+		case j.State.Busy():
+			active++
+		case j.State == jobs.Waiting:
+			waiting++
+		case j.State.Attention():
+			attention++
+		case j.State == jobs.Done:
+			done++
+		}
+	}
+	return
+}
+
+// save writes the settings as they are now. A failed write shows the error
+// and puts the view back to what is saved (PRD 5.5).
+func (m *Model) save() {
+	st := settings.Settings{
+		Language:  string(m.lang.Peek()),
+		Theme:     m.theme.Peek(),
+		Folder:    m.folder.Peek(),
+		Quality:   m.quality.Peek(),
+		MaxActive: m.maxActive.Peek(),
+	}
+	if m.d.Settings == nil {
+		return
+	}
+	if err := m.d.Settings.Save(st); err != nil {
+		m.saveErr.Set(m.now("settings.savefailed"))
+		back, lerr := m.d.Settings.Load()
+		if lerr == nil {
+			m.lang.Set(i18n.Parse(back.Language))
+			m.theme.Set(back.Theme)
+			m.folder.Set(back.Folder)
+			m.quality.Set(back.Quality)
+			m.maxActive.Set(back.MaxActive)
+		}
+		return
+	}
+	m.saveErr.Set("")
+	m.d.Jobs.SetMaxActive(st.MaxActive)
+}
+
+// chooseFolder shows the folder dialog off the main thread.
+func (m *Model) chooseFolder() {
+	if m.d.ChooseFolder == nil {
+		return
+	}
+	c := m.ctx
+	current := m.dirNow()
+	go func() {
+		dir, err := m.d.ChooseFolder(current)
+		if err != nil || dir == "" {
+			return
+		}
+		if m.d.Writable != nil {
+			err = m.d.Writable(dir)
+		}
+		c.Post(func() {
+			if err != nil {
+				m.saveErr.Set(m.now("settings.folder.denied"))
+				return
+			}
+			m.folder.Set(dir)
+			m.save()
+		})
+	}()
+}
+
+// reveal selects a finished file in Explorer.
+func (m *Model) reveal(path string) {
+	if m.d.Reveal != nil && path != "" {
+		_ = m.d.Reveal(path)
+	}
+}
+
+// go navigates.
+func (m *Model) goTo(screen string) {
+	m.screen.Set(screen)
+}
+
+// focusInput shows the download screen and selects the field (Ctrl+L).
+func (m *Model) focusInput() {
+	m.screen.Set(scrDownload)
+	if m.hasInput {
+		m.inputEl.Focus()
+	}
+}
+
+// displayDir shortens a folder for display: "Downloads › Keepin".
+func displayDir(dir, def string) string {
+	if dir == def {
+		return "Unduhan › Keepin"
+	}
+	return dir
+}
+
+// fmtSize returns an option's size as the format rows show it.
+func (m *Model) fmtSize(o planner.Option) string {
+	l := m.lang.Get()
+	switch {
+	case o.Size <= 0:
+		return i18n.T(l, "format.unknownsize")
+	case o.SizeEstimated:
+		return "≈" + i18n.Size(l, o.Size)
+	}
+	return i18n.Size(l, o.Size)
+}
+
+// jobLine describes a job's progress for its row: stage, amount, speed and
+// time left, with no percentage or time when the total is unknown
+// (PRD 5.3).
+func (m *Model) jobLine(j jobs.Job) string {
+	l := m.lang.Get()
+	parts := []string{stateText(l, j)}
+	// The quality the item resolved to on its own, as "MP4 · 2160p (4K)";
+	// nothing before it is known (PRD 6.2, v1.3).
+	if j.HasOption {
+		parts = append(parts, optionName(l, j.Option))
+	}
+	if j.State == jobs.Downloading {
+		if j.Total > 0 {
+			parts = append(parts, i18n.Percent(j.Done, j.Total))
+			parts = append(parts, i18n.F(l, "state.of", i18n.Size(l, j.Done), i18n.Size(l, j.Total)))
+		} else if j.Done > 0 {
+			parts = append(parts, i18n.F(l, "state.received", i18n.Size(l, j.Done)))
+		}
+		if j.Speed > 0 {
+			parts = append(parts, i18n.Speed(l, j.Speed))
+		}
+		if j.ETA >= 0 {
+			parts = append(parts, i18n.F(l, "state.remaining", i18n.Clock(j.ETA)))
+		}
+	}
+	if j.State == jobs.Failed {
+		parts = append(parts, i18n.Error(l, j.Err))
+		if j.RetryAfter > 0 {
+			parts = append(parts, i18n.F(l, "error.retryin", j.RetryAfter))
+		}
+	}
+	if j.State == jobs.WaitingTool {
+		parts = append(parts, i18n.T(l, "job.phase3"))
+	}
+	return strings.Join(parts, " · ")
+}
+
+func stateText(l i18n.Lang, j jobs.Job) string {
+	switch j.State {
+	case jobs.Waiting:
+		return i18n.T(l, "state.waiting")
+	case jobs.Looking:
+		return i18n.T(l, "state.looking")
+	case jobs.WaitingTool:
+		return i18n.T(l, "state.tool")
+	case jobs.NeedsAction:
+		if j.Duplicate {
+			return i18n.T(l, "job.duplicate")
+		}
+		if j.Silent {
+			return i18n.T(l, "job.silent")
+		}
+		if j.Err == apperr.NoFormat {
+			return i18n.Error(l, apperr.NoFormat)
+		}
+		return i18n.T(l, "state.action")
+	case jobs.Downloading:
+		return i18n.T(l, "state.download")
+	case jobs.Muxing:
+		return i18n.T(l, "state.mux")
+	case jobs.Verifying:
+		return i18n.T(l, "state.verify")
+	case jobs.Finalizing:
+		return i18n.T(l, "state.finalize")
+	case jobs.Done:
+		return i18n.T(l, "state.done")
+	case jobs.Failed:
+		return i18n.T(l, "state.failed")
+	case jobs.Canceled:
+		return i18n.T(l, "state.canceled")
+	}
+	return string(j.State)
+}
+
+// jobName is a job's display name: its title, with the output's extension
+// once known.
+func jobName(j jobs.Job) string {
+	if j.Path != "" {
+		// Once saved, name the file as it is on disk (titles are cleaned
+		// up for the file system).
+		return filepath.Base(j.Path)
+	}
+	if j.HasOption && j.Title != "" && j.Title != j.PageURL {
+		return j.Title + j.Option.Container.Ext()
+	}
+	return j.Title
+}

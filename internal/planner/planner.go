@@ -54,8 +54,6 @@ type Option struct {
 	// computed from the bitrate (shown with ≈); 0 means unknown.
 	Size          int64
 	SizeEstimated bool
-	// Highest marks the highest resolution offered.
-	Highest bool
 	// NoAudio marks a video whose source has no sound; it needs the user's
 	// confirmation.
 	NoAudio bool
@@ -79,6 +77,19 @@ func (o *Option) Label() string {
 		s += " · Tanpa audio"
 	}
 	return s
+}
+
+// ClassLabel names a quality class as people know it: "1080p", and the
+// common name beside the two largest, "2160p (4K)" and "4320p (8K)". The
+// class is the short side, so a 1080 × 1920 Short is 1080p (PRD 6.2).
+func ClassLabel(class int) string {
+	switch class {
+	case 2160:
+		return "2160p (4K)"
+	case 4320:
+		return "4320p (8K)"
+	}
+	return fmt.Sprintf("%dp", class)
 }
 
 // CodecName names a codec string for people.
@@ -186,9 +197,6 @@ func Options(m *platform.Media) []Option {
 		opts = append(opts, o)
 	}
 	slices.SortFunc(opts, func(a, b Option) int { return cmp.Compare(b.Class, a.Class) })
-	if len(opts) > 0 {
-		opts[0].Highest = true
-	}
 	if audio != nil {
 		o := Option{ID: "a-m4a", Kind: Audio, Container: M4A, AudioCodec: audio.AudioCodec, Streams: []platform.Stream{*audio}}
 		o.Size, o.SizeEstimated = size(o.Streams, m.Duration)
@@ -286,7 +294,9 @@ func size(streams []platform.Stream, d time.Duration) (int64, bool) {
 type Preference string
 
 const (
-	Highest  Preference = "best"
+	// Auto takes the largest MP4 resolution each video offers; its stored
+	// value stays "best" (PRD 6.2, v1.3).
+	Auto     Preference = "best"
 	Up1080   Preference = "1080"
 	Up720    Preference = "720"
 	Up480    Preference = "480"
@@ -298,8 +308,8 @@ const (
 func ParsePreference(s string) (Preference, error) {
 	s = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(s), "p"))
 	switch s {
-	case "best", "highest", "tertinggi", "mp4":
-		return Highest, nil
+	case "best", "auto", "otomatis", "highest", "tertinggi", "mp4":
+		return Auto, nil
 	case "1080", "720", "480":
 		return Preference(s), nil
 	case "m4a", "aac":

@@ -4,6 +4,7 @@ package hostfs
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 
 	"golang.org/x/sys/unix"
@@ -33,3 +34,23 @@ func Hide(string) {}
 
 // Replace moves src over dst.
 func Replace(src, dst string) error { return os.Rename(src, dst) }
+
+// DataDir returns the user's data folder for Keepin.
+func DataDir() (string, error) {
+	p, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(p, "Keepin"), nil
+}
+
+// Reveal opens the folder holding path.
+func Reveal(path string) error {
+	dir := path
+	if st, err := os.Stat(path); err != nil {
+		return err
+	} else if !st.IsDir() {
+		dir = filepath.Dir(path)
+	}
+	return exec.Command("xdg-open", dir).Start()
+}

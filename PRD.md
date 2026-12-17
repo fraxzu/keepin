@@ -1,12 +1,13 @@
 # Keepin Desktop untuk Windows
 
-**Dokumen kebutuhan produk (PRD) · v1.2 · 17 Desember 2026**
+**Dokumen kebutuhan produk (PRD) · v1.3 · 17 Desember 2026**
 
 | Atribut | Keputusan |
 | --- | --- |
 | Produk | Keepin Desktop, aplikasi Windows pendamping [keepin.my.id](https://keepin.my.id/) |
 | Status | Acuan pengembangan Phase 1–5. Implementasi dan kelulusan setiap fase perlu dibuktikan terpisah. |
 | Sasaran awal | Windows x64, distribusi `Keepin.exe` dan installer per pengguna |
+| Keputusan v1.3 | Tampilkan resolusi MP4 yang tersedia untuk video aktif. Ganti label generik “Tertinggi” dengan angka resolusi setelah format diketahui. |
 | Keputusan v1.2 | Pemilik menetapkan Go + MyGo native untuk UI Windows. Batas ukuran `Keepin.exe` < 25 MB dan installer < 15 MB. Target RAM, CPU, dan waktu buka tetap berlaku. |
 | Penanggung jawab | Pemilik proyek memutuskan lingkup dan rilis. Claude (Opus) mengerjakan implementasi. Codex meninjau secara independen. |
 | Folder proyek | `C:\Users\Fraxzu\Downloads\keepin-desktop` |
@@ -190,9 +191,9 @@ Pengguna melihat folder dan kualitas bawaan sebelum menempel. Keterangan platfor
 │               │  └──────────────┘                                                  │
 │               │                                                                    │
 │               │  [Video]   Audio                                                   │
-│               │  1920 × 1080    MP4    Tertinggi          ≈124 MB         [Unduh]  │
-│               │  1280 × 720     MP4                        ≈68 MB         [Unduh]  │
-│   Pengaturan  │  640 × 360      MP4                        ≈24 MB         [Unduh]  │
+│               │  MP4 · 1080p    1920 × 1080    H.264       ≈124 MB        [Unduh]  │
+│               │  MP4 · 720p     1280 × 720     H.264        ≈68 MB        [Unduh]  │
+│   Pengaturan  │  MP4 · 360p     640 × 360      H.264        ≈24 MB        [Unduh]  │
 ├────────────────────────────────────────────────────────────────────────────────────┤
 │   Antrean · 1 aktif · 2 menunggu                              [Lihat antrean]      │
 │   Jalan sore.mp4   ━━━━━━━━━━━─────────  55%   3,2 MB/dtk    00:18    [Jeda]       │
@@ -200,7 +201,8 @@ Pengguna melihat folder dan kualitas bawaan sebelum menempel. Keterangan platfor
 ```
 
 - Pertahankan gambar dalam rasio asli dengan ruang netral di sisi yang kosong. Judul maksimal dua baris. Sediakan judul utuh melalui fokus, arah penunjuk, dan pembaca layar. Gagal memuat gambar tidak memblokir hasil.
-- Tampilkan dimensi, wadah, perkiraan ukuran, serta satu aksi per baris. Tombol utama menonjol pada format yang sesuai preferensi. Gunakan **Tertinggi** hanya untuk resolusi paling tinggi yang dapat ditawarkan. Keduanya bisa berada pada baris berbeda.
+- Urutkan format video yang bisa diunduh dari resolusi terbesar. Setiap baris menampilkan kelas resolusi, dimensi sebenarnya, wadah, codec, perkiraan ukuran dan aksi **Unduh**. Tonjolkan tombol pada format yang sesuai preferensi. Hapus lencana **Tertinggi**. Contoh di atas hanya menawarkan 1080p, 720p dan 360p.
+- Saat pratinjau aktif, tampilkan resolusi aktual pada pilihan MP4 untuk video itu. Jika ada pemilih kualitas di konteks ini, gunakan daftar format yang sama dengan baris pratinjau. Hindari entri ganda saat pilihan otomatis dan batas kualitas mengarah ke format yang sama. Mengganti atau menghapus tautan segera mengosongkan hasil sebelumnya.
 - Jika ukuran belum diketahui, tampilkan **Ukuran belum diketahui**. Saat mengunduh gunakan jumlah data yang telah diterima tanpa persen atau sisa waktu palsu.
 - Area bawah menampilkan satu pekerjaan aktif, jumlah menunggu, jumlah yang perlu tindakan, dan akses satu klik ke antrean lengkap. Masalah yang membutuhkan keputusan harus tetap terlihat ketika hasil digulir.
 
@@ -303,7 +305,7 @@ Gunakan [Astryx by Meta](https://astryx.atmeta.com/) untuk memilih pola tata let
 | --- | --- | --- |
 | Jendela dan navigasi | `shell-side-nav`, `AppShell`, `SideNav`, `Layout` | Navigasi menandai layar aktif. Area hasil bergulir sendiri. Ringkasan antrean menempati bagian bawah yang tetap terlihat. |
 | Tempel tautan | `InputGroup`, `Badge`, `Button` | Nama platform, kolom, Tempel dan Cari terbaca sebagai satu kelompok. Kesalahan muncul dekat kolom. Tempelan multibaris tetap diproses utuh. |
-| Pilihan media | `TabList`, `Tab`, `List`, `Button` | Video dan Audio berpindah dengan tombol panah. Tab aktif tetap terlihat dan aksi Unduh sejajar pada tiap baris. |
+| Pilihan media | `Selector`, `TabList`, `Tab`, `List`, `Button` | Pemilih preferensi menyimpan nilai yang stabil saat bahasa berubah. Video dan Audio berpindah dengan tombol panah. Nama aksesibel tiap aksi Unduh menyertakan format dan resolusi video atau jenis audio. |
 | Transfer dan pemasangan | `ProgressBar`, `Badge` | Tampilkan tahap, nilai dan aksi yang tersedia. Jika total belum diketahui, tampilkan aktivitas serta byte diterima tanpa persen rekaan. |
 | Izin dan pemulihan | `Banner`, `Button` | Pesan tetap terlihat di bagian terkait sampai ditindaklanjuti. Nama komponen, ukuran dan pilihan pengguna harus terbaca sebelum pemasangan. |
 
@@ -336,7 +338,9 @@ Referensi [alur audio MixMusic](https://github.com/fzn0x/mixmusic/blob/main/docs
 | Format lain | Jangan mengganti ekstensi untuk menyamarkan codec. Nyatakan alasan tidak tersedia dan tampilkan pilihan kompatibel. |
 
 - Tentukan kelas kualitas dari sisi pendek. Video `1080 × 1920` dan `1920 × 1080` sama-sama 1080p. Di UI tampilkan dimensi asli, orientasi dan codec bila relevan. Tampilkan 1440p atau 4K hanya jika tersedia dan kompatibel.
-- **Usulan pilihan antrean** — Tertinggi tersedia, hingga 1080p, hingga 720p, hingga 480p, M4A, Opus, MP3. Untuk batas resolusi, pilih yang tertinggi di bawah atau sama dengan batas. Jika hanya tersedia opsi di atas batas atau resolusi tidak diketahui, minta pilihan. Untuk format audio yang tidak tersedia, jangan mengubahnya diam-diam.
+- **Preferensi antrean** — Sebelum ada video dan di Pengaturan, tampilkan **MP4 · Otomatis** (EN **MP4 · Auto**) untuk nilai tersimpan `best`. Jelaskan “Pilih resolusi MP4 terbesar yang tersedia untuk setiap video.” Pertahankan pilihan hingga 1080p, hingga 720p, hingga 480p, M4A, Opus dan MP3 sesuai fase. Bawaan awal tetap hingga 1080p.
+- **Resolusi per video** — Setelah metadata tersedia, ambil kelas dan dimensi dari format yang benar-benar bisa diunduh. Misalnya, untuk video dengan opsi 2160p, 1080p dan 720p, mode otomatis menghasilkan **MP4 · 2160p**, sedangkan batas 1080p menghasilkan **MP4 · 1080p**. Jika video berikutnya hanya mencapai 720p, keduanya menghasilkan **MP4 · 720p**. Terapkan aturan ini secara terpisah pada tiap item antrean. Pertahankan preferensi global saat menampilkan hasil pilihan.
+- **Batas dan ketidaktersediaan** — Pilih resolusi terbesar yang memenuhi batas. Bila semua opsi melebihi batas atau resolusi belum dapat dipastikan, minta pilihan tanpa menebak angka. Jika MP4 tidak tersedia, jangan tawarkan opsi MP4 untuk video tersebut. Untuk format audio yang tidak tersedia, jangan mengubahnya diam-diam.
 - Tampilkan satu opsi utama per kelas kualitas. Utamakan kesesuaian, keberadaan audio, codec yang dapat diputar, lalu bitrate. Bila sumber memang tanpa suara, beri label **Tanpa audio** dan tunggu konfirmasi. Video yang kehilangan audio saat penggabungan dianggap gagal.
 - Gunakan panjang berkas sumber jika diketahui. Untuk unduhan terpisah jumlahkan kedua trek. Bila hanya bitrate tersedia, estimasi byte dari `bitrate_bit_per_detik × durasi_detik ÷ 8`. Tandai estimasi dengan `≈`. Bedakan ukuran unduhan, ukuran hasil konversi dan kebutuhan ruang kerja.
 
@@ -639,6 +643,8 @@ Kasus deterministik memakai berkas contoh lokal dan layanan simulasi. Uji platfo
 | U19 · K03 | Blokir domain Keepin pada lingkungan simulasi, sediakan komponen yang dibutuhkan, lalu unduh sampel berizin. | Pencarian dan penyimpanan berhasil tanpa backend media Keepin. Periksa tujuan jaringan dan log. |
 | U20 · K07 | Ulangi protokol bagian 12 pada artefak rilis bertanda tangan. | Lima metrik memenuhi batas. Laporkan semua nilai mentah, kondisi dan selisih terhadap fase sebelumnya. |
 | U21 · K03 / F04 | Bandingkan setiap layar yang sudah tersedia dengan pemetaan Astryx di bagian 5.9. Ganti tema dan perkecil jendela saat transfer. Periksa isi paket. | Fokus dan progres tetap terjaga. Ringkasan terlihat, setiap tindakan dapat dikenali, dan build Windows memakai UI native MyGo tanpa WebView, Electron, atau paket Astryx. |
+| U22 · F01 / F04 | Pilih Otomatis. Buka sumber 3840 × 2160, lalu 1280 × 720 dan Shorts 1080 × 1920. Ulangi dalam bahasa Inggris dan periksa nama aksesibel. | Pilihan aktual berubah menjadi MP4 · 2160p, MP4 · 720p dan MP4 · 1080p. Dimensi dan format unduhan cocok. Tidak ada label Tertinggi/Highest, opsi fiktif, duplikasi atau angka dari video sebelumnya. |
+| U23 · K01 / F01 | Tempel bersama video 2160p yang juga menyediakan 1080p dan video 720p. Ulangi dengan batas 1080p. Uji juga tautan tanpa MP4. | Dalam mode otomatis item menampilkan 2160p dan 720p. Dengan batas, item menampilkan 1080p dan 720p. Preferensi tidak berubah sendiri. Sumber tanpa MP4 tidak menampilkan resolusi MP4 rekaan. |
 
 ### 14.2 Daftar periksa rilis publik
 

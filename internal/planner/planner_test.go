@@ -1,6 +1,7 @@
 package planner
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -58,9 +59,6 @@ func TestOptionsBunny(t *testing.T) {
 			t.Fatalf("ids = %v, want %v", ids, want)
 		}
 	}
-	if !opts[0].Highest || opts[1].Highest {
-		t.Errorf("Highest marks wrong")
-	}
 	o, _ := Find(opts, "v1080-h264")
 	if len(o.Streams) != 2 || o.Streams[1].ID != "140" || o.Size != 282_209_171+10_271_496 || o.SizeEstimated {
 		t.Errorf("1080 option = %+v", o)
@@ -107,7 +105,7 @@ func TestShortsVerticalClass(t *testing.T) {
 func TestChoose(t *testing.T) {
 	opts := Options(bunny())
 	for p, want := range map[Preference]string{
-		Highest: "v2160-av1", Up1080: "v1080-h264", Up720: "v720-h264", Up480: "v480-h264", PrefM4A: "a-m4a", PrefOpus: "a-opus",
+		Auto: "v2160-av1", Up1080: "v1080-h264", Up720: "v720-h264", Up480: "v480-h264", PrefM4A: "a-m4a", PrefOpus: "a-opus",
 	} {
 		got, err := Choose(opts, p)
 		if err != nil || got.ID != want {
@@ -150,5 +148,81 @@ func TestNoAudioSource(t *testing.T) {
 	opts := Options(m)
 	if len(opts) != 1 || !opts[0].NoAudio {
 		t.Fatalf("silent source should be labeled: %+v", opts)
+	}
+}
+
+// TestDynamicClasses is U22 at the core: the classes come from the formats
+// a video really offers, largest first, one per class, none made up, and
+// Auto and a limit take the largest that fits each video on its own.
+func TestDynamicClasses(t *testing.T) {
+	classes := func(opts []Option) []int {
+		var out []int
+		for _, o := range opts {
+			if o.Kind == Video {
+				out = append(out, o.Class)
+			}
+		}
+		return out
+	}
+	uhd := &platform.Media{Duration: time.Minute, Streams: []platform.Stream{
+		vid("401", 3840, 2160, 60, "av01.0.13M.08", 14_000_000, 0),
+		vid("299", 1920, 1080, 60, "avc1.64002A", 6_700_000, 0),
+		vid("298", 1280, 720, 60, "avc1.4D4020", 3_400_000, 0),
+		vid("399", 1920, 1080, 60, "av01.0.09M.08", 3_300_000, 0), // same class: one option
+		aud("140", "mp4a.40.2", 130_000, 0, true),
+	}}
+	hd := &platform.Media{Duration: time.Minute, Streams: []platform.Stream{
+		vid("136", 1280, 720, 30, "avc1.4d401f", 1_000_000, 0),
+		vid("135", 854, 480, 30, "avc1.4d401e", 500_000, 0),
+		aud("140", "mp4a.40.2", 130_000, 0, true),
+	}}
+	short := &platform.Media{Duration: 30 * time.Second, Streams: []platform.Stream{
+		vid("137", 1080, 1920, 30, "avc1.640028", 2_000_000, 0),
+		aud("140", "mp4a.40.2", 130_000, 0, true),
+	}}
+	noMP4 := &platform.Media{Duration: time.Minute, Streams: []platform.Stream{
+		vid("248", 1920, 1080, 30, "vp9", 2_000_000, 0),
+		aud("251", "opus", 144_000, 0, true),
+	}}
+	cases := []struct {
+		name    string
+		m       *platform.Media
+		classes []int
+		auto    int // class Auto takes; 0: none
+		up1080  int
+	}{
+		{"3840 × 2160", uhd, []int{2160, 1080, 720}, 2160, 1080},
+		{"1280 × 720", hd, []int{720, 480}, 720, 720},
+		{"Short 1080 × 1920", short, []int{1080}, 1080, 1080},
+		{"no MP4", noMP4, nil, 0, 0},
+	}
+	for _, c := range cases {
+		opts := Options(c.m)
+		if got := classes(opts); !slices.Equal(got, c.classes) {
+			t.Errorf("%s: classes %v, want %v", c.name, got, c.classes)
+		}
+		for pref, want := range map[Preference]int{Auto: c.auto, Up1080: c.up1080} {
+			o, err := Choose(opts, pref)
+			if want == 0 {
+				if apperr.CodeOf(err) != apperr.NoFormat {
+					t.Errorf("%s %s: %+v, %v; want no_format", c.name, pref, o, err)
+				}
+				continue
+			}
+			if err != nil || o.Class != want {
+				t.Errorf("%s %s: class %d, %v; want %d", c.name, pref, o.Class, err, want)
+			}
+		}
+	}
+	if o, _ := Choose(Options(short), Auto); o.Width != 1080 || o.Height != 1920 {
+		t.Errorf("Short keeps its dimensions: %+v", o)
+	}
+}
+
+func TestClassLabel(t *testing.T) {
+	for class, want := range map[int]string{4320: "4320p (8K)", 2160: "2160p (4K)", 1440: "1440p", 1080: "1080p", 720: "720p", 360: "360p"} {
+		if got := ClassLabel(class); got != want {
+			t.Errorf("ClassLabel(%d) = %q, want %q", class, got, want)
+		}
 	}
 }
