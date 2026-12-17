@@ -104,6 +104,9 @@ func (st *Store) Load() (Settings, error) {
 	if err != nil {
 		return Defaults(), apperr.Wrap(apperr.StateWriteFailed, err, "reading settings")
 	}
+	// Editors such as Notepad may save the file with a UTF-8 byte order
+	// mark, which JSON does not allow: it is not damage.
+	raw = bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf"))
 	var s Settings
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return Defaults(), apperr.Wrap(apperr.StateWriteFailed, err, "settings.json is damaged; defaults are used")

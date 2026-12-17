@@ -40,6 +40,17 @@ func TestSaveAndReload(t *testing.T) {
 	}
 }
 
+// TestByteOrderMark: a file saved by an editor with a UTF-8 BOM reads as
+// it is (found by the Phase 2 UI Automation run).
+func TestByteOrderMark(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "settings.json")
+	os.WriteFile(p, []byte("\xef\xbb\xbf{\"schemaVersion\": 1, \"language\": \"en\", \"theme\": \"dark\", \"quality\": \"720\", \"maxActive\": 3}"), 0o644)
+	s, err := (&Store{Path: p}).Load()
+	if err != nil || s.Language != "en" || s.Theme != ThemeDark || s.MaxActive != 3 {
+		t.Fatalf("BOM file: %+v, %v", s, err)
+	}
+}
+
 func TestNormalize(t *testing.T) {
 	s := Settings{Language: "fr", Theme: "neon", Quality: "4k", MaxActive: 9, Folder: "relative/dir"}.Normalize()
 	d := Defaults()
