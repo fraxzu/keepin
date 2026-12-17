@@ -94,6 +94,10 @@ type Job struct {
 	Attempt int
 	// Duplicate marks a link already in the queue, unfinished.
 	Duplicate bool
+	// Silent marks a job waiting in NeedsAction because its video's source
+	// has no sound: it runs only once the user agrees to save it without
+	// audio (AllowNoAudio), or is canceled (PRD 6.2).
+	Silent bool
 	// Options are the choices of a job whose preferred quality was not
 	// offered, for the user to pick one.
 	Options []planner.Option
@@ -125,8 +129,11 @@ type entry struct {
 	media  *platform.Media
 	cancel context.CancelFunc
 	// gen tells this run's events from an older run's, after a retry.
-	gen     int
-	busy    bool
+	gen  int
+	busy bool
+	// quietOK is the option ID the user agreed to save without audio;
+	// only that job, with that option, runs with AllowNoAudio.
+	quietOK string
 	lastAt  time.Time
 	lastNow int64
 }
@@ -229,6 +236,7 @@ func (m *Manager) AddChosen(media *platform.Media, opt planner.Option, dir strin
 	e.job.Option = opt
 	e.job.HasOption = true
 	e.job.Dir = dir
+	m.holdSilentLocked(e)
 	j := e.job
 	m.mu.Unlock()
 	m.notify(true)
@@ -365,6 +373,34 @@ func (m *Manager) Confirm(id int) {
 	m.schedule()
 }
 
+// holdSilentLocked keeps a video without sound from starting until the
+// user agrees to it: it waits in NeedsAction, marked Silent.
+func (m *Manager) holdSilentLocked(e *entry) {
+	if e.job.Option.NoAudio && e.quietOK != e.job.OptionID {
+		e.job.State = NeedsAction
+		e.job.Silent = true
+	}
+}
+
+// AllowNoAudio is the user's consent to save a Silent job's video without
+// audio. It applies to that job and its option only; the engine still
+// refuses any other silent video.
+func (m *Manager) AllowNoAudio(id int) error {
+	m.mu.Lock()
+	e := m.find(id)
+	if e == nil || e.job.State != NeedsAction || !e.job.Silent {
+		m.mu.Unlock()
+		return apperr.New(apperr.NoFormat, "job %d waits for no consent", id)
+	}
+	e.quietOK = e.job.OptionID
+	e.job.Silent = false
+	e.job.State = Waiting
+	m.mu.Unlock()
+	m.notify(true)
+	m.schedule()
+	return nil
+}
+
 // Choose sets the option of a job waiting for the user to pick one.
 func (m *Manager) Choose(id int, optionID string) error {
 	m.mu.Lock()
@@ -382,6 +418,7 @@ func (m *Manager) Choose(id int, optionID string) error {
 	e.job.Options = nil
 	e.job.Err = ""
 	e.job.State = Waiting
+	m.holdSilentLocked(e)
 	m.mu.Unlock()
 	m.notify(true)
 	m.schedule()
@@ -513,11 +550,13 @@ func (m *Manager) lookup(ctx context.Context, e *entry, gen int) {
 	}
 	e.job.Option, e.job.HasOption, e.job.OptionID = opt, true, opt.ID
 	e.job.State = Waiting
+	m.holdSilentLocked(e)
 }
 
 func (m *Manager) run(ctx context.Context, e *entry, gen int) {
 	m.mu.Lock()
-	job := engine.Job{Media: e.media, Option: e.job.Option, Dir: e.job.Dir}
+	job := engine.Job{Media: e.media, Option: e.job.Option, Dir: e.job.Dir,
+		AllowNoAudio: e.job.Option.NoAudio && e.quietOK == e.job.OptionID}
 	m.mu.Unlock()
 	res, err := m.eng.Run(ctx, job, func(p engine.Progress) { m.progress(e, gen, p) })
 	m.mu.Lock()

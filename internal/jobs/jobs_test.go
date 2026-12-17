@@ -27,6 +27,7 @@ type fakeEngine struct {
 	fail        map[string]error
 	options     []planner.Option
 	byID        map[string][]planner.Option // a video's own formats, if set
+	quiet       map[string]bool             // AllowNoAudio of each run, by media ID
 	lookupBlock bool
 }
 
@@ -72,6 +73,10 @@ func (f *fakeEngine) Run(ctx context.Context, job engine.Job, progress func(engi
 	f.running++
 	f.maxRunning = max(f.maxRunning, f.running)
 	f.order = append(f.order, job.Media.ID)
+	if f.quiet == nil {
+		f.quiet = map[string]bool{}
+	}
+	f.quiet[job.Media.ID] = job.AllowNoAudio
 	f.mu.Unlock()
 	defer func() { f.mu.Lock(); f.running--; f.mu.Unlock() }()
 	progress(engine.Progress{Stage: engine.StageDownloading, Total: 1000})
@@ -454,5 +459,87 @@ func TestBulkResolvesEachVideo(t *testing.T) {
 			}
 		}
 		m.Shutdown(context.Background())
+	}
+}
+
+// TestSilentVideoWaitsForConsent is review P2-02: a video whose source has
+// no sound waits in NeedsAction, single or bulk, and nothing is
+// transferred until the user agrees for that job; only the job agreed to
+// runs with AllowNoAudio, Cancel transfers nothing, and the other items go
+// on (PRD 6.2).
+func TestSilentVideoWaitsForConsent(t *testing.T) {
+	silent := planner.Options(&platform.Media{Streams: []platform.Stream{
+		{ID: "137", Container: "mp4", Width: 1920, Height: 1080, VideoCodec: "avc1.640028", Size: 18000}}})
+	if len(silent) != 1 || !silent[0].NoAudio {
+		t.Fatal("the fixture should be a silent video")
+	}
+	f := newFake()
+	f.byID = map[string][]planner.Option{"silentaaaaa": silent, "silentbbbbb": silent}
+	m := New(f, 2)
+	defer m.Shutdown(context.Background())
+	m.AddLines(link.Lines("https://youtu.be/silentaaaaa\nhttps://youtu.be/silentbbbbb\nhttps://youtu.be/soundccccc1"), planner.Auto, "D:/out")
+	js := waitFor(t, m, "two wait for consent", func(js []Job) bool {
+		return len(js) == 3 && js[0].State == NeedsAction && js[1].State == NeedsAction && js[2].State == Downloading
+	})
+	for _, j := range js[:2] {
+		if !j.Silent || j.Err != "" {
+			t.Fatalf("silent item = %+v", j)
+		}
+	}
+	// The item with sound goes on meanwhile.
+	f.release <- struct{}{}
+	waitFor(t, m, "sound item done", func(js []Job) bool { return js[2].State == Done })
+
+	if err := m.AllowNoAudio(js[2].ID); err == nil {
+		t.Error("consent accepted for a job that waits for none")
+	}
+	if err := m.AllowNoAudio(js[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	f.inRun(t, 1)
+	m.Cancel(js[1].ID)
+	f.release <- struct{}{}
+	js = waitFor(t, m, "agreed done, other canceled", func(js []Job) bool { return js[0].State == Done && js[1].State == Canceled })
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.quiet["silentaaaaa"] {
+		t.Error("the job agreed to ran without AllowNoAudio")
+	}
+	if _, ran := f.quiet["silentbbbbb"]; ran {
+		t.Error("the canceled silent job was transferred")
+	}
+	if f.quiet["soundccccc1"] {
+		t.Error("a job with sound ran with AllowNoAudio")
+	}
+}
+
+// TestSilentChosenWaitsForConsent: a silent option chosen on the result,
+// or picked for a job that asked for a choice, waits for consent too.
+func TestSilentChosenWaitsForConsent(t *testing.T) {
+	silent := planner.Options(&platform.Media{Streams: []platform.Stream{
+		{ID: "137", Container: "mp4", Width: 1920, Height: 1080, VideoCodec: "avc1.640028", Size: 18000}}})
+	f := newFake()
+	m := New(f, 1)
+	defer m.Shutdown(context.Background())
+	j, err := m.AddChosen(media("silentddddd"), silent[0], "D:/out")
+	if err != nil || j.State != NeedsAction || !j.Silent {
+		t.Fatalf("chosen silent job = %+v, %v", j, err)
+	}
+	f.byID = map[string][]planner.Option{"silenteeeee": silent}
+	m.AddLines(link.Lines("https://youtu.be/silenteeeee"), planner.Up480, "D:/out")
+	js := waitFor(t, m, "asks for a choice", func(js []Job) bool { return len(js) == 2 && js[1].State == NeedsAction && js[1].Err == apperr.NoFormat })
+	if err := m.Choose(js[1].ID, silent[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	js = m.Snapshot()
+	if js[1].State != NeedsAction || !js[1].Silent {
+		t.Fatalf("chosen silent option = %+v", js[1])
+	}
+	m.Cancel(js[0].ID)
+	m.Cancel(js[1].ID)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.order) != 0 {
+		t.Errorf("transfers started: %v", f.order)
 	}
 }
