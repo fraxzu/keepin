@@ -278,6 +278,9 @@ func (d *Downloader) chunk(ctx context.Context, src *Source, dst *os.File, off, 
 			src.Size = total
 		}
 		want = last - first + 1
+		if res.ContentLength >= 0 && res.ContentLength != want {
+			return 0, apperr.New(apperr.RestartNeeded, "206 with Content-Length %d for a range of %d bytes", res.ContentLength, want)
+		}
 	case http.StatusOK:
 		// A whole-file answer can start a download, never extend one.
 		if off != 0 {
@@ -447,9 +450,18 @@ func (d *Downloader) Check(ctx context.Context, src Source) (Validators, error) 
 		case src.Size > 0 && total != src.Size:
 			return Validators{}, apperr.New(apperr.RestartNeeded, "check found size %d, expected %d", total, src.Size)
 		}
+		// A length the server states must be the one byte asked for, and
+		// the body must end cleanly after it: a byte followed by a cut
+		// connection or a missing final chunk is no answer (R2-02).
+		if res.ContentLength >= 0 && res.ContentLength != 1 {
+			return Validators{}, apperr.New(apperr.RestartNeeded, "check answered Content-Length %d, expected 1", res.ContentLength)
+		}
 		b, err := io.ReadAll(io.LimitReader(res.Body, 2))
-		if err != nil && ctx.Err() != nil {
-			return Validators{}, ctx.Err()
+		if err != nil {
+			if ctx.Err() != nil {
+				return Validators{}, ctx.Err()
+			}
+			return Validators{}, apperr.Wrap(apperr.Offline, stripURL(err), "check answer cut short")
 		}
 		if len(b) != 1 {
 			return Validators{}, apperr.New(apperr.RestartNeeded, "check answered %d bytes, expected 1", len(b))
