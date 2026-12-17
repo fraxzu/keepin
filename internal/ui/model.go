@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -568,6 +569,11 @@ func stateText(l i18n.Lang, j jobs.Job) string {
 // jobName is a job's display name: its title, with the output's extension
 // once known.
 func jobName(j jobs.Job) string {
+	if j.Path != "" {
+		// Once saved, name the file as it is on disk (titles are cleaned
+		// up for the file system).
+		return filepath.Base(j.Path)
+	}
 	if j.HasOption && j.Title != "" && j.Title != j.PageURL {
 		return j.Title + j.Option.Container.Ext()
 	}
