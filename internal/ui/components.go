@@ -1,0 +1,121 @@
+package ui
+
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+// Shared styles. Sizes follow PRD 5.7; colors are roles of the theme or
+// Keepin's adaptive pairs, never fixed per page.
+var (
+	fill      = s.Of(s.Width(s.Fill), s.Height(s.Fill))
+	titleText = s.Of(s.FontSize(sizeTitle), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
+	subText   = s.Of(s.FontSize(sizeSubtitle), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
+	bodyText  = s.Of(s.FontSize(sizeBody), s.TextColor(s.Palette.Text))
+	metaText  = s.Of(s.FontSize(sizeMeta), s.TextColor(s.Palette.TextMuted))
+	mutedText = s.Of(s.FontSize(sizeBody), s.TextColor(s.Palette.TextMuted))
+	// Progress numbers keep their width as they change (PRD 5.7).
+	numText = s.Of(s.FontSize(sizeMeta), s.TextColor(s.Palette.TextMuted), s.FontFeatures("tnum"))
+
+	pillBase = s.Of(s.Height(controlH), s.MinHeight(controlH), s.PaddingX(18), s.Radius(pillRadius),
+		s.FontSize(sizeBody), s.FontWeight(s.Medium), s.Gap(8), s.NoShrink(true))
+	primaryPill = s.Of(pillBase, s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText),
+		s.Hover(s.Background(s.Palette.AccentHover)), s.Pressed(s.Background(s.Palette.AccentPressed)))
+	secondaryPill = s.Of(pillBase, s.Background(s.Palette.Surface), s.TextColor(s.Palette.Text),
+		s.BorderWidth(1), s.BorderColor(controlEdge),
+		s.Hover(s.Background(s.Palette.SurfaceHover)), s.Pressed(s.Background(s.Palette.SurfacePressed)))
+	ghostPill = s.Of(pillBase, s.Background(s.Transparent), s.TextColor(s.Palette.Text),
+		s.Hover(s.Background(s.Palette.SurfaceHover)), s.Pressed(s.Background(s.Palette.SurfacePressed)))
+	smallPill = s.Of(s.Height(32), s.MinHeight(32), s.PaddingX(14), s.FontSize(sizeMeta))
+
+	card = s.Of(s.Width(s.Fill), s.Background(s.Palette.Surface), s.Radius(resultRadius),
+		s.BorderWidth(1), s.BorderColor(hairline), s.Padding(20), s.Gap(16))
+)
+
+// button makes a pill button of a kind: "primary", "secondary" or
+// "ghost", with an optional leading icon. The text binding names it for
+// screen readers.
+func button[V ui.StringValue](kind string, ic *ui.SVG, label V, onClick func()) ui.Element {
+	st := secondaryPill
+	switch kind {
+	case "primary":
+		st = primaryPill
+	case "ghost":
+		st = ghostPill
+	}
+	b := ui.ButtonBase().Style(st).OnClick(onClick)
+	b.Children(func() {
+		if ic != nil {
+			ui.Icon(ic).Style(s.Width(18), s.Height(18))
+		}
+		ui.Text(label).Style(s.NoWrap(true))
+	})
+	return b
+}
+
+// status kinds of badges and banners, with their pastel fills.
+const (
+	kindNeutral = "neutral"
+	kindInfo    = "info"
+	kindSuccess = "success"
+	kindWarning = "warning"
+	kindError   = "error"
+)
+
+func statusColors(kind string) (fg, bg s.Color) {
+	switch kind {
+	case kindSuccess:
+		return successFg, successBg
+	case kindWarning:
+		return warningFg, warningBg
+	case kindError:
+		return errorFg, errorBg
+	case kindInfo:
+		return infoFg, infoBg
+	}
+	return s.Palette.TextMuted, neutralBg
+}
+
+// badge is a status or category tag in a pastel pill (Astryx Badge: for
+// status and categories, not metadata).
+func badge[V ui.StringValue](kind string, text V) ui.Element {
+	fg, bg := statusColors(kind)
+	return ui.Text(text).Style(s.FontSize(sizeMeta), s.FontWeight(s.Medium), s.TextColor(fg),
+		s.Background(bg), s.Radius(pillRadius), s.PaddingX(10), s.PaddingY(3), s.NoWrap(true))
+}
+
+// statusDot is a status repeated per row: a dot in the status color
+// beside its text (Astryx: StatusDot + Text), so color never speaks alone.
+func statusDot(kind func() string) ui.Element {
+	return ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.NoShrink(true),
+		s.Background(func() s.Color {
+			fg, _ := statusColors(kind())
+			return fg
+		}))
+}
+
+// banner is a persistent message near what it is about, with its action
+// (Astryx Banner).
+func banner(kind string, title func() string, desc func() string, actions func()) ui.Element {
+	fg, bg := statusColors(kind)
+	b := ui.Row().Style(s.Width(s.Fill), s.Background(bg), s.Radius(16), s.Padding(16), s.Gap(12),
+		s.Align(s.Center), s.Wrap(true)).Role(ui.RoleAlert)
+	b.Children(func() {
+		ui.Icon(iconAlert).Style(s.Width(20), s.Height(20), s.TextColor(fg), s.NoShrink(true))
+		ui.Column().Style(s.Grow(1), s.Gap(2), s.MinWidth(200)).Children(func() {
+			ui.Text(title).Style(s.FontSize(sizeBody), s.FontWeight(s.Semibold), s.TextColor(fg))
+			if desc != nil {
+				ui.Text(desc).Style(s.FontSize(sizeMeta), s.TextColor(fg))
+			}
+		})
+		if actions != nil {
+			ui.Row().Style(s.Gap(8)).Children(actions)
+		}
+	})
+	return b
+}
+
+// sectionTitle is a heading inside a screen.
+func sectionTitle(text func() string) ui.Element {
+	return ui.Text(text).Style(subText).Role(ui.RoleHeading).Level(2)
+}
