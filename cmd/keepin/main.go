@@ -17,15 +17,18 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"keepin.my.id/desktop/internal/components"
 	"keepin.my.id/desktop/internal/engine"
+	"keepin.my.id/desktop/internal/hostexec"
 	"keepin.my.id/desktop/internal/hostfs"
 	"keepin.my.id/desktop/internal/jobs"
+	"keepin.my.id/desktop/internal/platform/ytdlp"
 	"keepin.my.id/desktop/internal/settings"
 	kui "keepin.my.id/desktop/internal/ui"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
-var version = "0.2.0-phase2-dev"
+var version = "0.3.0-phase3-dev"
 
 func main() {
 	// One instance controls the queue of a profile (PRD 10.2): a second
@@ -60,6 +63,32 @@ func main() {
 	eng := engine.New(hostfs.Local{})
 	mgr := jobs.New(eng, initial.MaxActive)
 
+	// The optional components live in the data folder; nothing of them is
+	// installed or fetched at start (PRD 9.1).
+	var comps *components.Manager
+	if dataDir != "" {
+		runner := hostexec.Runner{}
+		c, err := components.New(components.Config{Dir: dataDir, Runner: runner,
+			Decisions: decisions{store}, Replace: hostfs.Replace})
+		if err != nil {
+			log.Printf("keepin: components unavailable: %v", err)
+		} else {
+			comps = c
+			eng.Tools, eng.Runner = comps, runner
+			eng.YtDlp = &ytdlp.Client{Runner: runner, Tools: comps, HTTP: eng.HTTP,
+				CacheDir: filepath.Join(dataDir, "cache")}
+			mgr.Missing = func(tool string) bool {
+				st := comps.Status(components.Name(tool))
+				return st.Phase != components.Ready || st.RemoveWhenIdle
+			}
+			comps.OnChange(func(st components.Status) {
+				if st.Phase == components.Ready && !st.RemoveWhenIdle {
+					mgr.ToolReady(string(st.Name))
+				}
+			})
+		}
+	}
+
 	var win *mygo.Window
 	var app *kui.App
 	quit := func() {
@@ -73,6 +102,7 @@ func main() {
 
 	deps := kui.Deps{
 		Looker:     eng,
+		Components: uiComponents(comps),
 		Jobs:       mgr,
 		Settings:   store,
 		Initial:    initial,
@@ -166,4 +196,35 @@ func appearance(theme string) {
 	default:
 		mygo.Theme.SetSource(mygo.ThemeSystem)
 	}
+}
+
+// decisions keeps the component decisions in settings.json, through the
+// store's single writer (PRD 10.1, 10.2).
+type decisions struct{ st *settings.Store }
+
+func (d decisions) Decision(n components.Name) (components.Decision, string) {
+	c := d.st.Current().Components[string(n)]
+	return components.Decision(c.Decision), c.Publisher
+}
+
+func (d decisions) SetDecision(n components.Name, dec components.Decision, publisher string) error {
+	_, err := d.st.Update(func(s *settings.Settings) {
+		if s.Components == nil {
+			s.Components = map[string]settings.Choice{}
+		}
+		if dec == components.Undecided {
+			delete(s.Components, string(n))
+			return
+		}
+		s.Components[string(n)] = settings.Choice{Decision: string(dec), Publisher: publisher}
+	})
+	return err
+}
+
+// uiComponents gives the interface the manager, or none.
+func uiComponents(c *components.Manager) kui.Components {
+	if c == nil {
+		return nil
+	}
+	return c
 }

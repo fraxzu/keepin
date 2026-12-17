@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"keepin.my.id/desktop/internal/apperr"
+	"keepin.my.id/desktop/internal/components"
 	"keepin.my.id/desktop/internal/i18n"
 	"keepin.my.id/desktop/internal/link"
 	"keepin.my.id/desktop/internal/planner"
@@ -23,6 +24,7 @@ var qualityKeys = []struct {
 	{planner.Up480, "quality.480"},
 	{planner.PrefM4A, "quality.m4a"},
 	{planner.PrefOpus, "quality.opus"},
+	{planner.PrefMP3, "quality.mp3"},
 }
 
 func qualityLabel(l i18n.Lang, pref string) string {
@@ -109,6 +111,7 @@ func downloadScreen(m *Model, root ui.Element) {
 				ui.Show(func() bool { return m.state.Get() == lkError }, func() { errorState(m) })
 				ui.Show(func() bool { return m.state.Get() == lkResult }, func() { resultState(m, compact) })
 				ui.Show(func() bool { return m.state.Get() == lkBulk }, func() { bulkState(m) })
+				ui.Show(func() bool { return m.state.Get() == lkTool }, func() { toolState(m) })
 			})
 		})
 	})
@@ -394,6 +397,9 @@ func optionDetails(l i18n.Lang, o planner.Option) []string {
 		}
 		return out
 	}
+	if o.Container == planner.MP3 {
+		return []string{i18n.T(l, "format.mp3.note"), o.Container.Ext()}
+	}
 	return []string{planner.CodecName(o.AudioCodec), o.Container.Ext()}
 }
 
@@ -477,6 +483,12 @@ func formatRows(m *Model, compact func() bool) {
 						}
 						if o.NoAudio {
 							badge(kindWarning, i18n.T(l, "format.noaudio"))
+						}
+						if o.Tool != "" && m.d.Components != nil {
+							// MP3 says ahead that it needs FFmpeg (PRD 4.3).
+							ui.Show(func() bool { return m.comps.Get()[components.Name(o.Tool)].Phase != components.Ready }, func() {
+								badge(kindInfo, i18n.F(l, "format.needs", toolName(l, components.Name(o.Tool))))
+							})
 						}
 					})
 					ui.Text(m.fmtSize(o)).Style(numText, s.NoWrap(true))

@@ -66,9 +66,7 @@ func settingsScreen(m *Model) {
 				})
 			})
 
-			group(m.t("settings.components"), func() {
-				ui.Text(m.t("settings.components.note")).Style(mutedText)
-			})
+			group(m.t("settings.components"), func() { componentsGroup(m) })
 			group(m.t("settings.privacy"), func() {
 				ui.Text(m.t("settings.privacy.note")).Style(mutedText)
 				ui.Text(m.t("history.phase4")).Style(metaText)

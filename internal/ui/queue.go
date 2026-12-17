@@ -36,6 +36,9 @@ func queueScreen(m *Model) {
 			return ids
 		})
 		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
+			// The component requests lead the list and scroll with it, so the
+			// jobs stay in reach in a short window.
+			ui.Column().Style(s.Width(s.Fill), s.PaddingX(contentPad), s.Gap(12)).Children(func() { queueToolPanels(m) })
 			ui.Column().Style(s.Width(s.Fill), s.PaddingX(contentPad), s.PaddingBottom(contentPad)).Role(ui.RoleList).
 				Label(m.t("queue.title")).Children(func() {
 				ui.Show(func() bool { return visible.Get() == "" }, func() {

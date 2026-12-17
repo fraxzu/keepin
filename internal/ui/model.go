@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"keepin.my.id/desktop/internal/apperr"
+	"keepin.my.id/desktop/internal/components"
 	"keepin.my.id/desktop/internal/engine"
 	"keepin.my.id/desktop/internal/i18n"
 	"keepin.my.id/desktop/internal/jobs"
@@ -42,11 +44,24 @@ type Jobs interface {
 	Running() bool
 }
 
+// Components manages the optional components (PRD 9): the component
+// manager.
+type Components interface {
+	All() []components.Status
+	OnChange(fn func(components.Status))
+	Install(name components.Name) error
+	Later(name components.Name) error
+	Cancel(name components.Name)
+	Remove(name components.Name) error
+}
+
 // Deps are what the host gives the interface.
 type Deps struct {
-	Looker   Looker
-	Jobs     Jobs
-	Settings *settings.Store
+	// Components is nil where none are managed (tests of other parts).
+	Components Components
+	Looker     Looker
+	Jobs       Jobs
+	Settings   *settings.Store
 	// Initial are the settings read at start, and LoadErr why they could
 	// not be read, to show once.
 	Initial settings.Settings
@@ -81,6 +96,8 @@ const (
 	lkResult
 	lkError
 	lkBulk
+	// lkTool: the link needs a component (need) before it can be read.
+	lkTool
 )
 
 // failure is an error as the interface shows it.
@@ -131,6 +148,11 @@ type Model struct {
 	jobs     *ui.Signal[[]jobs.Job]
 	filter   *ui.Signal[int]
 	askClose *ui.Signal[bool]
+	// comps holds each component's status; need is the component the
+	// lookup on screen waits for.
+	comps   *ui.Signal[map[components.Name]components.Status]
+	need    *ui.Signal[components.Name]
+	toolErr *ui.Signal[string]
 
 	inputEl  ui.Element
 	hasInput bool
@@ -169,6 +191,9 @@ func newModel(d Deps) *Model {
 		jobs:      ui.NewSignalFunc([]jobs.Job(nil), nil),
 		filter:    ui.NewSignal(0),
 		askClose:  ui.NewSignal(false),
+		comps:     ui.NewSignalFunc(map[components.Name]components.Status{}, nil),
+		need:      ui.NewSignal[components.Name](""),
+		toolErr:   ui.NewSignal(""),
 		known:     map[int]jobs.State{},
 	}
 	if d.LoadErr != nil {
@@ -179,7 +204,69 @@ func newModel(d Deps) *Model {
 	d.Jobs.OnChange(func(js []jobs.Job) {
 		c.Post(func() { m.jobsChanged(js) })
 	})
+	if d.Components != nil {
+		all := map[components.Name]components.Status{}
+		for _, st := range d.Components.All() {
+			all[st.Name] = st
+		}
+		m.comps.Set(all)
+		d.Components.OnChange(func(st components.Status) {
+			c.Post(func() { m.compChanged(st) })
+		})
+	}
 	return m
+}
+
+// compChanged takes in a component's status. When the component the
+// lookup on screen waits for is ready, the same lookup goes on, without
+// pasting again (PRD 4.1, 9.2.6).
+func (m *Model) compChanged(st components.Status) {
+	all := map[components.Name]components.Status{}
+	for k, v := range m.comps.Peek() {
+		all[k] = v
+	}
+	prev := all[st.Name]
+	all[st.Name] = st
+	m.comps.Set(all)
+	if st.Phase == components.Ready && prev.Phase != components.Ready && m.state.Peek() == lkTool && m.need.Peek() == st.Name {
+		m.ctx.Announce(m.now("tool.announce.ready", toolName(m.lang.Peek(), st.Name)))
+		m.search()
+	}
+}
+
+// install is the user's Pasang (or Perbarui, Coba lagi) of a component.
+func (m *Model) install(name components.Name) {
+	if m.d.Components == nil {
+		return
+	}
+	if err := m.d.Components.Install(name); err != nil {
+		m.toolErr.Set(i18n.Error(m.lang.Peek(), apperr.CodeOf(err)))
+		return
+	}
+	m.toolErr.Set("")
+}
+
+// later is the user's Nanti: remembered, and the result area goes back to
+// the field (PRD 4.3).
+func (m *Model) later(name components.Name) {
+	if m.d.Components == nil {
+		return
+	}
+	if err := m.d.Components.Later(name); err != nil {
+		m.toolErr.Set(i18n.Error(m.lang.Peek(), apperr.CodeOf(err)))
+	}
+}
+
+// needTool shows that the lookup on screen needs a component. With the
+// user's consent already given, it installs at once (PRD 9.2.3).
+func (m *Model) needTool(name components.Name) {
+	m.need.Set(name)
+	m.state.Set(lkTool)
+	m.ctx.Announce(m.now("tool.announce.need", toolName(m.lang.Peek(), name)))
+	st := m.comps.Peek()[name]
+	if st.Decision == components.Granted && st.Phase != components.Fetching && st.Phase != components.Checking {
+		m.install(name)
+	}
 }
 
 // t returns a binding of a catalog string in the current language.
@@ -293,6 +380,10 @@ func (m *Model) search() {
 					m.state.Set(lkIdle)
 					return
 				}
+				if tool := apperr.ToolOf(err); tool != "" && m.d.Components != nil {
+					m.needTool(components.Name(tool))
+					return
+				}
 				m.fail.Set(failureOf(err))
 				m.state.Set(lkError)
 				m.ctx.Announce(i18n.Error(m.lang.Peek(), apperr.CodeOf(err)))
@@ -373,7 +464,7 @@ func (m *Model) linkChanged() {
 		return
 	}
 	st := m.state.Peek()
-	if (st == lkResult || st == lkError) && strings.TrimSpace(m.input.Peek()) != m.asked {
+	if (st == lkResult || st == lkError || st == lkTool) && strings.TrimSpace(m.input.Peek()) != m.asked {
 		m.dropResult()
 	}
 }
@@ -405,7 +496,9 @@ func kindOfTab(tab int) planner.Kind {
 	return planner.Video
 }
 
-func isAudioPref(p planner.Preference) bool { return p == planner.PrefM4A || p == planner.PrefOpus }
+func isAudioPref(p planner.Preference) bool {
+	return p == planner.PrefM4A || p == planner.PrefOpus || p == planner.PrefMP3
+}
 
 // syncPick keeps the choice on the tab shown (review P2-01): the main
 // Download never acts on a format of the other tab. Coming to a tab
@@ -561,17 +654,19 @@ func (m *Model) counts() (active, waiting, attention, done int) {
 // save writes the settings as they are now. A failed write shows the error
 // and puts the view back to what is saved (PRD 5.5).
 func (m *Model) save() {
-	st := settings.Settings{
-		Language:  string(m.lang.Peek()),
-		Theme:     m.theme.Peek(),
-		Folder:    m.folder.Peek(),
-		Quality:   m.quality.Peek(),
-		MaxActive: m.maxActive.Peek(),
-	}
 	if m.d.Settings == nil {
 		return
 	}
-	if err := m.d.Settings.Save(st); err != nil {
+	// Only the interface's own fields change: the component decisions in
+	// the same file stay as the component manager wrote them.
+	st, err := m.d.Settings.Update(func(s *settings.Settings) {
+		s.Language = string(m.lang.Peek())
+		s.Theme = m.theme.Peek()
+		s.Folder = m.folder.Peek()
+		s.Quality = m.quality.Peek()
+		s.MaxActive = m.maxActive.Peek()
+	})
+	if err != nil {
 		m.saveErr.Set(m.now("settings.savefailed"))
 		back, lerr := m.d.Settings.Load()
 		if lerr == nil {
@@ -644,13 +739,20 @@ func displayDir(dir, def string) string {
 // fmtSize returns an option's size as the format rows show it.
 func (m *Model) fmtSize(o planner.Option) string {
 	l := m.lang.Get()
+	var out string
 	switch {
 	case o.Size <= 0:
 		return i18n.T(l, "format.unknownsize")
 	case o.SizeEstimated:
-		return "≈" + i18n.Size(l, o.Size)
+		out = "≈" + i18n.Size(l, o.Size)
+	default:
+		out = i18n.Size(l, o.Size)
 	}
-	return i18n.Size(l, o.Size)
+	if o.Container == planner.MP3 {
+		// What is downloaded, not the MP3's own size (PRD 6.2).
+		return i18n.F(l, "format.dlsize", out)
+	}
+	return out
 }
 
 // jobLine describes a job's progress for its row: stage, amount, speed and
@@ -684,9 +786,6 @@ func (m *Model) jobLine(j jobs.Job) string {
 			parts = append(parts, i18n.F(l, "error.retryin", j.RetryAfter))
 		}
 	}
-	if j.State == jobs.WaitingTool {
-		parts = append(parts, i18n.T(l, "job.phase3"))
-	}
 	return strings.Join(parts, " · ")
 }
 
@@ -697,7 +796,9 @@ func stateText(l i18n.Lang, j jobs.Job) string {
 	case jobs.Looking:
 		return i18n.T(l, "state.looking")
 	case jobs.WaitingTool:
-		return i18n.T(l, "state.tool")
+		return i18n.F(l, "state.tool.of", toolName(l, components.Name(cmp.Or(j.Tool, "yt-dlp"))))
+	case jobs.Converting:
+		return i18n.T(l, "state.convert")
 	case jobs.NeedsAction:
 		if j.Duplicate {
 			return i18n.T(l, "job.duplicate")

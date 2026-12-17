@@ -6,6 +6,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"keepin.my.id/desktop/internal/components"
 	"keepin.my.id/desktop/internal/i18n"
 	"keepin.my.id/desktop/internal/jobs"
 	"keepin.my.id/desktop/internal/planner"
@@ -217,7 +218,10 @@ func queueSummary(m *Model, root ui.Element) {
 		focus := ui.NewMemo(func() int {
 			js := m.jobs.Get()
 			for _, j := range js {
-				if j.State == jobs.NeedsAction {
+				// A job waiting for a component the user has not agreed to
+				// is a decision too; one being installed is not.
+				if j.State == jobs.NeedsAction || (j.State == jobs.WaitingTool && m.d.Components != nil &&
+					m.comps.Get()[components.Name(j.Tool)].Decision != components.Granted) {
 					return j.ID
 				}
 			}
@@ -338,6 +342,11 @@ func jobActions(m *Model, id int, get func() jobs.Job) {
 		}).Label(m.t("job.pick")).OnChange(func() {
 			_ = m.d.Jobs.Choose(id, choice.Peek())
 		})
+	})
+	ui.Show(func() bool { return get().State == jobs.WaitingTool && m.d.Components != nil }, func() {
+		// Tinjau: the component's request, at the top of the queue.
+		button("secondary", nil, m.t("job.tool.review"), func() { m.goTo(scrQueue) }).Style(smallPill).
+			Label(m.tf("job.tool.of", name))
 	})
 	ui.Show(func() bool { st := get().State; return st == jobs.Failed || st == jobs.Canceled }, func() {
 		button("secondary", iconRetry, m.t("job.retry"), func() { m.d.Jobs.Retry(id) }).Style(smallPill).
