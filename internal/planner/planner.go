@@ -1,0 +1,356 @@
+// Package planner turns a media's streams and the user's preference into
+// the options shown and the one chosen (PRD 6.2). It never touches the
+// network, so every decision is testable offline.
+package planner
+
+import (
+	"cmp"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"keepin.my.id/desktop/internal/apperr"
+	"keepin.my.id/desktop/internal/platform"
+)
+
+// Kind is the tab an option belongs to.
+type Kind string
+
+const (
+	Video Kind = "video"
+	Audio Kind = "audio"
+)
+
+// Container is the output container.
+type Container string
+
+const (
+	MP4  Container = "mp4"  // video with sound
+	M4A  Container = "m4a"  // AAC audio
+	WebM Container = "webm" // Opus audio, saved as the source gives it
+)
+
+// Ext returns the file extension of c, with its dot.
+func (c Container) Ext() string { return "." + string(c) }
+
+// Option is one choosable output.
+type Option struct {
+	ID        string
+	Kind      Kind
+	Container Container
+	// Streams are the sources to download: one (a file holding all tracks)
+	// or two (video and audio).
+	Streams []platform.Stream
+	Width   int
+	Height  int
+	// Class is the quality class: the short side of the video (1080 for
+	// both 1920x1080 and 1080x1920).
+	Class      int
+	FPS        int
+	VideoCodec string
+	AudioCodec string
+	// Size is the download size in bytes. SizeEstimated marks a size
+	// computed from the bitrate (shown with ≈); 0 means unknown.
+	Size          int64
+	SizeEstimated bool
+	// Highest marks the highest resolution offered.
+	Highest bool
+	// NoAudio marks a video whose source has no sound; it needs the user's
+	// confirmation.
+	NoAudio bool
+	// Muxed tells that a single source file holds video and audio.
+	Muxed bool
+}
+
+// Vertical reports a portrait video option.
+func (o *Option) Vertical() bool { return o.Height > o.Width }
+
+// Label returns a short description, such as "1920 × 1080 · MP4 · H.264".
+func (o *Option) Label() string {
+	if o.Kind == Audio {
+		return fmt.Sprintf("%s · %s", strings.ToUpper(string(o.Container)), CodecName(o.AudioCodec))
+	}
+	s := fmt.Sprintf("%d × %d · %s · %s", o.Width, o.Height, strings.ToUpper(string(o.Container)), CodecName(o.VideoCodec))
+	if o.FPS > 30 {
+		s += fmt.Sprintf(" · %dfps", o.FPS)
+	}
+	if o.NoAudio {
+		s += " · Tanpa audio"
+	}
+	return s
+}
+
+// CodecName names a codec string for people.
+func CodecName(codec string) string {
+	switch {
+	case strings.HasPrefix(codec, "avc1"), strings.HasPrefix(codec, "avc3"):
+		return "H.264"
+	case strings.HasPrefix(codec, "av01"):
+		return "AV1"
+	case strings.HasPrefix(codec, "vp9"), strings.HasPrefix(codec, "vp09"):
+		return "VP9"
+	case codec == "mp4a.40.2":
+		return "AAC"
+	case codec == "mp4a.40.5":
+		return "HE-AAC"
+	case codec == "opus":
+		return "Opus"
+	}
+	return codec
+}
+
+// videoRank ranks how widely a video codec plays in MP4, 0 for codecs the
+// MP4 output does not carry. H.264 plays everywhere; AV1 needs a recent
+// decoder (Windows' AV1 extension, Android 10+ with a decoder), so it is
+// offered only for classes H.264 does not reach. VP9 is carried in WebM by
+// YouTube and is not remuxed into MP4.
+func videoRank(codec string) int {
+	switch {
+	case strings.HasPrefix(codec, "avc1"), strings.HasPrefix(codec, "avc3"):
+		return 2
+	case strings.HasPrefix(codec, "av01"):
+		return 1
+	}
+	return 0
+}
+
+// isAACLC tells AAC-LC in MP4, which the MP4 and M4A outputs carry.
+func isAACLC(s *platform.Stream) bool {
+	return s.Container == "mp4" && s.AudioCodec == "mp4a.40.2"
+}
+
+func isOpusWebM(s *platform.Stream) bool {
+	return s.Container == "webm" && s.AudioCodec == "opus" && !s.HasVideo()
+}
+
+// Options lists the options of a media: one video option per quality
+// class, highest first, then the audio options.
+func Options(m *platform.Media) []Option {
+	audio := bestAudio(m.Streams, isAACLC)
+	var opts []Option
+	byClass := map[int]Option{}
+	consider := func(o Option) {
+		cur, ok := byClass[o.Class]
+		if !ok || better(&o, &cur) {
+			byClass[o.Class] = o
+		}
+	}
+	for _, s := range m.Streams {
+		if !s.HasVideo() || s.Container != "mp4" || videoRank(s.VideoCodec) == 0 || s.ShortSide() <= 0 {
+			continue
+		}
+		o := Option{
+			Kind: Video, Container: MP4,
+			Width: s.Width, Height: s.Height, Class: s.ShortSide(), FPS: s.FPS,
+			VideoCodec: s.VideoCodec,
+		}
+		switch {
+		case s.HasAudio():
+			if s.AudioCodec != "mp4a.40.2" {
+				continue
+			}
+			o.Muxed = true
+			o.AudioCodec = s.AudioCodec
+			o.Streams = []platform.Stream{s}
+		case audio != nil:
+			o.AudioCodec = audio.AudioCodec
+			o.Streams = []platform.Stream{s, *audio}
+		default:
+			if hasAnyAudio(m.Streams) {
+				// The video has sound, but not in a codec MP4 carries here.
+				continue
+			}
+			o.NoAudio = true
+			o.Streams = []platform.Stream{s}
+		}
+		o.Size, o.SizeEstimated = size(o.Streams, m.Duration)
+		o.ID = fmt.Sprintf("v%d-%s", o.Class, codecTag(o.VideoCodec))
+		if o.Muxed {
+			o.ID += "-muxed"
+		}
+		consider(o)
+	}
+	// AV1 is offered only above the highest H.264 class: below it, H.264
+	// plays more widely at a higher resolution.
+	topH264 := 0
+	for _, o := range byClass {
+		if videoRank(o.VideoCodec) == 2 {
+			topH264 = max(topH264, o.Class)
+		}
+	}
+	for _, o := range byClass {
+		if videoRank(o.VideoCodec) < 2 && o.Class <= topH264 {
+			continue
+		}
+		opts = append(opts, o)
+	}
+	slices.SortFunc(opts, func(a, b Option) int { return cmp.Compare(b.Class, a.Class) })
+	if len(opts) > 0 {
+		opts[0].Highest = true
+	}
+	if audio != nil {
+		o := Option{ID: "a-m4a", Kind: Audio, Container: M4A, AudioCodec: audio.AudioCodec, Streams: []platform.Stream{*audio}}
+		o.Size, o.SizeEstimated = size(o.Streams, m.Duration)
+		opts = append(opts, o)
+	}
+	if opus := bestAudio(m.Streams, isOpusWebM); opus != nil {
+		o := Option{ID: "a-opus", Kind: Audio, Container: WebM, AudioCodec: "opus", Streams: []platform.Stream{*opus}}
+		o.Size, o.SizeEstimated = size(o.Streams, m.Duration)
+		opts = append(opts, o)
+	}
+	return opts
+}
+
+func codecTag(codec string) string {
+	switch videoRank(codec) {
+	case 2:
+		return "h264"
+	case 1:
+		return "av1"
+	}
+	return "other"
+}
+
+// better decides between two video options of one class (PRD 6.2):
+// compatibility, then the presence of sound, then a single source file at
+// equal codec, then frame rate and bitrate.
+func better(a, b *Option) bool {
+	if ra, rb := videoRank(a.VideoCodec), videoRank(b.VideoCodec); ra != rb {
+		return ra > rb
+	}
+	if a.NoAudio != b.NoAudio {
+		return !a.NoAudio
+	}
+	if a.Muxed != b.Muxed {
+		return a.Muxed
+	}
+	if a.FPS != b.FPS {
+		return a.FPS > b.FPS
+	}
+	return a.Streams[0].Bitrate > b.Streams[0].Bitrate
+}
+
+func hasAnyAudio(streams []platform.Stream) bool {
+	for _, s := range streams {
+		if s.HasAudio() {
+			return true
+		}
+	}
+	return false
+}
+
+// bestAudio picks the audio-only stream of the original track that ok
+// accepts, of the highest bitrate.
+func bestAudio(streams []platform.Stream, ok func(*platform.Stream) bool) *platform.Stream {
+	var best *platform.Stream
+	for i := range streams {
+		s := &streams[i]
+		if s.HasVideo() || !s.HasAudio() || !ok(s) {
+			continue
+		}
+		switch {
+		case best == nil:
+		case s.AudioOriginal != best.AudioOriginal:
+			if !s.AudioOriginal {
+				continue
+			}
+		case s.Bitrate <= best.Bitrate:
+			continue
+		}
+		best = s
+	}
+	return best
+}
+
+// size sums the known sizes of streams. When one is unknown it estimates
+// from the bitrate and the duration (PRD 6.2); 0 when it cannot.
+func size(streams []platform.Stream, d time.Duration) (int64, bool) {
+	var total int64
+	estimated := false
+	for _, s := range streams {
+		switch {
+		case s.Size > 0:
+			total += s.Size
+		case s.Bitrate > 0 && d > 0:
+			total += int64(float64(s.Bitrate) * d.Seconds() / 8)
+			estimated = true
+		default:
+			return 0, false
+		}
+	}
+	return total, estimated
+}
+
+// Preference is a queue quality preference (PRD 6.2).
+type Preference string
+
+const (
+	Highest  Preference = "best"
+	Up1080   Preference = "1080"
+	Up720    Preference = "720"
+	Up480    Preference = "480"
+	PrefM4A  Preference = "m4a"
+	PrefOpus Preference = "opus"
+)
+
+// ParsePreference accepts the preference names, also "1080p" and "mp4".
+func ParsePreference(s string) (Preference, error) {
+	s = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(s), "p"))
+	switch s {
+	case "best", "highest", "tertinggi", "mp4":
+		return Highest, nil
+	case "1080", "720", "480":
+		return Preference(s), nil
+	case "m4a", "aac":
+		return PrefM4A, nil
+	case "opus", "webm":
+		return PrefOpus, nil
+	}
+	return "", fmt.Errorf("unknown quality %q", s)
+}
+
+// Choose picks the option a preference asks for. For a resolution limit it
+// takes the highest class at or below the limit; when only higher classes
+// exist, it asks the user to choose (no_format) rather than exceed it. An
+// unavailable audio format is never silently replaced.
+func Choose(opts []Option, p Preference) (Option, error) {
+	switch p {
+	case PrefM4A, PrefOpus:
+		want := M4A
+		if p == PrefOpus {
+			want = WebM
+		}
+		for _, o := range opts {
+			if o.Kind == Audio && o.Container == want {
+				return o, nil
+			}
+		}
+		return Option{}, apperr.New(apperr.NoFormat, "%s audio is not available for this video", strings.ToUpper(string(p)))
+	}
+	limit := 1 << 30
+	switch p {
+	case Up1080:
+		limit = 1080
+	case Up720:
+		limit = 720
+	case Up480:
+		limit = 480
+	}
+	for _, o := range opts { // highest class first
+		if o.Kind == Video && o.Class <= limit {
+			return o, nil
+		}
+	}
+	return Option{}, apperr.New(apperr.NoFormat, "no video at or below %sp; choose a quality", p)
+}
+
+// Find returns the option with the given ID.
+func Find(opts []Option, id string) (Option, bool) {
+	for _, o := range opts {
+		if o.ID == id {
+			return o, true
+		}
+	}
+	return Option{}, false
+}
