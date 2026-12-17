@@ -61,7 +61,8 @@ func View(d Deps, onReady func(*App), onQuit func()) func() {
 			ui.Show(wide, func() { sideNav(m) })
 			ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0)).Children(func() {
 				ui.Show(func() bool { return !wide.Get() }, func() { tabNav(m) })
-				ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Role(ui.RoleMain).Children(func() {
+				ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Role(ui.RoleMain).
+					Label(func() string { return i18n.T(m.lang.Get(), "nav."+m.screen.Get()) }).Children(func() {
 					ui.Show(func() bool { return m.screen.Get() == scrDownload }, func() { downloadScreen(m, root) })
 					ui.Show(func() bool { return m.screen.Get() == scrQueue }, func() { queueScreen(m) })
 					ui.Show(func() bool { return m.screen.Get() == scrHistory }, func() { historyScreen(m) })
