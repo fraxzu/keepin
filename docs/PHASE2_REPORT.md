@@ -1,0 +1,463 @@
+# Laporan serah terima Phase 2 — Keepin Desktop (UI MyGo)
+
+```text
+Keepin Desktop · Phase 2 · 0.2.0-phase2 · 17 Desember 2026 · acuan PRD v1.3
+Keputusan        Diajukan untuk review GPT Codex; keputusan lulus ada pada pemilik.
+                 Phase 3 belum dimulai.
+Repositori       github.com/fraxzu/keepin-desktop (PRIVATE), branch feature/phase2-mygo-ui
+Artefak          dist\Keepin.exe · 17.926.656 byte (17,93 MB) · build bersih commit 975d2a8
+                 SHA-256 034f0c795799adc4aa2ab7a23da52e10ded722940517381cc5d242b0db60faa6
+Metrik           Target (v1.2)  Hasil Keepin.exe (build bersih, profil terpisah)      Status
+EXE              < 25 MB        17,93 MB (engine, UI, Figtree, ikon)               Lulus
+Startup          < 1 dtk        sampai kolom tautan fokus dan menerima teks:          Lulus
+                                median 198 ms, P95 277 ms, maks 287 ms
+RAM privat idle  < 70 MB        P95 WS-Private 49,0–49,5 MB (3 putaran)             Lulus
+                 (setelah satu unduhan: 64,7 MB)
+CPU idle         < 1%           0–0,024% dari 8 CPU logis                          Lulus
+Installer        < 15 MB        —                                                     Belum terukur (Phase 5)
+Belum diuji      Narrator didengar langsung, Windows 10, keyboard fisik di jendela nyata,
+                 cold start setelah reboot (§10)
+```
+
+## 1. Ringkasan
+
+Phase 2 menambahkan `Keepin.exe`, aplikasi Windows yang digambar MyGo
+v1.0.0-beta.13 di GPU (Direct3D 11) di atas engine Phase 1, tanpa WebView.
+Alur utama memakai engine sungguhan: tempel satu tautan YouTube, lihat
+thumbnail dan metadata, pilih kualitas video atau audio, simpan ke folder
+pilihan, pantau progres, kecepatan dan sisa waktu di ringkasan antrean yang
+selalu tampak, batalkan, coba lagi, lalu buka folder hasil di Explorer.
+
+Bagian yang tidak bergantung pada MyGo masuk core bersama agar Android dapat
+memakainya kembali: `internal/jobs` (antrean), `internal/settings`
+(pengaturan atomik), `internal/i18n` (bahasa Indonesia dan Inggris) dan
+`internal/link` (baris tempel massal). MyGo hanya dipakai `internal/ui` dan
+host `cmd/keepin`. `internal/archtest` menjaga batas ini, dan CI tetap
+mengompilasi core untuk Android ARM64.
+
+Revisi UX pemilik (PRD v1.3, kualitas video dinamis) diterapkan sebelum
+finalisasi (§1.1); benchmark final diulang pada commit sesudahnya.
+
+Uji di jendela nyata (UI Automation, layar 150%) menemukan sepuluh masalah
+yang tidak terlihat di renderer uji. Semuanya sudah diperbaiki dalam sembilan
+commit, dengan uji regresi bila dapat diuji tanpa jendela (§8).
+
+## 1.1 Revisi UX pemilik: kualitas video dinamis (PRD v1.3)
+
+PRD v1.3 dari Codex dibaca dari working tree (berkas tidak saya ubah atau
+commit). Perubahan yang diterapkan, commit `33bc90d` dan `975d2a8`:
+
+| Permintaan | Penerapan |
+| --- | --- |
+| Hapus "MP4 · Tertinggi" dan "Highest" | Lencana dan label dihapus; `planner.Option.Highest` dihapus dari core; preferensi `Highest` menjadi `Auto` dengan nilai simpan tetap `best` (pengaturan lama tetap terbaca) |
+| Sebelum metadata: MP4 · Otomatis / MP4 · Auto | Pilihan preferensi di layar Unduh dan Pengaturan, dengan penjelasan "Pilih resolusi MP4 terbesar yang tersedia untuk setiap video."; saat mencari, kerangka hasil menampilkan preferensi itu (nonaktif) |
+| Setelah metadata: resolusi nyata | Dropdown **Kualitas** di hasil berisi format yang benar-benar bisa diunduh video itu, satu per kelas, terbesar dahulu: `MP4 · 2160p (4K)`, `MP4 · 1440p`, …, lalu `Audio · M4A`, `Audio · Opus`; tombol Unduh di sampingnya |
+| Tanpa hardcode, tanpa upscale, tanpa duplikat | Daftar berasal dari `planner.Options` (aliran MP4 yang tersedia, satu opsi per kelas); dropdown dan baris memakai daftar yang sama |
+| Detail format | Baris: kelas, dimensi asli, codec, FPS, ukuran (atau "Ukuran belum diketahui"), lencana Vertikal/Tanpa audio |
+| Shorts: sisi pendek | 1080 × 1920 → `MP4 · 1080p` (sudah aturan core sejak Phase 1, kini teruji di UI) |
+| Bulk: Otomatis per video, batas dipertahankan | `jobs` memakai `planner.Choose` per item; baris antrean menampilkan kualitas hasil tiap item ("Menunggu giliran · MP4 · 2160p (4K)"); preferensi tidak pernah diubah oleh pilihan di hasil |
+| URL berubah | Mengubah teks tautan langsung mengosongkan hasil, resolusi dan thumbnail lama; jawaban lama diabaikan lewat nomor generasi |
+| Native MyGo, Astryx, ID/EN, aksesibilitas | `ui.SelectNamed` (nilai stabil, nama sesuai bahasa; pola Selector Astryx), nama aksesibel tombol menyertakan format, resolusi, dimensi dan codec: "Unduh kualitas terpilih, MP4 · 2160p (4K), 3840 × 2160, AV1" |
+
+Bila semua format melebihi batas (misalnya batas 480p untuk video 720p ke
+atas), dropdown menampilkan **Pilih kualitas** dan tombol Unduh nonaktif
+sampai pengguna memilih; tidak ada angka tebakan.
+
+**Uji regresi (U22, U23).**
+
+- `planner`: `TestDynamicClasses` (3840 × 2160 → kelas 2160/1080/720,
+  Auto 2160, batas 1080 → 1080; 1280 × 720 → 720 untuk keduanya; Short →
+  1080 dengan dimensi asli; sumber tanpa MP4 → tidak ada opsi video,
+  `no_format`), `TestClassLabel`.
+- `jobs`: `TestBulkResolvesEachVideo` (U23: Auto → 2160p dan 720p; batas
+  1080p → 1080p dan 720p; tanpa MP4 → minta pilihan di antara format nyata).
+- `ui`: `TestDynamicQualityU22` (urutan 4K → 720p → Short dengan Auto; hasil
+  lama hilang saat tautan berubah; jawaban terlambat untuk tautan lama tidak
+  menimpa; tidak ada Tertinggi; tidak ada entri ganda; preferensi tetap
+  Otomatis), `TestDynamicQualityU22English` (nama aksesibel bahasa Inggris),
+  `TestLimitAboveAllAsksToChoose`, `TestQueueShowsEachItemsQuality`.
+- Uji mutasi: mematikan pembersihan saat tautan berubah atau pemeriksaan
+  generasi membuat `TestDynamicQualityU22` gagal.
+
+**Uji jendela nyata (UI Automation, build `975d2a8`, layar 150%, data
+YouTube nyata, preferensi Otomatis).**
+
+| Tautan | Saat mencari | Dropdown setelah metadata | Isi dropdown |
+| --- | --- | --- | --- |
+| Big Buck Bunny (4K) | MP4 · Otomatis (nonaktif) | **MP4 · 2160p (4K)** | 2160p (4K), 1440p, 1080p, 720p, 480p, 360p, 240p, 144p, Audio · M4A, Audio · Opus |
+| "Me at the zoo" (sumber 240p) | MP4 · Otomatis (nonaktif) | **MP4 · 240p** (320 × 240, 15 fps) | 240p, 144p, Audio · M4A, Audio · Opus |
+| Shorts 1080 × 1920 | MP4 · Otomatis (nonaktif) | **MP4 · 1080p** (1080 × 1920, Vertikal) | 1080p, 720p, 480p, 360p, 240p, 144p, Audio · M4A, Audio · Opus |
+
+- Setiap kali tautan diganti, dropdown hasil lama sudah tidak ada sebelum
+  pencarian baru. Teks "Tertinggi"/"Highest" tidak muncul di pohon UIA.
+- Bahasa Inggris: `MP4 · Auto` dengan opsi `MP4 · up to 1080p`, …;
+  tombol bernama "Download the chosen quality, MP4 · 2160p (4K), 3840 ×
+  2160, AV1" dan "Download MP4 · 1080p, 1080 × 1920, H.264".
+- Sumber 1280 × 720 dari PRD U22 diganti sumber nyata 240p di jendela
+  nyata; kasus 720p diuji di `ui.Tester` dan `planner`.
+- U23 di jendela nyata **tidak dijalankan**: kolom satu baris tidak menerima
+  jeda baris lewat UIA, sehingga tempel massal butuh clipboard; clipboard
+  pengguna saat uji berisi data selain teks, jadi skrip berhenti tanpa
+  menyentuhnya. U23 tercakup oleh uji `jobs` (planner asli) dan `ui`
+  (jalur tempel asli `OnPaste` di `ui.Tester`).
+- Selama uji, sesi YouTube menolak 3 dari 4 pencarian berturut-turut dalam
+  satu putaran bahasa Inggris (`source_refused`, ditampilkan benar); proses
+  baru berhasil. Kebijakan tetap: tanpa rotasi visitor, tanpa jalur lain.
+
+## 2. Cakupan terhadap permintaan pemilik
+
+| Butir | Status | Bukti |
+| --- | --- | --- |
+| Unduh cepat satu tautan | Selesai | `TestSingleLinkFlow`, `TestSingleLinkByKeyboard`; jendela nyata: MP4 1080p 23.804.137 byte dan M4A 525.496 byte lewat UIA (§5.2) |
+| Thumbnail dan metadata | Selesai | Thumbnail diperkecil ke 640 px (`DecodeBitmapScaled`), judul, platform, durasi, kanal; `window/02-hasil-terang.png` |
+| Pilihan format dan kualitas | Selesai | Tab Video/Audio, baris per opsi dengan ukuran, lencana Tertinggi/Vertikal/Tanpa audio; opsi preferensi menjadi tombol utama |
+| Lokasi simpan | Selesai | Dialog folder MyGo dan uji tulis sebelum dipakai; nama aman dan tanpa penimpaan dari engine |
+| Ringkasan antrean tetap | Selesai | Panel bawah di layar Unduh, Riwayat dan Pengaturan; layar Antrean menampilkan daftar penuh |
+| Progres, kecepatan, ETA | Selesai | EWMA kecepatan, ETA hanya bila total diketahui, bilah tak tentu bila total belum diketahui |
+| Batal responsif | Selesai | `Cancel` per pekerjaan, `CancelGroup` untuk satu tempel massal, Esc membatalkan pencarian; uji `jobs` |
+| Status kosong, memuat, galat, sukses, coba lagi | Selesai | Semua tampil di `docs/phase2/tester/` dan sebagian di `docs/phase2/window/` |
+| Tema sistem, terang, gelap | Selesai | Termasuk bilah judul Windows (§8) |
+| Indonesia dan Inggris | Selesai | `internal/i18n`, angka "8,2 MB"/"8.2 MB"; jendela nyata `21-…27-…-inggris.png` |
+| Navigasi keyboard | Selesai | Ctrl+L, Ctrl+J, Ctrl+H, Ctrl+, dan Esc; urutan Tab teruji; alur satu tautan hanya dengan keyboard teruji |
+| Skala DPI | Selesai | Semua tangkapan jendela nyata pada 150% (144 DPI); tata letak sempit di bawah 820 dan 640 DIP |
+| Aksesibilitas, Narrator, UIA | Sebagian | UIA diuji nyata (§5). Narrator belum didengar langsung (§10) |
+| Tata letak responsif | Selesai | Lebar ≥ 820: navigasi samping; lebih sempit: tab atas; < 640: tombol aksi ke baris kedua; minimum jendela 560 × 420 |
+| Tempel banyak tautan | Selesai sesuai PRD | Baris diberi nomor, YouTube masuk antrean, platform lain menunggu yt-dlp (Phase 3), duplikat minta konfirmasi |
+| Fungsi Phase 4 | Ditandai | Penyimpanan antrean, riwayat, jeda dan notifikasi diberi catatan di layar terkait |
+
+## 3. Arsitektur dan batas MyGo
+
+```text
+cmd/keepin          host Windows: jendela, ikon, satu instans, dialog folder,
+                    konfirmasi tutup, tampilan bilah judul
+internal/ui         layar MyGo, tema, Figtree, ikon (satu-satunya pemakai MyGo)
+internal/jobs       antrean: maks 4 aktif, 2 pencarian, cuplikan 250 ms        (core)
+internal/settings   JSON berversi, tulis atomik, file rusak → bawaan + pesan    (core)
+internal/i18n       teks dan format angka ID/EN                                (core)
+internal/link       pemisahan baris tempel massal                              (core)
+internal/hostfs     folder data, Replace, Buka folder di Explorer               (adapter)
+```
+
+- `internal/ui` menerima engine, manajer antrean, penyimpan pengaturan dan
+  fungsi host melalui `ui.Deps`, sehingga diuji dengan tiruan di `ui.Tester`
+  tanpa jendela.
+- Pemeriksaan Android ARM64 di CI: `go build` dan `go vet` untuk semua paket
+  `internal/...` kecuali `internal/ui` (MyGo butuh cgo di Android lewat
+  purego), plus tautan biner uji paket core.
+- Kebijakan `source_refused` dan penolakan akses tidak diubah. Engine dan
+  arsitektur transfer tidak diubah di Phase 2.
+
+## 4. Penerapan Astryx (PRD 5.9)
+
+Lingkungan desain terpisah di luar repo memakai `@astryxdesign/cli@0.7.27`
+dan Core 0.7.27 beserta skill resmi `astryx-project`. Rujukan komponen
+diambil dengan `npx astryx component <Nama>`. Implementasinya ditulis ulang
+secara native di MyGo; tidak ada kode React atau CSS Astryx di aplikasi.
+
+| Pola Astryx | Penerapan di Keepin |
+| --- | --- |
+| AppShell + SideNav (`shell-side-nav`) | Navigasi samping 184 DIP, item terpilih `AccessSelected`; menjadi tab atas di jendela sempit |
+| InputGroup | Kolom tautan dengan lencana platform, Hapus, Tempel, Cari dalam satu pil; dikelompokkan dan diberi nama |
+| TabList | Video/Audio, panah kiri/kanan, teks 4,5:1 |
+| List (baris, bukan kartu) | Opsi format dan antrean berupa baris dengan garis rambut |
+| ProgressBar | Tak tentu bila total belum diketahui; nilai bila total ada |
+| Banner | Galat pencarian, gagal simpan, pengaturan tidak terbaca (peran alert) |
+| Badge | Hanya status/kategori, warna pastel; status berulang memakai StatusDot + teks |
+| SegmentedControl | Filter antrean, pekerjaan aktif, tema, bahasa: lintasan berwarna, pil terpilih bertepi 3:1 dan label tebal |
+| Spasi 4 DIP | Semua jarak kelipatan 4 |
+
+Identitas Keepin dipertahankan: Figtree (Regular, Medium, SemiBold),
+monokrom hangat, kontrol pil, garis rambut, lencana pastel, terang dan gelap.
+Animasi memakai bawaan MyGo; token gerak Astryx belum diterapkan terpisah.
+
+## 5. Aksesibilitas
+
+### 5.1 Pohon UI Automation di jendela nyata
+
+Diperiksa dengan `System.Windows.Automation` (pohon yang dibaca Narrator) pada
+`Keepin.exe` build bersih, profil terpisah, layar 150%.
+
+- Saat dibuka, fokus keyboard ada di `Edit 'Tempel tautan'` [Invoke, Value,
+  Text] setelah 226–744 ms.
+- `Group 'Navigasi utama'` berisi `Button 'Unduh' | 'Antrean' | 'Riwayat' |
+  'Pengaturan'` [Invoke]; wilayah utama bernama sesuai layar
+  (`Group 'Unduh'`, dst.).
+- `ComboBox 'Kualitas antrean'` [Value, ExpandCollapse].
+- Hasil: `Image 'Gambar pratinjau'`, `ComboBox 'Kualitas untuk video ini'`
+  [Value, ExpandCollapse] bernilai misalnya `MP4 · 1080p`, `Button 'Unduh
+  kualitas terpilih, MP4 · 1080p, 1080 × 1920, H.264'`, `Tab 'Jenis unduhan'`
+  dengan `TabItem 'Video' | 'Audio'` [SelectionItem], `List 'Format Video'`
+  berisi `ListItem` dan `Button 'Unduh MP4 · 1080p, 1080 × 1920, H.264'`
+  [Invoke].
+- `Button 'Cari'` tidak aktif saat kolom kosong (pola Invoke hilang, benar).
+- Selesai: `Group '<nama berkas>'` dengan teks `Selesai` dan
+  `Button 'Buka folder <nama berkas>'`.
+- Pengumuman perubahan tahap tampil sebagai teks wilayah langsung, misalnya
+  `Selesai: <judul>`; byte tidak diumumkan (`TestAnnouncesStageChangesNotBytes`).
+- Galat: banner peran alert dengan pesan dan kode, tombol `Coba lagi`.
+- `WindowPattern.Close` saat pekerjaan berjalan menahan penutupan dan membuka
+  dialog konfirmasi; fokus awal pada pilihan aman "Tetap di sini"
+  (`TestCloseWhileRunningAsks`).
+
+### 5.2 Alur nyata lewat UIA
+
+| Alur | Hasil |
+| --- | --- |
+| Tempel → Cari → tab Audio → `Unduh AAC .m4a` | Selesai ±4 dtk; `Blending on-the-go #b3d #ipad.m4a` 525.496 byte |
+| Tempel → Cari → Unduh 1080p | Selesai; MP4 23.804.137 byte (build akhir: 7 dtk pada ±4,3 MB/dtk dan 22 dtk pada ±1,1 MB/dtk; build lebih awal: 34 dtk dan 476 dtk) |
+| Tempel → Cari dengan preferensi Otomatis | Lihat §1.1 (U22) |
+| ID tidak ada (`watch?v=aaaaaaaaaaa`) | Banner `Video tidak tersedia atau sudah dihapus.` · `Kode: unavailable` |
+| Sesi YouTube menolak (terjadi sendiri saat uji) | Banner `Sumber menolak mengirim media ini ke Keepin. Berkas belum disimpan.` · `Kode: source_refused` · `Coba lagi`; tidak ada jalur cadangan, sesuai kebijakan |
+| Navigasi ke Antrean dan Pengaturan | Berhasil; filter dan kontrol pengaturan terbaca |
+| Tutup jendela | Keluar dengan kode 0; dengan pekerjaan aktif ditahan dialog |
+
+### 5.3 Keyboard (uji otomatis)
+
+- Urutan Tab layar awal: kolom tautan → Tempel → Ubah folder → Kualitas
+  antrean → Lihat antrean → Unduh → Antrean → Riwayat → Pengaturan → kembali ke
+  kolom tautan; Shift+Tab mundur; tanpa jebakan fokus.
+- Ctrl+V di kolom tautan langsung mencari; Tab sampai ke tombol Unduh di
+  samping dropdown kualitas; Enter mengunduh (`TestSingleLinkByKeyboard`).
+- Ctrl+L kembali ke kolom tautan dari layar lain; Ctrl+J, Ctrl+H, Ctrl+,
+  berpindah layar; Esc membatalkan pencarian dan jawaban terlambat diabaikan.
+- Indikator fokus 2 DIP; petunjuk pintasan tampil saat fokus keyboard di
+  samping navigasi.
+
+### 5.4 Kontras (WCAG 2.2, `TestContrast`)
+
+Teks ≥ 4,5:1, tepi kontrol dan indikator status ≥ 3:1, terang/gelap:
+
+| Pasangan | Terang | Gelap |
+| --- | --- | --- |
+| Teks pada latar | 18,79 | 15,36 |
+| Teks redup pada latar / navigasi / hover | 6,83 / 6,16 / 5,95 | 7,41 / 6,94 / 5,80 |
+| Teks tombol utama | 18,79 | 14,67 |
+| Sukses / peringatan / galat / info pada pastelnya | 5,67 / 5,61 / 5,38 / 8,72 | 8,64 / 8,94 / 7,25 / 8,52 |
+| Tepi kontrol pada latar / permukaan / navigasi | 3,65 / 3,65 / 3,29 | 4,05 / 3,47 / 3,79 |
+| Cincin fokus pada latar | 18,79 | 14,64 |
+| Isi progres pada lintasan | 14,82 | 9,23 |
+| Label segmen pada lintasannya | 16,08 | 12,03 |
+| Tepi segmen terpilih pada lintasan | 3,12 | 3,17 |
+
+## 6. Tangkapan layar
+
+Tangkapan **jendela nyata** diambil dengan `PrintWindow` pada jendela Keepin
+saja (tanpa desktop), dipotong ke bingkai tampak, layar 150%. Folder simpan
+dipetakan sementara ke drive `K:` agar jalur pribadi tidak tampil. Thumbnail
+video pihak ketiga dipikselkan sebelum masuk repo.
+
+`docs/phase2/window/`:
+
+| Berkas | Keadaan |
+| --- | --- |
+| `01-awal-terang.png`, `11-awal-gelap.png`, `21-awal-inggris.png` | Kosong (awal) |
+| `02-hasil-terang.png`, `12-hasil-gelap.png` | Hasil: pratinjau, dropdown kualitas, format |
+| `03-mengunduh-terang.png` | Mengunduh: ringkasan dengan kualitas, progres, kecepatan, sisa waktu, Batal |
+| `04-selesai-terang.png` | Sukses: Selesai, Buka folder |
+| `05-galat-terang.png`, `15-galat-gelap.png`, `25-galat-inggris.png` | Galat (`unavailable`) dan Coba lagi |
+| `14-source-refused-gelap.png` | Penolakan sesi YouTube nyata (`source_refused`) |
+| `31-…38-u22-*.png` | U22: Otomatis sebelum metadata, dropdown preferensi, hasil dan dropdown untuk 4K, 240p dan Shorts |
+| `41-…43-u22-*-inggris.png` | U22 dalam bahasa Inggris |
+| `06-antrean-terang.png` | Layar Antrean dengan filter |
+| `07-pengaturan-terang.png`, `17-pengaturan-gelap.png`, `27-pengaturan-inggris.png` | Pengaturan |
+
+`docs/phase2/tester/` berisi render `ui.Tester` (960 × 680 atau 600 × 520,
+skala 1) dengan data tiruan, untuk keadaan yang sulit ditangkap di jaringan
+nyata: memuat, tempel massal dengan baris bermasalah, antrean campuran
+(mengunduh, menunggu yt-dlp, gagal `source_refused`, selesai, total tak
+diketahui), tata letak sempit, dialog tutup, terang dan gelap.
+
+## 7. Benchmark
+
+Mesin: Windows 11 Pro 10.0.26300, Intel Core i3-1215U (6 inti, 8 utas),
+RAM 19,7 GB, Intel UHD Graphics + NVIDIA GeForce MX550, skema daya Balanced,
+listrik AC, layar 1920 × 1080 pada 150%. Go 1.27.4, MyGo v1.0.0-beta.13,
+`-trimpath -ldflags "-s -w -H windowsgui"`, `CGO_ENABLED=0`. Profil
+pengaturan terpisah lewat `KEEPIN_DATA_DIR`. Skrip ukur ada di luar repo.
+
+### 7.1 Ukuran
+
+| Artefak | Byte | Catatan |
+| --- | --- | --- |
+| `Keepin.exe` | 17.926.656 | Engine + MyGo + Figtree tiga ketebalan; acuan Codex 16.483.328 byte sebelum layar dan font |
+| `keepin-engine.exe` | 8.920.576 | Alat uji Phase 1; ukuran sama dengan Phase 1 |
+
+### 7.2 Startup interaktif
+
+Dari `Start-Process` sampai UIA melaporkan `Edit 'Tempel tautan'` milik
+proses itu berfokus dan `SetValue`/baca ulang berhasil. Satu putaran awal
+(cache berkas sudah hangat dari build, jadi bukan cold start) dan 20
+putaran hangat.
+
+Build final `975d2a8`:
+
+| Putaran | Median | P95 | Maks |
+| --- | --- | --- | --- |
+| Pertama (`Start-Process` → kolom siap) | 315 ms | — | — |
+| 20 hangat: sampai kolom tautan berfokus | 169 ms | 248 ms | — |
+| 20 hangat: sampai teks diterima dan dibaca ulang | **198 ms** | **277 ms** | 287 ms |
+
+Ukuran sebelumnya pada mesin yang sama, untuk melihat sebarannya (beban
+mesin berubah antarputaran): `7c2b8c3` median 339 / P95 491 ms; `3db3444`
+515 / 575 ms; `87c91d2` 375 / 460 ms. Semua < 1 dtk.
+
+### 7.3 Diam (PRD 12.2 butir 4)
+
+Jendela terbuka dan tampak, 30 dtk menetap, lalu 60 sampel per detik; 3
+putaran. Tidak ada proses anak.
+
+| Putaran (build `975d2a8`) | WS-Private P95 | Working set total P95 | Private bytes P95 | CPU dalam 60 dtk |
+| --- | --- | --- | --- | --- |
+| 1 | 49,3 MB | 92,9 MB | 123,5 MB | 140,6 ms (0,023%) |
+| 2 | 49,5 MB | 93,2 MB | 123,0 MB | 140,6 ms (0,024%) |
+| 3 | 49,0 MB | 92,2 MB | 122,8 MB | 0 ms (0%) |
+
+Private bytes memuat komit driver GPU (D3D11); target PRD memakai
+WS-Private. Resolusi `TotalProcessorTime` ±15,6 ms, sehingga 0 ms berarti
+kurang dari satu tick. Build sebelumnya: `3db3444` 49,2–49,7 MB,
+`87c91d2` 50,0–59,9 MB.
+
+### 7.4 Satu unduhan (PRD 12.2 butir 5)
+
+UIA hanya memulai unduhan; selama unduhan skrip hanya membaca penghitung
+(tanpa menelusuri pohon UIA). Selesai = berkas akhir muncul. Build
+`975d2a8`, Shorts 1080p (`MP4 · 1080p`, 1080 × 1920, H.264 + AAC).
+
+| Ukuran | Hasil |
+| --- | --- |
+| Waktu unduh | 22,2 dtk, rata-rata 1.073 KB/dtk (jaringan pengguna) |
+| Berkas | 23.804.137 byte, MP4 progresif |
+| WS-Private sebelum / puncak / P95 | 66,6 / 66,6 / 63,1 MB (pratinjau thumbnail sudah dimuat) |
+| CPU proses selama unduh | 500 ms (0,28% dari 8 CPU logis) |
+| Ruang di folder tujuan, puncak | 23.804.137 byte (folder kerja tersembunyi ikut dihitung) |
+| Sisa di folder selain hasil | tidak ada |
+| Proses anak | tidak ada |
+| Diam 30 + 60 dtk setelahnya | WS-Private P95 64,7 MB, CPU 0 ms |
+
+Pencarian pertama ditolak sesi YouTube (`source_refused`); proses baru
+berhasil. Pengulangan sebelumnya (`3db3444`, sampel dengan penelusuran
+pohon UIA): puncak 75,1 MB pada unduhan 34 dtk, 113,0 MB pada unduhan
+476 dtk di jaringan ±100 KB/dtk.
+
+## 8. Temuan uji jendela nyata dan perbaikannya
+
+| Commit | Temuan | Perbaikan dan uji |
+| --- | --- | --- |
+| `215a5e8` | `settings.json` ber-BOM (Notepad, PowerShell) dianggap rusak | BOM UTF-8 diterima; `TestByteOrderMark` |
+| `0052e2e` | Pengaturan tak terbaca tampil sebagai "Perubahan belum tersimpan"; spinner tanpa nama | Pesan sendiri "Pengaturan tidak terbaca…"; spinner berlabel; `TestLoadErrorMessage`, `TestAccessibilityTree` |
+| `a540284` | Wilayah utama tanpa nama di UIA | Diberi nama layar aktif |
+| `7c2b8c3` | "Buka folder" menyebut judul sumber (spasi ganda), bukan nama berkas | Nama berkas di disk; `TestJobNameUsesSavedFile` |
+| `b2e61f2` | Petunjuk Ctrl+J menutupi item navigasi di atasnya | Petunjuk di samping bilah navigasi |
+| `cc144eb` | Bilah judul Windows tetap terang pada tema gelap | Host menyetel tampilan aplikasi sebelum frame pertama dan setiap perubahan; `TestAppearanceFollowsTheme` |
+| `3db3444` | Segmen terpilih nyaris tak terlihat (putih di atas putih) | Pola SegmentedControl Astryx; pasangan kontras baru |
+| `3a5dc7d` | Tombol format tetap "Masuk antrean" setelah selesai | Label mengikuti pekerjaan yang belum selesai; uji gagal pada kode lama |
+| `87c91d2` | Banner galat (peran alert) tanpa nama di UIA saat `source_refused` | Alert dinamai pesannya; `TestLookupError` gagal pada kode lama |
+
+## 9. Uji otomatis
+
+- `go vet ./...`, gofmt bersih, `go test -count=1 ./...` lulus.
+  Di `internal/...`: 117 fungsi uji lulus, 1 dilewati (render gelap hanya
+  dengan `KEEPIN_SHOTS`).
+- `internal/ui`: 22 uji termasuk alur satu tautan (klik dan keyboard), Esc,
+  galat, tempel massal, antrean dan ringkasan, pengumuman, pengaturan dan
+  bahasa, tata letak sempit, dialog tutup, pohon aksesibilitas, kontras,
+  Tab, tampilan bilah judul, dan U22 (ID/EN), batas di atas semua format,
+  kualitas per item antrean.
+- `internal/jobs` 11 (termasuk U23), `internal/planner` 8 (termasuk kelas
+  dinamis), `internal/settings` 7, `internal/link` 7, `internal/i18n` 2.
+- Android ARM64: build dan vet core lulus; `internal/ui` dikecualikan (cgo).
+
+## 10. Belum diuji atau belum terukur
+
+| Butir | Alasan | Usulan |
+| --- | --- | --- |
+| Narrator didengar langsung | Tidak ada verifikasi audio di lingkungan ini; yang diuji ialah pohon UIA yang dibaca Narrator | Uji manual pemilik atau Codex: alur tempel sampai Buka folder dengan Narrator |
+| Windows 10 x64 | Tidak tersedia | Uji terpisah sebelum menyatakan dukungan (PRD bagian 16) |
+| Keyboard fisik di jendela nyata | Saya tidak mengirim ketukan ke sesi pengguna; keyboard diuji di `ui.Tester` dan kontrol diuji lewat UIA | Uji manual singkat |
+| Buka folder memilih berkas di Explorer | Jendela Explorer folder tujuan terbuka 1,65 dtk setelah tombol (UIA); berkas yang terpilih tidak dapat dibaca lewat UIA | Periksa visual manual |
+| Installer < 15 MB | Phase 5 | — |
+| Cold start setelah reboot | Tidak dilakukan reboot | Ukur di mesin acuan Codex |
+
+Catatan Phase 1 (diterima bersyarat) yang masih terbuka dan tidak disentuh
+Phase 2: uji galeri Android, pemutaran AV1/WebM, sinkron A/V perseptual.
+
+## 11. Keterbatasan yang diketahui
+
+- Teks bawaan kontrol MyGo (menu konteks kolom teks, misalnya Cut/Copy/Paste)
+  tetap berbahasa Inggris; MyGo hanya memiliki lokal ja dan zh.
+- Antrean dan riwayat belum disimpan saat aplikasi ditutup (Phase 4). Layar
+  Riwayat berupa keadaan kosong dengan catatan Phase 4.
+- Jeda belum ada; tombolnya disembunyikan sampai Phase 4.
+- TikTok, Instagram, Facebook dan X dikenali dan masuk antrean sebagai
+  "Menunggu yt-dlp" (Phase 3).
+- Belum ada notifikasi Windows dan ikon baki (di luar cakupan Phase 2).
+- Jaringan saat uji berubah-ubah (±100 KB/dtk sampai ±4,3 MB/dtk); angka
+  waktu unduh tidak mewakili kecepatan engine.
+- Sesi YouTube sering menolak selama uji (`source_refused`, sesuai catatan
+  Phase 1); "Coba lagi" di proses yang sama tetap ditolak karena visitor
+  tidak dirotasi (kebijakan). Keputusan tingkat keberhasilan ada pada
+  pemilik/Codex untuk Phase 3.
+- Dropdown kualitas dan tombol baris yang sesuai sama-sama ditonjolkan
+  (PRD 5.3 meminta tombol baris pilihan ditonjolkan); dua aksi untuk format
+  yang sama, dengan nama aksesibel berbeda.
+- Ukuran sampel RAM saat unduh dipengaruhi pembacaan UIA bila skrip menelusuri
+  pohon; angka §7.4 diambil tanpa penelusuran.
+
+## 12. Perbedaan terhadap PRD v1.3
+
+- Tidak ada perubahan perilaku inti. Kebijakan `source_refused` tetap.
+- Startup diukur sampai kolom tautan menerima teks lewat UIA, bukan sampai
+  frame pertama; ini definisi "interaktif" yang lebih ketat.
+- Token gerak Astryx belum diterapkan terpisah (memakai animasi MyGo).
+- U22 di jendela nyata memakai sumber 240p nyata sebagai pengganti sumber
+  1280 × 720; U23 di jendela nyata belum dijalankan (alasan di §1.1).
+- `PRD.md` v1.3 ada di working tree sebagai perubahan Codex yang belum
+  di-commit; saya tidak mengubah atau meng-commit-nya.
+
+## 13. Commit dan PR
+
+Branch `feature/phase2-mygo-ui` dari `main` `62c6ebf`:
+
+```text
+acde7ac feat(link): split pasted text into numbered lines for bulk pastes
+4ff8bca feat(i18n): add the Indonesian and English interface catalog
+d11a6df feat(settings): add an atomic settings store
+b7f6912 feat(jobs): add the download job manager
+0aa0afc feat(hostfs): add the data folder and selecting results in Explorer
+18e49c2 feat(ui): add Keepin's MyGo theme, Figtree and icons
+282510e feat(ui): add the interface model
+e461f69 feat(ui): add the shell and the download, queue, history and settings screens
+f5dc4e5 test(ui): drive the views without a window
+44f9444 feat(app): add the Keepin desktop host
+e43bc1a ci: build Keepin.exe and keep the Android check to the shared core
+df08c03 build: build Keepin.exe and give tests their own profile
+215a5e8 fix(settings): accept a UTF-8 byte order mark
+0052e2e fix(ui): own message for unreadable settings, labelled spinners
+a540284 fix(ui): name the main region after the current screen
+7c2b8c3 fix(ui): name a saved job by its file on disk
+b2e61f2 fix(ui): show side-bar tooltips beside the bar
+cc144eb fix(ui): give the title bar the theme setting
+3db3444 fix(ui): make the chosen segment stand out
+3a5dc7d fix(ui): offer the download again once its job ends
+7fac359 test(ui): cover Tab traversal, Shift+Tab and Ctrl+L
+4d8338e test(ui): complete the single-link flow by keyboard alone
+819eb83 test(ui): check the close dialog focuses the safe choice
+87c91d2 fix(ui): name alert banners by their message
+33bc90d feat(ui): show each video's real MP4 resolutions (PRD v1.3)
+975d2a8 test(jobs): resolve each bulk item on its own (PRD U23)
+```
+
+PR: <<PR_URL>>
+
+`scripts/build.ps1` di branch ini berbeda dari versi PR #3
+(`fix/phase1-followups`); konflik kecil diperkirakan saat keduanya
+digabung.
+
+## 14. Catatan proses
+
+- Tidak ada perubahan pada `PRD.md`, Keepin Web, backend atau VPS.
+- Repo tetap PRIVATE; tidak ada GitHub Release; tidak ada force push.
+- Tidak ada executable, media unduhan, token atau data pribadi di commit.
+  Tangkapan layar hanya jendela Keepin; data contoh di render uji adalah
+  tiruan.
+- Phase 3 belum dimulai; menunggu review Codex.
