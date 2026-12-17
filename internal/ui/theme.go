@@ -63,6 +63,8 @@ var (
 	colHover       = [2]string{"#F1EFEC", "#2A2826"}
 	colPressed     = [2]string{"#E7E4DF", "#33302D"}
 	colTrack       = [2]string{"#E7E4DF", "#3A3734"}
+	// The chosen format row: a quiet tint, edged by colControlEdge.
+	colChosenRow = [2]string{"#F6F4F1", "#1E1D1B"}
 
 	// Pastel status fills behind the status texts above.
 	colSuccessBg = [2]string{"#E4F2E7", "#1E3324"}
@@ -81,6 +83,7 @@ var (
 	hairline    = pair(colHairline)
 	controlEdge = pair(colControlEdge)
 	trackColor  = pair(colTrack)
+	chosenRow   = pair(colChosenRow)
 	successFg   = pair(colSuccess)
 	successBg   = pair(colSuccessBg)
 	warningFg   = pair(colWarning)

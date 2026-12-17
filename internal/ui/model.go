@@ -36,6 +36,7 @@ type Jobs interface {
 	Retry(id int)
 	Confirm(id int)
 	Choose(id int, optionID string) error
+	AllowNoAudio(id int) error
 	Remove(id int)
 	SetMaxActive(n int)
 	Running() bool
@@ -122,7 +123,10 @@ type Model struct {
 	// pick is the option ID chosen for the video on screen: the queue
 	// preference applied to its own formats, "" when none fits (PRD 6.2,
 	// v1.3). Choosing another never changes the preference.
-	pick     *ui.Signal[string]
+	pick *ui.Signal[string]
+	// lastPick keeps the last choice of each tab for the video on
+	// screen, "" for none, so going back to a tab restores it.
+	lastPick map[planner.Kind]string
 	bulk     *ui.Signal[*jobs.Summary]
 	jobs     *ui.Signal[[]jobs.Job]
 	filter   *ui.Signal[int]
@@ -297,13 +301,15 @@ func (m *Model) search() {
 			m.result.Set(lk)
 			pref, _ := planner.ParsePreference(m.quality.Peek())
 			picked, perr := planner.Choose(lk.Options, pref)
-			if perr == nil {
-				m.pick.Set(picked.ID)
-			}
-			m.tab.Set(0)
+			kind := planner.Video
 			if !hasKind(lk.Options, planner.Video) || (perr == nil && picked.Kind == planner.Audio) {
-				m.tab.Set(1)
+				kind = planner.Audio
 			}
+			// The preference as it applies to this video; "" asks the user
+			// (none fits), and is kept for its tab, never replaced silently.
+			m.lastPick = map[planner.Kind]string{kind: picked.ID}
+			m.pick.Set(picked.ID)
+			m.tab.Set(tabOf(kind))
 			m.state.Set(lkResult)
 			m.ctx.Announce(m.now("announce.found", lk.Media.Title))
 			m.loadThumb(gen, lk.Media)
@@ -381,7 +387,90 @@ func (m *Model) dropResult() {
 	m.thumb.Set(nil)
 	m.thumbErr.Set(false)
 	m.pick.Set("")
+	m.lastPick = nil
 	m.asked = ""
+}
+
+func tabOf(k planner.Kind) int {
+	if k == planner.Audio {
+		return 1
+	}
+	return 0
+}
+
+func kindOfTab(tab int) planner.Kind {
+	if tab == 1 {
+		return planner.Audio
+	}
+	return planner.Video
+}
+
+func isAudioPref(p planner.Preference) bool { return p == planner.PrefM4A || p == planner.PrefOpus }
+
+// syncPick keeps the choice on the tab shown (review P2-01): the main
+// Download never acts on a format of the other tab. Coming to a tab
+// restores its last choice, or else the preference as it applies to this
+// video (Audio: the preferred audio or the first offered; Video: the
+// largest within the preference); none leaves Download off, with a reason.
+func (m *Model) syncPick(tab int) {
+	lk := m.result.Peek()
+	if lk == nil {
+		return
+	}
+	kind := kindOfTab(tab)
+	if o, ok := planner.Find(lk.Options, m.pick.Peek()); ok && o.Kind == kind {
+		return
+	}
+	if m.lastPick == nil {
+		m.lastPick = map[planner.Kind]string{}
+	}
+	if id, ok := m.lastPick[kind]; ok {
+		if o, found := planner.Find(lk.Options, id); id == "" || (found && o.Kind == kind) {
+			m.pick.Set(id)
+			return
+		}
+	}
+	m.pick.Set(defaultPick(lk.Options, m.quality.Peek(), kind))
+}
+
+// defaultPick is the option of kind a preference gives a video, "" for
+// none.
+func defaultPick(opts []planner.Option, quality string, kind planner.Kind) string {
+	pref, _ := planner.ParsePreference(quality)
+	if kind == planner.Audio {
+		if isAudioPref(pref) {
+			if o, err := planner.Choose(opts, pref); err == nil {
+				return o.ID
+			}
+		}
+		for _, o := range opts {
+			if o.Kind == planner.Audio {
+				return o.ID
+			}
+		}
+		return ""
+	}
+	if isAudioPref(pref) {
+		pref = planner.Auto
+	}
+	if o, err := planner.Choose(opts, pref); err == nil {
+		return o.ID
+	}
+	return ""
+}
+
+// rememberPick keeps the choice for its tab.
+func (m *Model) rememberPick(id string) {
+	lk := m.result.Peek()
+	if lk == nil || id == "" {
+		return
+	}
+	if o, ok := planner.Find(lk.Options, id); ok {
+		if m.lastPick == nil {
+			m.lastPick = map[planner.Kind]string{}
+		}
+		m.lastPick[o.Kind] = id
+	}
 }
 
 // picked returns the option chosen for the video on screen.
@@ -612,6 +701,9 @@ func stateText(l i18n.Lang, j jobs.Job) string {
 	case jobs.NeedsAction:
 		if j.Duplicate {
 			return i18n.T(l, "job.duplicate")
+		}
+		if j.Silent {
+			return i18n.T(l, "job.silent")
 		}
 		if j.Err == apperr.NoFormat {
 			return i18n.Error(l, apperr.NoFormat)

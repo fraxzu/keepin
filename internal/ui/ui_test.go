@@ -117,6 +117,7 @@ func (f *fakeLooker) Thumbnail(ctx context.Context, m *platform.Media) ([]byte, 
 
 // fakeJobs is a job list the test sets, recording what the UI asks.
 type fakeJobs struct {
+	allowed  []int // jobs agreed to be saved without audio
 	mu       sync.Mutex
 	list     []jobs.Job
 	listener func([]jobs.Job)
@@ -177,9 +178,15 @@ func (f *fakeJobs) CancelGroup(group int)         {}
 func (f *fakeJobs) Retry(id int)                  { f.mu.Lock(); f.retried = append(f.retried, id); f.mu.Unlock() }
 func (f *fakeJobs) Confirm(id int)                {}
 func (f *fakeJobs) Choose(id int, o string) error { return nil }
-func (f *fakeJobs) Remove(id int)                 {}
-func (f *fakeJobs) SetMaxActive(n int)            {}
-func (f *fakeJobs) Running() bool                 { f.mu.Lock(); defer f.mu.Unlock(); return f.running }
+func (f *fakeJobs) AllowNoAudio(id int) error {
+	f.mu.Lock()
+	f.allowed = append(f.allowed, id)
+	f.mu.Unlock()
+	return nil
+}
+func (f *fakeJobs) Remove(id int)      {}
+func (f *fakeJobs) SetMaxActive(n int) {}
+func (f *fakeJobs) Running() bool      { f.mu.Lock(); defer f.mu.Unlock(); return f.running }
 
 type harness struct {
 	t      *testing.T
@@ -626,7 +633,7 @@ func TestSingleLinkByKeyboard(t *testing.T) {
 	h.until("result", func() bool { return h.tt.HasText("1920 × 1080") })
 	// The quality dropdown comes first, with the preference applied, and
 	// its Download right after it.
-	const want = "Unduh kualitas terpilih, MP4 · 1080p, 1920 × 1080, H.264"
+	const want = "Unduh MP4 · 1080p, 1920 × 1080, H.264"
 	for i := 0; i < 30 && !h.tt.Focused(want); i++ {
 		h.tt.Key(0, ui.KeyTab)
 	}
@@ -713,7 +720,7 @@ func TestDynamicQualityU22(t *testing.T) {
 	if !h.tt.HasText("3840 × 2160 · AV1 · 60 fps") || !h.tt.HasText("1280 × 720 · H.264 · 30 fps") {
 		t.Error("the rows lack the real dimensions, codec and frame rate")
 	}
-	if _, ok := h.tt.AccessNamed("Unduh kualitas terpilih, MP4 · 2160p (4K), 3840 × 2160, AV1"); !ok {
+	if _, ok := h.tt.AccessNamed("Unduh MP4 · 2160p (4K), 3840 × 2160, AV1"); !ok {
 		t.Error("the chosen quality's Download is not named by it")
 	}
 	h.shot("42-hasil-4k-terang")
@@ -812,10 +819,10 @@ func TestDynamicQualityU22English(t *testing.T) {
 			t.Errorf("%s: no button named %q", title, download)
 		}
 	}
-	find("https://youtu.be/uhd2160aaaa", "Sungai 4K", "MP4 · 2160p (4K)", "Download the chosen quality, MP4 · 2160p (4K), 3840 × 2160, AV1")
+	find("https://youtu.be/uhd2160aaaa", "Sungai 4K", "MP4 · 2160p (4K)", "Download MP4 · 2160p (4K), 3840 × 2160, AV1")
 	h.shot("44-hasil-4k-inggris")
 	find("https://youtu.be/hd720bbbbbb", "Kelas keramik", "MP4 · 720p", "Download MP4 · 720p, 1280 × 720, H.264")
-	find("https://www.youtube.com/shorts/short1080cc", "Pasar pagi", "MP4 · 1080p", "Download the chosen quality, MP4 · 1080p, 1080 × 1920, H.264")
+	find("https://www.youtube.com/shorts/short1080cc", "Pasar pagi", "MP4 · 1080p", "Download MP4 · 1080p, 1080 × 1920, H.264")
 	if h.tt.HasText("Highest") {
 		t.Error("Highest is shown")
 	}
@@ -870,4 +877,189 @@ func TestQueueShowsEachItemsQuality(t *testing.T) {
 		t.Errorf("%d texts show an MP4 quality, want 2: %v", n, h.tt.Texts())
 	}
 	h.shot("45-antrean-otomatis-terang")
+}
+
+// checkedFormat is the format row the radio group has on, by its name.
+func (h *harness) checkedFormat() string {
+	for _, a := range h.tt.AccessAll() {
+		if a.Role == ui.RoleRadio && a.Checked {
+			return a.Name
+		}
+	}
+	return ""
+}
+
+// TestTabsAndChoiceStayInStep is review P2-01 and the owner's one-button
+// design, both ways: the Audio tab chooses an audio format (never an MP4
+// on the main Download), Video gets its last choice back, each tab keeps
+// its own, the dropdown and the tabs follow each other, choosing never
+// downloads, and the one Download takes the choice of the tab shown.
+func TestTabsAndChoiceStayInStep(t *testing.T) {
+	h := newHarness(t, 960, 680, false, settings.Defaults())
+	const pick = "Kualitas untuk video ini"
+	h.search(bunnyURL)
+	h.until("result", func() bool { return h.tt.HasText("1920 × 1080") })
+	if v := h.pickValue(pick); v != "MP4 · 1080p" {
+		t.Fatalf("first choice %q", v)
+	}
+	if c := h.checkedFormat(); !strings.HasPrefix(c, "MP4 · 1080p,") {
+		t.Fatalf("checked row %q", c)
+	}
+	if !h.tt.HasText("1920 × 1080 · H.264 · 60 fps · 292 MB") {
+		t.Error("the choice's details are not beside Download")
+	}
+	// Video → Audio by the arrow: an audio format, and no transfer.
+	h.tt.Focus("Video")
+	h.tt.Key(0, ui.KeyRight)
+	h.until("audio tab", func() bool { return h.pickValue(pick) == "Audio · M4A" })
+	if !strings.HasPrefix(h.checkedFormat(), "Audio · M4A,") || len(h.jobs.added) != 0 {
+		t.Fatalf("Audio tab: row %q, queued %v", h.checkedFormat(), h.jobs.added)
+	}
+	if _, ok := h.tt.AccessNamed("Unduh MP4 · 1080p, 1920 × 1080, H.264"); ok {
+		t.Fatal("the main Download still offers the MP4 on the Audio tab")
+	}
+	// Choosing a row does not download.
+	if err := h.tt.Click("Audio · Opus"); err != nil {
+		t.Fatal(err)
+	}
+	h.until("opus chosen", func() bool { return h.pickValue(pick) == "Audio · Opus" })
+	if len(h.jobs.added) != 0 {
+		t.Fatalf("choosing a row queued %v", h.jobs.added)
+	}
+	// Audio → Video: the video choice comes back.
+	h.tt.Focus("Audio")
+	h.tt.Key(0, ui.KeyLeft)
+	h.until("video again", func() bool { return h.pickValue(pick) == "MP4 · 1080p" })
+	// Another video row, then Audio keeps Opus and Video keeps 720p.
+	if err := h.tt.Click("MP4 · 720p"); err != nil {
+		t.Fatal(err)
+	}
+	h.until("720p chosen", func() bool { return h.pickValue(pick) == "MP4 · 720p" })
+	h.tt.Focus("Video")
+	h.tt.Key(0, ui.KeyRight)
+	h.until("opus kept", func() bool { return h.pickValue(pick) == "Audio · Opus" })
+	h.tt.Focus("Audio")
+	h.tt.Key(0, ui.KeyLeft)
+	h.until("720p kept", func() bool { return h.pickValue(pick) == "MP4 · 720p" })
+	// The dropdown's audio entry shows the Audio tab.
+	if err := h.tt.Click(pick); err != nil {
+		t.Fatal(err)
+	}
+	h.tt.Frame()
+	if err := h.tt.Click("Audio · M4A"); err != nil {
+		t.Fatal(err)
+	}
+	h.until("tab follows the dropdown", func() bool { return strings.HasPrefix(h.checkedFormat(), "Audio · M4A,") })
+	// The one Download takes the choice of the tab shown.
+	if err := h.tt.Click("Unduh Audio · M4A, AAC"); err != nil {
+		t.Fatal(err)
+	}
+	h.until("queued", func() bool { return len(h.jobs.added) == 1 })
+	if h.jobs.added[0] != "a-m4a" {
+		t.Fatalf("Download queued %v", h.jobs.added)
+	}
+	if c := h.tt.Texts(); strings.Contains(strings.Join(c, "|"), "Tertinggi") {
+		t.Error("Tertinggi is shown")
+	}
+}
+
+// TestTabWithoutFormatTurnsDownloadOff: a tab with nothing to save leaves
+// Download off and says why, in both languages.
+func TestTabWithoutFormatTurnsDownloadOff(t *testing.T) {
+	for _, c := range []struct{ lang, why, download, edit string }{
+		{"id", "Media ini tidak punya format audio yang bisa disimpan.", "Unduh kualitas terpilih", "Tempel tautan"},
+		{"en", "This media has no audio format Keepin can save.", "Download the chosen quality", "Paste a link"},
+	} {
+		st := settings.Defaults()
+		st.Language = c.lang
+		h := newHarness(t, 960, 680, false, st)
+		h.looker.videos = map[string]fakeVideo{"videoonly11": {"Tanpa audio", planner.Options(&platform.Media{Streams: []platform.Stream{
+			{ID: "137", Container: "mp4", Width: 1920, Height: 1080, VideoCodec: "avc1.640028", Size: 18000},
+			{ID: "140", Container: "mp4", AudioCodec: "mp4a.40.5", Size: 100}, // HE-AAC: not offered
+		}})}}
+		h.tt.Focus(c.edit)
+		h.tt.Type("https://youtu.be/videoonly11")
+		h.tt.Key(0, ui.KeyEnter)
+		h.until("result", func() bool { return h.tt.HasText("Tanpa audio") })
+		h.tt.Focus("Video")
+		h.tt.Key(0, ui.KeyRight)
+		h.until("reason", func() bool { return h.tt.HasText(c.why) })
+		if a, ok := h.tt.AccessNamed(c.download); !ok || !a.Disabled {
+			t.Errorf("%s: Download %+v, %v; want off", c.lang, a, ok)
+		}
+	}
+}
+
+// silentRunner is the job engine of the consent test: the fake looker,
+// and runs that record their AllowNoAudio.
+type silentRunner struct {
+	*fakeLooker
+	mu    sync.Mutex
+	quiet []bool
+}
+
+func (r *silentRunner) Run(ctx context.Context, j engine.Job, cb func(engine.Progress)) (*engine.Result, error) {
+	r.mu.Lock()
+	r.quiet = append(r.quiet, j.AllowNoAudio)
+	r.mu.Unlock()
+	return &engine.Result{Path: filepath.Join(j.Dir, "Hening.mp4"), Size: 18000, Downloaded: 18000}, nil
+}
+
+// TestSilentConsentThroughUI is review P2-02 on screen, with the real job
+// manager: a source without sound says so before Download, waits in the
+// queue for "Save without audio" or Cancel, and runs with AllowNoAudio
+// only once agreed; Cancel transfers nothing.
+func TestSilentConsentThroughUI(t *testing.T) {
+	silent := planner.Options(&platform.Media{Streams: []platform.Stream{
+		{ID: "137", Container: "mp4", Width: 1920, Height: 1080, VideoCodec: "avc1.640028", Size: 18000}}})
+	for _, agree := range []bool{true, false} {
+		if err := RegisterFonts(); err != nil {
+			t.Fatal(err)
+		}
+		r := &silentRunner{fakeLooker: &fakeLooker{videos: map[string]fakeVideo{"hening11111": {"Hening", silent}}}}
+		mgr := jobs.New(r, 1)
+		d := Deps{Looker: r, Jobs: mgr, Initial: settings.Defaults(), DefaultDir: t.TempDir(), Settings: &settings.Store{}}
+		tt := ui.NewTesterWith(View(d, nil, nil), 960, 680, ui.TesterOptions{})
+		h := &harness{t: t, tt: tt, looker: r.fakeLooker}
+		h.search("https://youtu.be/hening11111")
+		h.until("result", func() bool { return tt.HasText("Hening") })
+		if !tt.HasText("Sumber ini tanpa suara. Setelah Unduh, setujui penyimpanan tanpa audio di antrean.") {
+			t.Error("the silent source is not said before Download")
+		}
+		if err := tt.Click("Unduh MP4 · 1080p, 1920 × 1080, H.264"); err != nil {
+			t.Fatal(err)
+		}
+		h.until("asks", func() bool { return tt.HasText("Sumber tanpa suara: simpan tanpa audio?") })
+		if agree {
+			h.shot("46-tanpa-suara-terang")
+		}
+		r.mu.Lock()
+		started := len(r.quiet)
+		r.mu.Unlock()
+		if started != 0 {
+			t.Fatal("a transfer started before consent")
+		}
+		if agree {
+			if err := tt.Click("Simpan tanpa audio"); err != nil {
+				t.Fatal(err)
+			}
+			h.until("done", func() bool { return len(mgr.Snapshot()) == 1 && mgr.Snapshot()[0].State == jobs.Done })
+		} else {
+			if err := tt.Click("Batal"); err != nil {
+				t.Fatal(err)
+			}
+			h.until("canceled", func() bool { return mgr.Snapshot()[0].State == jobs.Canceled })
+		}
+		r.mu.Lock()
+		got := append([]bool(nil), r.quiet...)
+		r.mu.Unlock()
+		if agree && (len(got) != 1 || !got[0]) {
+			t.Errorf("agreed: runs %v, want one with AllowNoAudio", got)
+		}
+		if !agree && len(got) != 0 {
+			t.Errorf("canceled: runs %v, want none", got)
+		}
+		mgr.Shutdown(context.Background())
+		tt.Close()
+	}
 }

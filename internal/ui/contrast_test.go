@@ -62,6 +62,13 @@ func TestContrast(t *testing.T) {
 		{"segment label on its track", colText, colNeutralBg, 4.5},
 		{"chosen segment edge on its track", colControlEdge, colNeutralBg, 3},
 		{"focus ring on segment track", colPrimary, colNeutralBg, 3},
+		// The chosen format row: its text, and its edge against the card
+		// and against its own tint.
+		{"text on the chosen row", colText, colChosenRow, 4.5},
+		{"muted text on the chosen row", colMuted, colChosenRow, 4.5},
+		{"chosen row edge on surface", colControlEdge, colSurface, 3},
+		{"chosen row edge on its tint", colControlEdge, colChosenRow, 3},
+		{"focus ring on the chosen row", colPrimary, colChosenRow, 3},
 	}
 	for _, c := range checks {
 		for i, theme := range []string{"light", "dark"} {

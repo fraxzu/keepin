@@ -8,6 +8,7 @@ import (
 
 	"keepin.my.id/desktop/internal/i18n"
 	"keepin.my.id/desktop/internal/jobs"
+	"keepin.my.id/desktop/internal/planner"
 	"keepin.my.id/desktop/internal/settings"
 )
 
@@ -48,6 +49,10 @@ func View(d Deps, onReady func(*App), onQuit func()) func() {
 				c.SetThemes(Theme(false), Theme(true))
 			}
 		})
+		// The choice follows the tab, and each tab keeps its last choice
+		// (review P2-01).
+		ui.Effect(func() { m.syncPick(m.tab.Get()) })
+		ui.Effect(func() { m.rememberPick(m.pick.Get()) })
 		// Keyboard (PRD 5.8). No shortcut works outside the window.
 		ui.Shortcut(ui.Cmd, ui.KeyL, m.focusInput)
 		ui.Shortcut(ui.Cmd, ui.KeyJ, func() { m.goTo(scrQueue) })
@@ -206,10 +211,16 @@ func queueSummary(m *Model, root ui.Element) {
 				return i18n.T(m.lang.Get(), "queue.see")
 			}, func() { m.goTo(scrQueue) }).Style(smallPill).KeyShortcuts(ui.Cmd, ui.KeyJ)
 		})
-		// The job to show: the first one working, else the latest finished
-		// or failed one.
+		// The job to show: the first one waiting on a decision, which stays
+		// in view (PRD 5.3; a silent source asks here, review P2-02), else
+		// the first one working, else the latest finished or failed one.
 		focus := ui.NewMemo(func() int {
 			js := m.jobs.Get()
+			for _, j := range js {
+				if j.State == jobs.NeedsAction {
+					return j.ID
+				}
+			}
 			for _, j := range js {
 				if j.State.Busy() {
 					return j.ID
@@ -305,20 +316,27 @@ func jobActions(m *Model, id int, get func() jobs.Job) {
 		button("secondary", nil, m.t("job.again"), func() { m.d.Jobs.Confirm(id) }).Style(smallPill)
 		button("ghost", nil, m.t("job.skip"), func() { m.d.Jobs.Cancel(id) }).Style(smallPill)
 	})
+	ui.Show(func() bool { return get().State == jobs.NeedsAction && get().Silent }, func() {
+		// The user's consent, for this job only (review P2-02).
+		button("secondary", iconCheck, m.t("job.allowsilent"), func() { _ = m.d.Jobs.AllowNoAudio(id) }).Style(smallPill).
+			Label(m.tf("job.allowsilent.of", name))
+	})
 	ui.Show(func() bool { return get().State == jobs.NeedsAction && len(get().Options) > 0 }, func() {
+		// The formats the video really offers, named as on the result.
 		choice := ui.NewSignal("")
-		ui.Select(choice, func() []string {
-			var labels []string
+		ui.SelectNamed(choice, func() []string {
+			var ids []string
 			for _, o := range get().Options {
-				labels = append(labels, o.Label())
+				ids = append(ids, o.ID)
 			}
-			return labels
+			return ids
+		}, func(optID string) string {
+			if o, ok := planner.Find(get().Options, optID); ok {
+				return optionName(m.lang.Get(), o)
+			}
+			return i18n.T(m.lang.Get(), "pick.none")
 		}).Label(m.t("job.pick")).OnChange(func() {
-			for _, o := range get().Options {
-				if o.Label() == choice.Peek() {
-					_ = m.d.Jobs.Choose(id, o.ID)
-				}
-			}
+			_ = m.d.Jobs.Choose(id, choice.Peek())
 		})
 	})
 	ui.Show(func() bool { st := get().State; return st == jobs.Failed || st == jobs.Canceled }, func() {
