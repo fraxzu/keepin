@@ -1,7 +1,7 @@
 # Third-party notices
 
 Keepin Desktop is licensed under `MIT OR GPL-3.0-only`. The components below
-are compiled into `Keepin.exe` (the desktop app, Phase 2) and, for the rows
+are compiled into `Keepin.exe` (the desktop app, Phases 2 and 3) and, for the rows
 marked "both", into `keepin-engine.exe` (the Phase 1 test tool). Each
 license is permissive and compatible with both of Keepin's licenses. The
 list follows `go version -m dist\Keepin.exe`.
@@ -17,15 +17,27 @@ list follows `go version -m dist\Keepin.exe`.
 | [golang.org/x/net](https://pkg.go.dev/golang.org/x/net) | v0.59.0 | BSD-3-Clause | Keepin.exe | Used by MyGo |
 | [golang.org/x/text](https://pkg.go.dev/golang.org/x/text) | v0.43.0 | BSD-3-Clause | Keepin.exe | Used by MyGo and go-text |
 | [Figtree](https://github.com/erikdkennedy/figtree) (Regular, Medium, SemiBold) | upstream `032dfa7f` | SIL OFL 1.1 | Keepin.exe | Keepin's typeface, embedded; also in `internal/ui/fonts/` |
+| [github.com/ProtonMail/go-crypto](https://github.com/ProtonMail/go-crypto) | v1.5.2 | BSD-3-Clause | Keepin.exe | Verifying yt-dlp's signed checksum list (OpenPGP), Phase 3 |
+| [github.com/cloudflare/circl](https://github.com/cloudflare/circl) | v1.6.3 | BSD-3-Clause | Keepin.exe | Cryptography used by go-crypto |
+| [golang.org/x/crypto](https://pkg.go.dev/golang.org/x/crypto) | v0.57.0 | BSD-3-Clause | Keepin.exe | Cryptography used by go-crypto |
 
 The icons in `internal/ui/icons.go` are Keepin's own.
 
 Test-only dependency, not linked into any executable:
 [github.com/go-test/deep](https://github.com/go-test/deep) v1.1.0 (MIT), used by mp4ff's tests.
 
-Keepin Desktop does not bundle yt-dlp, FFmpeg or Deno. From Phase 3 they are
-optional components that Keepin installs only with the user's permission,
-from their official releases, each under its own license.
+Keepin Desktop does not bundle yt-dlp, FFmpeg or Deno. They are optional
+components that Keepin downloads only with the user's permission, from the
+publishers' own releases, each under its own license, kept as published:
+
+| Component | Approved version | Publisher | License |
+| --- | --- | --- | --- |
+| [yt-dlp](https://github.com/yt-dlp/yt-dlp) | 2026.12.12, `yt-dlp.exe` | yt-dlp/yt-dlp | Unlicense (the executable bundles Python and libraries under their own licenses) |
+| [FFmpeg](https://ffmpeg.org/) | n9.1-7-gb19b76de55, win64 LGPL shared build | [FFmpeg-Builds (BtbN)](https://github.com/FFmpeg-Builds/FFmpeg-Builds), tag `autobuild-2026-11-30-12-45` | LGPL-3.0-or-later; its `LICENSE.txt` is installed beside `ffmpeg.exe` and its DLLs. See [FFmpeg's legal page](https://ffmpeg.org/legal.html). |
+| [Deno](https://github.com/denoland/deno) | 2.9.9, `deno-x86_64-pc-windows-msvc.zip` | denoland/deno | MIT |
+
+The public key of yt-dlp's release signatures, `internal/components/keys/yt-dlp.asc`,
+is the yt-dlp project's own (`public.key` in its repository).
 
 The YouTube client approach (asking YouTube's player API as the visionOS app)
 follows the documentation of [MixMusic](https://github.com/fzn0x/mixmusic)
@@ -59,7 +71,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Go standard library, golang.org/x/sys, golang.org/x/net and golang.org/x/text — BSD-3-Clause
+## Go standard library, golang.org/x/sys, golang.org/x/net, golang.org/x/text and golang.org/x/crypto — BSD-3-Clause
 
 ```
 Copyright 2009 The Go Authors.
@@ -440,4 +452,98 @@ the Go BSD-3-Clause license above.
    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
    See the License for the specific language governing permissions and
    limitations under the License.
+```
+
+## github.com/ProtonMail/go-crypto — BSD-3-Clause
+
+```
+Copyright (c) 2009 The Go Authors. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google Inc. nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+## github.com/cloudflare/circl — BSD-3-Clause
+
+```
+Copyright (c) 2019 Cloudflare. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Cloudflare nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+========================================================================
+
+Copyright (c) 2009 The Go Authors. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google Inc. nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```

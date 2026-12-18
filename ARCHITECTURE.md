@@ -20,13 +20,14 @@ run time. The comparison that preceded the decision is kept in
 │ UI (MyGo): internal/ui — screens, theme, Figtree, icons       │
 ├───────────────────────────────────────────────────────────────┤
 │ OS adapters (build constraints): internal/hostfs              │
-│   (storage, data folder, Explorer)                            │
-│   later: Windows API, processes, clipboard, notifications,    │
-│   background work, components, updates                        │
+│   (storage, data folder, Explorer), internal/hostexec         │
+│   (components in Job Objects)                                 │
+│   later: notifications, background work, updates              │
 ├───────────────────────────────────────────────────────────────┤
 │ Shared core (pure Go, identical on every OS)                  │
-│   engine · platform/youtube · planner · transfer              │
-│   media/mp4mux · media/mp4check · media/webm                  │
+│   engine · platform/youtube · platform/ytdlp · planner        │
+│   transfer · media/mp4mux · media/mp4check · media/mp4probe   │
+│   media/mp3check · media/webm · components · tool             │
 │   link · fsutil · apperr · platform                           │
 │   jobs (queue) · settings · i18n                              │
 │   later: queue and history persistence (Phase 4)              │
@@ -36,8 +37,11 @@ run time. The comparison that preceded the decision is kept in
 **Shared core.** Everything that decides what is downloaded and how it
 becomes a correct file: link recognition, metadata extraction, format
 selection, ranged downloads with retries and cancellation, native MP4
-muxing and checks, error codes, and the job pipeline. It imports only the
-Go standard library and mp4ff. Progress reaches the host through a
+muxing and checks, error codes, the job pipeline, and the optional
+components' approval, install and checks. It imports only the Go standard
+library, mp4ff and, for the OpenPGP signature of yt-dlp's checksums,
+ProtonMail's go-crypto. It never starts a process: it runs a component
+through `tool.Runner`, which the host supplies. Progress reaches the host through a
 callback, cancellation through `context.Context`, and storage through the
 `engine.Storage` interface. It knows no UI framework and no OS API.
 
@@ -47,7 +51,11 @@ constraints (`_windows.go`, `//go:build !windows`). Today that is
 space, the hidden job folder and the atomic move into the final name
 (`MoveFileEx`), Keepin's data folder (`%LOCALAPPDATA%\Keepin`), the
 settings file's replace, and showing a file in Explorer. It implements
-`engine.Storage` for desktops.
+`engine.Storage` for desktops. `internal/hostexec` is the desktop's
+`tool.Runner`: it starts a component's verified executable with separate
+arguments, no console and a minimal environment, created suspended and
+put in its own Job Object before it runs, so canceling a job, a tool
+leaving a process behind, or Keepin exiting ends the whole process tree.
 
 **Core state for the UI (Phase 2).** `internal/jobs` runs the queue: at
 most four jobs at once (two lookups), ordered snapshots throttled to
@@ -90,11 +98,11 @@ updates) that may serve as adapters where PRD rules allow.
 | Storage of results | `engine.Storage`, desktop `hostfs.Local` | Android: app folder or MediaStore adapter | 1 / 6 |
 | HTTP and DNS | `*http.Client` fields on `engine.Engine` and `youtube.Client` | host may pass its own dialer (Android DNS, proxies) | 1 / 6 |
 | Atomic JSON state | `settings.Store` with `Replace` from `hostfs` (Phase 2) | same pattern for queue and history | 2 / 4 |
-| External tools (yt-dlp, FFmpeg, Deno) | — | adapter that runs them under a Job Object; Android has none (see below) | 3 |
+| External tools (yt-dlp, FFmpeg, Deno) | `tool.Runner`, desktop `hostexec.Runner` (Job Objects); `components.Manager` approves, installs and leases them | Android has none (see below) | 3 |
 | Clipboard, Explorer, folder dialog | MyGo clipboard (`OnPaste`), `hostfs.Reveal`, `mygo.Dialog.Open` in `cmd/keepin` | — | 2 |
 | Notifications | — | UI host | 4 |
 | Background work | — | Android foreground service in the host | 6 |
-| Components and updates | — | desktop adapter; Android updates by APK | 3 / 5 |
+| Components and updates | `components.Manager` with the manifest embedded in Keepin.exe | signed online manifest (Phase 5); Android updates by APK | 3 / 5 |
 
 ## Portability checks
 
