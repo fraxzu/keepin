@@ -82,6 +82,9 @@ func optionSpoken(l i18n.Lang, o planner.Option) string {
 	if o.Kind == planner.Video {
 		return fmt.Sprintf("%s, %d × %d, %s", optionName(l, o), o.Width, o.Height, planner.CodecName(o.VideoCodec))
 	}
+	if o.Container == planner.MP3 {
+		return fmt.Sprintf("%s, %s", optionName(l, o), i18n.T(l, "format.mp3.note"))
+	}
 	return fmt.Sprintf("%s, %s", optionName(l, o), planner.CodecName(o.AudioCodec))
 }
 

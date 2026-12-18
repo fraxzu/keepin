@@ -351,6 +351,16 @@ func TestMP3SaysItNeedsFFmpeg(t *testing.T) {
 	h.tt.Click("Audio")
 	h.until("audio rows", func() bool { return h.tt.HasText("Audio · MP3") })
 	h.hasAll("Perlu FFmpeg", "Dikonversi di komputer ini")
+	// Its spoken name says what MP3 is here, not a codec repeated.
+	spoken := false
+	for _, a := range h.tt.AccessAll() {
+		if a.Role == ui.RoleRadio && strings.HasPrefix(a.Name, "Audio · MP3, Dikonversi di komputer ini") {
+			spoken = true
+		}
+	}
+	if !spoken {
+		t.Error("the MP3 row's spoken name lacks its conversion note")
+	}
 	h.shot("56-mp3-perlu-ffmpeg-terang")
 	comps.set(components.FFmpeg, func(s *components.Status) {
 		s.Phase = components.Ready
