@@ -123,8 +123,10 @@ func downloadScreen(m *Model, root ui.Element) {
 func inputGroup(m *Model, compact func() bool) {
 	group := ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Group().Label(m.t("input.group"))
 	group.Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Height(52), s.Radius(pillRadius), s.BorderWidth(1),
-			s.BorderColor(controlEdge), s.Background(s.Palette.Surface), s.PaddingLeft(18), s.PaddingRight(6),
+		// The buttons sit inset by the same 8 DIPs on every side, so the
+		// field's edge, also its 2-DIP focus outline, never touches them.
+		ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Radius(pillRadius), s.BorderWidth(1),
+			s.BorderColor(controlEdge), s.Background(s.Palette.Surface), s.PaddingLeft(20), s.PaddingRight(8),
 			s.Gap(8), s.Align(s.Center),
 			s.FocusWithin(s.BorderColor(s.Palette.Text), s.BorderWidth(2))).Children(func() {
 			// The link icon becomes the platform's name once recognized.
