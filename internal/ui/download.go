@@ -126,12 +126,16 @@ func downloadScreen(m *Model, root ui.Element) {
 func inputGroup(m *Model, compact func() bool) {
 	group := ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Group().Label(m.t("input.group"))
 	group.Children(func() {
-		// The buttons sit inset by the same 8 DIPs on every side, so the
-		// field's edge, also its 2-DIP focus outline, never touches them.
-		ui.Row().Style(s.Width(s.Fill), s.Height(56), s.Radius(pillRadius), s.BorderWidth(1),
-			s.BorderColor(controlEdge), s.Background(s.Palette.Surface), s.PaddingLeft(20), s.PaddingRight(8),
+		// The buttons sit inset by the same 10 DIPs on every side, room for
+		// a button's focus ring inside the field's edge. The field draws its
+		// 2-DIP focus outline only while its text has the focus: a focused
+		// button shows its own ring, never doubled by the field's, which
+		// made Search look stuck to the edge.
+		textFocus := ui.NewSignal(false)
+		ui.Row().Style(s.Width(s.Fill), s.Height(60), s.Radius(pillRadius), s.BorderWidth(1),
+			s.BorderColor(controlEdge), s.Background(s.Palette.Surface), s.PaddingLeft(22), s.PaddingRight(10),
 			s.Gap(8), s.Align(s.Center),
-			s.FocusWithin(s.BorderColor(s.Palette.Text), s.BorderWidth(2))).Children(func() {
+			s.When(textFocus.Get, s.Of(s.BorderColor(s.Palette.Text), s.BorderWidth(2)))).Children(func() {
 			// The link icon becomes the platform's name once recognized.
 			ui.Show(func() bool { return m.recognized() == "" }, func() {
 				ui.Icon(iconLink).Style(s.Width(18), s.Height(18), s.TextColor(s.Palette.TextMuted))
@@ -145,6 +149,7 @@ func inputGroup(m *Model, compact func() bool) {
 				OnChange(m.linkChanged).
 				Label(m.t("input.label")).
 				AutoFocus().
+				OnFocus(textFocus.Set).
 				Style(s.Grow(1), s.MinWidth(80), s.Height(s.Fill), s.FontSize(sizeBody), s.TextColor(s.Palette.Text),
 					s.PlaceholderColor(s.Palette.TextMuted))
 			m.hasInput = true
