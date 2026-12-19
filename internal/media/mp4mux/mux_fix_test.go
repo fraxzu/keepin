@@ -255,7 +255,7 @@ func TestCollectFragmentMissingOffsetInsideMoof(t *testing.T) {
 
 	// Strip data_offset flag and base_data_offset flag from the first fragment's traf[0].
 	traf := in.mp4.Segments[0].Fragments[0].Moof.Trafs[0]
-	traf.Tfhd.Flags &^= 0x000001 // base-data-offset-present
+	traf.Tfhd.Flags &^= 0x000001     // base-data-offset-present
 	traf.Truns[0].Flags &^= 0x000001 // data-offset-present
 	_, err = in.tracks(0)
 	if !errors.Is(err, ErrInput) {

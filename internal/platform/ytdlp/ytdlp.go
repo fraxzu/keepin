@@ -219,27 +219,27 @@ type thumb struct {
 }
 
 type format struct {
-	ID         string            `json:"format_id"`
-	URL        string            `json:"url"`
-	Protocol   string            `json:"protocol"`
-	Ext        string            `json:"ext"`
-	VCodec     *string           `json:"vcodec"`
-	ACodec     *string           `json:"acodec"`
-	Width      int               `json:"width"`
-	Height     int               `json:"height"`
-	FPS        float64           `json:"fps"`
-	Filesize   int64             `json:"filesize"`
-	Approx     float64           `json:"filesize_approx"`
+	ID                 string            `json:"format_id"`
+	URL                string            `json:"url"`
+	Protocol           string            `json:"protocol"`
+	Ext                string            `json:"ext"`
+	VCodec             *string           `json:"vcodec"`
+	ACodec             *string           `json:"acodec"`
+	Width              int               `json:"width"`
+	Height             int               `json:"height"`
+	FPS                float64           `json:"fps"`
+	Filesize           int64             `json:"filesize"`
+	Approx             float64           `json:"filesize_approx"`
 	TBR                float64           `json:"tbr"`
 	ABR                float64           `json:"abr"`
 	IsDrc              bool              `json:"is_drc"`
 	LanguagePreference int               `json:"language_preference"`
 	Note               string            `json:"format_note"`
-	Headers    map[string]string `json:"http_headers"`
-	Cookies    string            `json:"cookies"`
-	HasDRM     any               `json:"has_drm"`
-	AudioChans int               `json:"audio_channels"`
-	ASR        int               `json:"asr"`
+	Headers            map[string]string `json:"http_headers"`
+	Cookies            string            `json:"cookies"`
+	HasDRM             any               `json:"has_drm"`
+	AudioChans         int               `json:"audio_channels"`
+	ASR                int               `json:"asr"`
 }
 
 func (c *Client) parse(ctx context.Context, raw []byte, l link.Link) (*platform.Media, error) {
@@ -301,10 +301,10 @@ func (c *Client) parse(ctx context.Context, raw []byte, l link.Link) (*platform.
 		m.Thumbnails = []platform.Thumbnail{{URL: in.Thumbnail, Width: 1, Height: 1}}
 	}
 	var (
-		probe                                 []int
-		droppedProto, droppedDRM, droppedWM   int
-		droppedExt, droppedCodec, droppedTT   int
-		probeStats                            probeReport
+		probe                               []int
+		droppedProto, droppedDRM, droppedWM int
+		droppedExt, droppedCodec, droppedTT int
+		probeStats                          probeReport
 	)
 	for _, f := range in.Formats {
 		s, reason := stream(f, l.Platform, m.Duration)

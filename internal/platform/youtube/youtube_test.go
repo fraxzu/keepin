@@ -258,7 +258,7 @@ func TestFallbackWhenAdaptiveHDDroppedLeaving360p(t *testing.T) {
 					"formats": []any{map[string]any{
 						"itag": 18, "url": "https://rr1.googlevideo.com/videoplayback?itag=18",
 						"mimeType": `video/mp4; codecs="avc1.42001E, mp4a.40.2"`,
-						"width": 640, "height": 360, "bitrate": 500000,
+						"width":    640, "height": 360, "bitrate": 500000,
 					}},
 					"adaptiveFormats": []any{
 						tc.hd,
@@ -288,7 +288,7 @@ func TestFallbackWhenAllStandaloneAACDroppedWithAdaptiveHD(t *testing.T) {
 			"formats": []any{map[string]any{
 				"itag": 18, "url": "https://rr1.googlevideo.com/videoplayback?itag=18",
 				"mimeType": `video/mp4; codecs="avc1.42001E, mp4a.40.2"`,
-				"width": 640, "height": 360, "bitrate": 500000,
+				"width":    640, "height": 360, "bitrate": 500000,
 			}},
 			"adaptiveFormats": []any{
 				map[string]any{
@@ -380,7 +380,7 @@ func TestFallbackWhenOnlyVP9HDKeptAndH264HDDropped(t *testing.T) {
 			"formats": []any{map[string]any{
 				"itag": 18, "url": "https://rr1.googlevideo.com/videoplayback?itag=18",
 				"mimeType": `video/mp4; codecs="avc1.42001E, mp4a.40.2"`,
-				"width": 640, "height": 360, "bitrate": 500000,
+				"width":    640, "height": 360, "bitrate": 500000,
 			}},
 			"adaptiveFormats": []any{
 				// H.264 720p dropped by n-param challenge.
