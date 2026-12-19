@@ -3,15 +3,22 @@ package fsutil
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"time"
 )
 
 // ErrNewerFile marks a state file a newer Keepin wrote: it is not read,
 // and never written, cleaned or backed up over (PRD 10.2).
 var ErrNewerFile = errors.New("fsutil: written by a newer Keepin")
+
+// ErrUnreadableFile marks a state file that exists but could not be read
+// (held by another program, access refused): it is never written over.
+var ErrUnreadableFile = errors.New("fsutil: the file could not be read")
 
 // ErrDamagedFile marks a state file that cannot be read: it stays as it
 // is until the first save, which keeps a copy of it beside it as
@@ -32,6 +39,9 @@ type StateFile struct {
 	mu      sync.Mutex
 	newer   bool
 	damaged []byte // the unreadable content, kept on the first save
+	// unread is why a file that exists could not be read (held by another
+	// program, access refused): it is never written over this session.
+	unread error
 }
 
 // Load reads the file into v, which must decode schema-Schema content. A
@@ -40,19 +50,35 @@ type StateFile struct {
 func (f *StateFile) Load(v any) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	// A copy WriteAtomic made but never moved into place, left by a stop
-	// in between: the file itself is whole, old or new (PRD 10.2).
-	if leftovers, _ := filepath.Glob(filepath.Join(filepath.Dir(f.Path), "."+filepath.Base(f.Path)+"-*")); len(leftovers) > 0 {
-		for _, l := range leftovers {
-			os.Remove(l)
+	// Copies WriteAtomic made but never moved into place, of the file or
+	// of its .damaged copy, left by a stop in between: the files
+	// themselves are whole, old or new (PRD 10.2).
+	dir, base := filepath.Dir(f.Path), filepath.Base(f.Path)
+	if entries, err := os.ReadDir(dir); err == nil {
+		for _, e := range entries {
+			n := e.Name()
+			if !e.IsDir() && (strings.HasPrefix(n, "."+base+"-") || strings.HasPrefix(n, "."+base+".damaged-")) {
+				os.Remove(filepath.Join(dir, n))
+			}
 		}
 	}
-	raw, err := os.ReadFile(f.Path)
+	var raw []byte
+	var err error
+	for try := 0; ; try++ {
+		raw, err = os.ReadFile(f.Path)
+		if err == nil || errors.Is(err, fs.ErrNotExist) || try == 2 {
+			break
+		}
+		time.Sleep(200 * time.Millisecond) // a scanner or backup may hold it a moment
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
-		return err
+		// It exists and could not be read: what it holds is unknown, so
+		// it is never written over (review of Phase 4).
+		f.unread = fmt.Errorf("%w: %v", ErrUnreadableFile, err)
+		return f.unread
 	}
 	schema, err := SchemaOf(raw)
 	switch {
@@ -82,6 +108,9 @@ func (f *StateFile) Save(v any) error {
 	if f.newer {
 		return ErrNewerFile
 	}
+	if f.unread != nil {
+		return f.unread
+	}
 	if f.damaged != nil {
 		if err := WriteAtomic(f.Path+".damaged", f.damaged, f.Replace); err != nil {
 			return err
@@ -98,6 +127,9 @@ func (f *StateFile) Remove() error {
 	defer f.mu.Unlock()
 	if f.newer {
 		return ErrNewerFile
+	}
+	if f.unread != nil {
+		return f.unread
 	}
 	f.damaged = nil
 	os.Remove(f.Path + ".damaged")

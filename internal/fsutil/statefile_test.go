@@ -41,3 +41,47 @@ func TestStateFileSurvivesAStopWhileSaving(t *testing.T) {
 		t.Fatalf("after a failed move: %+v %v", d, err)
 	}
 }
+
+// A file that exists but cannot be read is never written over: its
+// content is unknown (review of Phase 4: a scanner holding queue.json
+// made the first save wipe the queue).
+func TestUnreadableStateFileIsNeverWritten(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "queue.json")
+	os.Mkdir(p, 0o755) // reading it fails, and not as "missing"
+	f := &StateFile{Path: p, Schema: 1}
+	var d doc
+	if err := f.Load(&d); err == nil {
+		t.Fatal("an unreadable file loaded")
+	}
+	if err := f.Save(doc{1, "new"}); err == nil {
+		t.Error("saved over a file that could not be read")
+	}
+	if err := f.Remove(); err == nil {
+		t.Error("removed a file that could not be read")
+	}
+	if st, err := os.Stat(p); err != nil || !st.IsDir() {
+		t.Error("the unreadable file was replaced")
+	}
+}
+
+// A profile path with glob characters still has its own leftovers
+// cleaned, and only those.
+func TestLeftoversInAPathWithBrackets(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "John[1]")
+	os.Mkdir(dir, 0o755)
+	p := filepath.Join(dir, "history.json")
+	for _, n := range []string{".history.json-1", ".history.json.damaged-2", ".queue.json-3"} {
+		os.WriteFile(filepath.Join(dir, n), []byte("x"), 0o644)
+	}
+	var d doc
+	(&StateFile{Path: p, Schema: 1}).Load(&d)
+	left, _ := os.ReadDir(dir)
+	if len(left) != 1 || left[0].Name() != ".queue.json-3" {
+		var names []string
+		for _, e := range left {
+			names = append(names, e.Name())
+		}
+		t.Errorf("left: %v", names)
+	}
+}
