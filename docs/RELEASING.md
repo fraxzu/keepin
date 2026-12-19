@@ -56,8 +56,13 @@ Mulai dari checkout yang bersih. Hash build bergantung pada commit dan status
   -UpdateURL https://github.com/<pemilik>/keepin-releases/releases/latest/download/manifest.json `
   -UpdateKeys "<publik-utama>,<publik-cadangan>"
 
-# 2. Installer per pengguna (Inno Setup 6.3 atau lebih baru, gratis): dist\Keepin-Setup-0.5.0.exe
+# 2. Installer per pengguna (Inno Setup 6.3 atau lebih baru, gratis; diuji
+#    dengan 6.7.4 dari jrsoftware.org): dist\Keepin-Setup-0.5.0.exe
 ISCC.exe /DAppVersion=0.5.0 /DFileVersion=0.5.0.0 installer\keepin.iss
+
+# 2b. ZIP portable: Keepin.exe beserta lisensi dan pemberitahuan pihak ketiga.
+Compress-Archive -Path dist\Keepin.exe, LICENSE-MIT, LICENSE-GPL, THIRD_PARTY_NOTICES.md `
+  -DestinationPath dist\Keepin-0.5.0-portable.zip -CompressionLevel Optimal
 
 # 3. Manifes bertanda tangan, dari ukuran dan SHA-256 Keepin.exe.
 #    Alat menanyakan versi build itu (-keepin-probe) dan memeriksa hasilnya
@@ -73,8 +78,9 @@ ISCC.exe /DAppVersion=0.5.0 /DFileVersion=0.5.0.0 installer\keepin.iss
   -keys "<publik-utama>,<publik-cadangan>" -app dist\Keepin.exe
 ```
 
-Lalu buat rilis `v0.5.0` di repositori rilis. Unggah `Keepin.exe` dan
-`Keepin-Setup-0.5.0.exe` lebih dulu, `manifest.json` paling akhir, lalu tandai
+Lalu buat rilis `v0.5.0` di repositori rilis. Unggah `Keepin.exe`,
+`Keepin-Setup-0.5.0.exe`, ZIP portable dan `SHA256SUMS` lebih dulu,
+`manifest.json` paling akhir, lalu tandai
 rilis sebagai *latest*. Cantumkan versi, ukuran, SHA-256, platform (Windows 10/11
 x64), lokasi data (`%LOCALAPPDATA%\Keepin`) dan komponen opsional (yt-dlp,
 FFmpeg, Deno) di halaman rilis (PRD 9.4).
@@ -130,3 +136,20 @@ Penandatanganan kode bersifat opsional dan mati secara bawaan:
 SignPath Foundation menyediakan sertifikat gratis hanya untuk proyek
 open-source dengan repositori publik dan build CI. Selama kode Keepin PRIVATE,
 jalur itu belum memenuhi syarat.
+
+## 6. Installer dan uninstall
+
+- Installer per pengguna, tanpa hak administrator, ke
+  `%LOCALAPPDATA%\Programs\Keepin`. Data tetap di `%LOCALAPPDATA%\Keepin`.
+- Bila Keepin sedang terbuka, setup menutupnya seperti pengguna menutup
+  jendela (antrean tersimpan), lalu menunggu prosesnya berakhir. Bila
+  Keepin bertanya karena ada unduhan berjalan, setup berhenti dengan pesan.
+  Restart Manager tidak dipakai karena aplikasi MyGo tidak menjawabnya.
+- Uninstall mempertahankan data secara bawaan. Bila pengguna memilih
+  **Yes** pada pertanyaan data (bawaan **No**), `Keepin.exe
+  -keepin-remove-data` menghapus hanya berkas yang dikelola Keepin. Berkas
+  lain, termasuk media di dalam folder profil, tetap ada. Uninstall senyap
+  tidak menghapus data kecuali diberi `/KeepinRemoveData=yes`.
+  `/KeepinData=<folder>` mengarahkan ke profil lain untuk pengujian.
+- Uninstall meminta Keepin ditutup dulu. Uninstall senyap berhenti bila
+  Keepin masih berjalan.
