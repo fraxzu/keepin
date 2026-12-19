@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"net/http"
@@ -73,7 +74,7 @@ func TestNoChannelNoNetwork(t *testing.T) {
 	if _, err := c.Check(context.Background()); !errors.Is(err, ErrOff) {
 		t.Errorf("check: %v", err)
 	}
-	if _, err := c.Download(context.Background()); !errors.Is(err, ErrOff) {
+	if _, err := c.Download(context.Background(), nil); !errors.Is(err, ErrOff) {
 		t.Errorf("download: %v", err)
 	}
 }
@@ -92,7 +93,7 @@ func TestCheckDownloadAndRemember(t *testing.T) {
 	if c.Due() {
 		t.Error("due again right after a check")
 	}
-	path, err := c.Download(context.Background())
+	path, err := c.Download(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +105,7 @@ func TestCheckDownloadAndRemember(t *testing.T) {
 	if st := again.State(); st.Last.Version != 7 || st.Available == nil || st.Ready == "" {
 		t.Fatalf("state after restart: %+v", st)
 	}
-	if p, err := again.Download(context.Background()); err != nil || p != path || h.served != 1 {
+	if p, err := again.Download(context.Background(), nil); err != nil || p != path || h.served != 1 {
 		t.Errorf("second download: %s %v, served %d", p, err, h.served)
 	}
 }
@@ -137,13 +138,13 @@ func TestRefusedOrBrokenDownloadsLeaveNothing(t *testing.T) {
 	h.mu.Lock()
 	h.app = []byte("Keepin 0.5.0 with a byte more")
 	h.mu.Unlock()
-	if _, err := c.Download(context.Background()); !errors.Is(err, ErrArtifact) {
+	if _, err := c.Download(context.Background(), nil); !errors.Is(err, ErrArtifact) {
 		t.Fatalf("err = %v", err)
 	}
 	h.mu.Lock()
 	h.app = []byte("Keepin 0.5.X")
 	h.mu.Unlock()
-	if _, err := c.Download(context.Background()); !errors.Is(err, ErrArtifact) {
+	if _, err := c.Download(context.Background(), nil); !errors.Is(err, ErrArtifact) {
 		t.Fatalf("err = %v", err)
 	}
 	entries, _ := os.ReadDir(dir)
@@ -214,7 +215,7 @@ func TestNewReleaseMakesTheDownloadStale(t *testing.T) {
 	h.publish(t, s, 7, "0.5.0", []byte("Keepin 0.5.0"))
 	c := checker(t, h, s, dir)
 	c.Check(context.Background())
-	if _, err := c.Download(context.Background()); err != nil {
+	if _, err := c.Download(context.Background(), nil); err != nil {
 		t.Fatal(err)
 	}
 	h.publish(t, s, 8, "0.6.0", []byte("Keepin 0.6.0"))
@@ -224,8 +225,96 @@ func TestNewReleaseMakesTheDownloadStale(t *testing.T) {
 	if st := c.State(); st.Ready != "" {
 		t.Errorf("0.5.0's download shown as ready for 0.6.0: %+v", st)
 	}
-	p, err := c.Download(context.Background())
+	p, err := c.Download(context.Background(), nil)
 	if b, _ := os.ReadFile(p); err != nil || string(b) != "Keepin 0.6.0" {
 		t.Errorf("%q %v", b, err)
+	}
+}
+
+// A build's keys and threshold: any doubt turns updates off rather than
+// weakening the check (review of Phase 5 groundwork).
+func TestParseKeys(t *testing.T) {
+	a, b := newSigner(t), newSigner(t)
+	ka, kb := b64(a.pub), b64(b.pub)
+	if k, err := ParseKeys(ka+","+kb, "2"); err != nil || k.Threshold != 2 || len(k.Public) != 2 {
+		t.Fatalf("%+v %v", k, err)
+	}
+	if k, err := ParseKeys(ka, ""); err != nil || k.Threshold != 1 {
+		t.Fatalf("default threshold: %+v %v", k, err)
+	}
+	for _, tc := range []struct{ keys, th string }{
+		{ka, "2 "}, {ka, " 2"}, {ka, "0"}, {ka, "-1"}, {ka, "two"}, {ka, "2"}, {ka + ",AAAA", "1"}, {"", "1"}, {ka + ", " + kb, "1"},
+	} {
+		if k, err := ParseKeys(tc.keys, tc.th); err == nil {
+			t.Errorf("keys %q threshold %q taken: %+v", tc.keys, tc.th, k)
+		}
+	}
+}
+
+func b64(pub []byte) string { return base64.StdEncoding.EncodeToString(pub) }
+
+// The last valid manifest is kept: with update.json damaged, an older
+// manifest is still refused (PRD 9.4).
+func TestKeptManifestStaysTheFloor(t *testing.T) {
+	h, s, dir := newHost(t), newSigner(t), t.TempDir()
+	h.publish(t, s, 7, "0.5.0", []byte("Keepin 0.5.0"))
+	if _, err := checker(t, h, s, dir).Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "update.json"), []byte("{damaged"), 0o644)
+	h.publish(t, s, 5, "0.6.0", []byte("an older manifest"))
+	if _, err := checker(t, h, s, dir).Check(context.Background()); !errors.Is(err, ErrRollback) {
+		t.Errorf("after update.json was damaged: %v", err)
+	}
+}
+
+// Downloads report progress, and an older download goes once a newer
+// release is found.
+func TestProgressAndStaleDownloads(t *testing.T) {
+	h, s, dir := newHost(t), newSigner(t), t.TempDir()
+	h.publish(t, s, 7, "0.5.0", []byte("Keepin 0.5.0"))
+	c := checker(t, h, s, dir)
+	c.Check(context.Background())
+	var last, total int64
+	old, err := c.Download(context.Background(), func(d, tt int64) { last, total = d, tt })
+	if err != nil || last != total || total != int64(len("Keepin 0.5.0")) {
+		t.Fatalf("progress %d of %d: %v", last, total, err)
+	}
+	os.WriteFile(filepath.Join(dir, "Keepin-0123456789abcdef.exe.part"), []byte("left"), 0o644)
+	h.publish(t, s, 8, "0.6.0", []byte("Keepin 0.6.0"))
+	c.Check(context.Background())
+	if _, err := os.Stat(old); err == nil {
+		t.Error("the older download stayed")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "Keepin-0123456789abcdef.exe.part")); err == nil {
+		t.Error("a part left by a stop stayed")
+	}
+}
+
+// A failed check is tried again after an hour, not at every start, nor
+// only a day later.
+func TestFailedCheckRetriesWithinTheDay(t *testing.T) {
+	h, s, dir := newHost(t), newSigner(t), t.TempDir()
+	clock := now
+	c := New(Config{URL: h.srv.URL + "/nothing.json", Keys: Keys{Public: map[string]ed25519.PublicKey{KeyID(s.pub): s.pub}, Threshold: 1},
+		Channel: "stable", Running: "0.4.0", Dir: dir, HTTP: h.srv.Client(), Now: func() time.Time { return clock }})
+	if _, err := c.Check(context.Background()); err == nil {
+		t.Fatal("a missing manifest was taken")
+	}
+	if st := c.State(); st.Failure != "offline" || c.Due() {
+		t.Errorf("%+v due=%v", st, c.Due())
+	}
+	clock = now.Add(retryAfter + time.Minute)
+	if !c.Due() {
+		t.Error("not tried again after an hour")
+	}
+}
+
+// Only HTTPS manifest addresses turn the channel on.
+func TestChannelNeedsHTTPS(t *testing.T) {
+	s := newSigner(t)
+	c := New(Config{URL: "http://example.invalid/manifest.json", Keys: Keys{Public: map[string]ed25519.PublicKey{KeyID(s.pub): s.pub}, Threshold: 1}, Dir: t.TempDir()})
+	if c.On() {
+		t.Error("a plain HTTP channel is on")
 	}
 }

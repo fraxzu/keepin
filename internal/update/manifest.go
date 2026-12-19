@@ -190,9 +190,15 @@ func (a Artifact) valid() error {
 	return nil
 }
 
-// strictUnmarshal decodes one JSON value with no unknown members and
-// nothing after it.
+// strictUnmarshal decodes one JSON value with no unknown members, no
+// member named twice in any letter case, and nothing after it. Go matches
+// member names ignoring case, the last one winning: two names a reader
+// could take for one, of which a tool that reads the first would show
+// another address, are refused (review of Phase 5 groundwork).
 func strictUnmarshal(b []byte, v any) error {
+	if err := uniqueNames(b); err != nil {
+		return err
+	}
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
 	if err := d.Decode(v); err != nil {
@@ -202,6 +208,49 @@ func strictUnmarshal(b []byte, v any) error {
 		return errors.New("data after the value")
 	}
 	return nil
+}
+
+// uniqueNames refuses an object, at any depth, with two members whose
+// names are equal ignoring case.
+func uniqueNames(b []byte) error {
+	d := json.NewDecoder(bytes.NewReader(b))
+	var walk func() error
+	walk = func() error {
+		tok, err := d.Token()
+		if err != nil {
+			return err
+		}
+		switch tok {
+		case json.Delim('{'):
+			seen := map[string]bool{}
+			for d.More() {
+				k, err := d.Token()
+				if err != nil {
+					return err
+				}
+				name := strings.ToLower(k.(string))
+				if seen[name] {
+					return fmt.Errorf("member %q named twice", k)
+				}
+				seen[name] = true
+				if err := walk(); err != nil {
+					return err
+				}
+			}
+			_, err = d.Token()
+			return err
+		case json.Delim('['):
+			for d.More() {
+				if err := walk(); err != nil {
+					return err
+				}
+			}
+			_, err = d.Token()
+			return err
+		}
+		return nil
+	}
+	return walk()
 }
 
 // VerifyArtifact reads r to its end and checks it against a: its exact
@@ -247,17 +296,18 @@ func CompareVersions(a, b string) (int, error) {
 	}
 	for i := 0; i < len(pa.pre) && i < len(pb.pre); i++ {
 		x, y := pa.pre[i], pb.pre[i]
-		nx, ex := strconv.ParseUint(x, 10, 64)
-		ny, ey := strconv.ParseUint(y, 10, 64)
+		nx, ny := numeric(x), numeric(y)
 		switch {
-		case ex == nil && ey == nil && nx != ny:
-			if nx < ny {
-				return -1, nil
+		case nx && ny && x != y:
+			// Digits of any length, with no leading zero: the longer is
+			// the larger, else they compare as text.
+			if len(x) != len(y) {
+				return sign(int64(len(x) - len(y))), nil
 			}
-			return 1, nil
-		case ex == nil && ey != nil:
+			return sign(int64(strings.Compare(x, y))), nil
+		case nx && !ny:
 			return -1, nil // numeric identifiers sort first
-		case ex != nil && ey == nil:
+		case !nx && ny:
 			return 1, nil
 		case x != y:
 			return sign(int64(strings.Compare(x, y))), nil
@@ -273,7 +323,10 @@ type version struct {
 
 func parseVersion(s string) (version, error) {
 	var v version
-	s, _, _ = strings.Cut(s, "+")
+	s, build, hasBuild := strings.Cut(s, "+")
+	if hasBuild && (build == "" || strings.Contains(build, "..") || strings.HasPrefix(build, ".") || strings.HasSuffix(build, ".")) {
+		return v, errors.New("empty build metadata")
+	}
 	s, pre, hasPre := strings.Cut(s, "-")
 	parts := strings.Split(s, ".")
 	if len(parts) != 3 {
@@ -292,12 +345,47 @@ func parseVersion(s string) (version, error) {
 		}
 		v.pre = strings.Split(pre, ".")
 		for _, id := range v.pre {
-			if id == "" || strings.Trim(id, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-") != "" {
+			if id == "" || strings.Trim(id, "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-") != "" ||
+				numeric(id) && len(id) > 1 && id[0] == '0' {
 				return v, fmt.Errorf("pre-release %q", pre)
 			}
 		}
 	}
 	return v, nil
+}
+
+// numeric reports a pre-release identifier of digits only.
+func numeric(id string) bool { return id != "" && strings.Trim(id, "0123456789") == "" }
+
+// ParseKeys reads a build's update keys (standard base64 Ed25519 public
+// keys, separated by commas) and threshold. Any doubt turns updates off:
+// a key that does not read, a threshold that is not a plain number, or
+// one above the keys given returns an error and no keys, never a
+// weaker check (review of Phase 5 groundwork). An empty threshold is 1.
+func ParseKeys(keys, threshold string) (Keys, error) {
+	k := Keys{Public: map[string]ed25519.PublicKey{}, Threshold: 1}
+	if strings.TrimSpace(keys) == "" {
+		return Keys{}, errors.New("update: no keys")
+	}
+	if threshold != "" {
+		n, err := strconv.Atoi(threshold)
+		if err != nil || n < 1 {
+			return Keys{}, fmt.Errorf("update: threshold %q", threshold)
+		}
+		k.Threshold = n
+	}
+	for _, raw := range strings.Split(keys, ",") {
+		b, err := base64.StdEncoding.DecodeString(raw)
+		if err != nil || len(b) != ed25519.PublicKeySize {
+			return Keys{}, fmt.Errorf("update: key %q does not read", raw)
+		}
+		pub := ed25519.PublicKey(b)
+		k.Public[KeyID(pub)] = pub
+	}
+	if k.Threshold > len(k.Public) {
+		return Keys{}, fmt.Errorf("update: threshold %d above %d keys", k.Threshold, len(k.Public))
+	}
+	return k, nil
 }
 
 func sign(n int64) int {

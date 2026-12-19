@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,6 +22,9 @@ const Every = 24 * time.Hour
 
 // maxManifest bounds a manifest download.
 const maxManifest = 64 << 10
+
+// retryAfter is how soon a failed check is tried again.
+const retryAfter = time.Hour
 
 // ErrOff marks a Keepin built without an update channel: no address or
 // no keys. Nothing is fetched.
@@ -43,9 +48,13 @@ type Config struct {
 // State is update.json: the last manifest taken, when it was checked, and
 // a verified download waiting to be applied.
 type State struct {
-	SchemaVersion int       `json:"schemaVersion"`
-	Last          Last      `json:"last"`
-	CheckedAt     time.Time `json:"checkedAt,omitempty"`
+	SchemaVersion int  `json:"schemaVersion"`
+	Last          Last `json:"last"`
+	// CheckedAt is the last check that succeeded; FailedAt and Failure the
+	// last that did not, when it came after ("offline", "refused").
+	CheckedAt time.Time `json:"checkedAt,omitempty"`
+	FailedAt  time.Time `json:"failedAt,omitempty"`
+	Failure   string    `json:"failure,omitempty"`
 	// Available is the newer app the last manifest offered, if any.
 	Available *Artifact `json:"available,omitempty"`
 	// Ready names the verified download of Available, in Dir.
@@ -68,7 +77,14 @@ type Checker struct {
 // from nothing; a newer one is never written.
 func New(cfg Config) *Checker {
 	if cfg.HTTP == nil {
-		cfg.HTTP = &http.Client{Timeout: 30 * time.Second}
+		// No overall timeout: it would cut a download of any real size.
+		// Each step is bounded; the caller's context bounds the whole.
+		cfg.HTTP = &http.Client{Transport: &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			TLSHandshakeTimeout:   15 * time.Second,
+			ResponseHeaderTimeout: 30 * time.Second,
+			IdleConnTimeout:       90 * time.Second,
+		}}
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -79,16 +95,30 @@ func New(cfg Config) *Checker {
 		if c.file.Load(&st) == nil {
 			c.st = st
 		}
+		// What was read from disk is checked again: a download offered
+		// must still be well formed.
+		if c.st.Available != nil && c.st.Available.valid() != nil {
+			c.st.Available, c.st.Ready = nil, ""
+		}
+		// The last valid manifest kept stays the floor of what is taken,
+		// should update.json be lost or damaged (PRD 9.4).
+		if v := c.keptVersion(); v > c.st.Last.Version {
+			c.st.Last.Version = v
+		}
 	}
 	return c
 }
 
-// On reports whether this build has an update channel.
+// On reports whether this build has an update channel: an HTTPS address
+// and keys.
 func (c *Checker) On() bool {
-	return c.cfg.URL != "" && len(c.cfg.Keys.Public) > 0 && c.cfg.Keys.Threshold > 0 && c.cfg.Dir != ""
+	u, err := url.Parse(c.cfg.URL)
+	return err == nil && u.Scheme == "https" && u.Host != "" &&
+		len(c.cfg.Keys.Public) > 0 && c.cfg.Keys.Threshold > 0 && c.cfg.Dir != ""
 }
 
-// State returns what is known now.
+// State returns what is known now. A release not newer than the running
+// one is never offered (PRD 9.4), whatever an earlier check kept.
 func (c *Checker) State() State {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -96,15 +126,50 @@ func (c *Checker) State() State {
 	if st.Available != nil {
 		a := *st.Available
 		st.Available = &a
+		if !c.newer(a) {
+			st.Available, st.Ready = nil, ""
+		}
 	}
 	return st
 }
 
-// Due reports whether a check is due: none yet, or the last a day ago.
+// newer reports whether a is newer than the running app.
+func (c *Checker) newer(a Artifact) bool {
+	cmp, err := CompareVersions(a.Version, c.cfg.Running)
+	return err == nil && cmp > 0
+}
+
+// Due reports whether a check is due: none yet, the last a day ago, and
+// no failed one within the hour.
 func (c *Checker) Due() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.st.CheckedAt.IsZero() || c.cfg.Now().Sub(c.st.CheckedAt) >= Every
+	now := c.cfg.Now()
+	if !c.st.FailedAt.IsZero() && c.st.FailedAt.After(c.st.CheckedAt) && now.Sub(c.st.FailedAt) < retryAfter {
+		return false
+	}
+	return c.st.CheckedAt.IsZero() || now.Sub(c.st.CheckedAt) >= Every
+}
+
+// manifestCopy is the last valid manifest kept, in Dir.
+func (c *Checker) manifestCopy() string { return filepath.Join(c.cfg.Dir, "manifest.json") }
+
+// keptVersion is the version of the manifest copy, if its signatures
+// still hold; its expiry does not matter for a floor.
+func (c *Checker) keptVersion() int64 {
+	raw, err := os.ReadFile(c.manifestCopy())
+	if err != nil {
+		return 0
+	}
+	var env Envelope
+	if strictUnmarshal(raw, &env) != nil || checkSignatures(env, c.cfg.Keys) != nil {
+		return 0
+	}
+	var m Manifest
+	if strictUnmarshal(env.Signed, &m) != nil {
+		return 0
+	}
+	return m.Version
 }
 
 // Check fetches the manifest and verifies it. It returns the newer app it
@@ -129,26 +194,50 @@ func (c *Checker) Check(ctx context.Context) (*Artifact, error) {
 	defer c.mu.Unlock()
 	next := c.st
 	next.SchemaVersion = 1
-	next.CheckedAt = c.cfg.Now().UTC()
-	if err == nil {
-		next.Last = Last{Version: m.Version}
-		if newer {
-			if next.Available == nil || *next.Available != m.App {
-				next.Ready = "" // another release: an earlier download is not it
-			}
-			a := m.App
-			next.Available = &a
-		} else {
+	if err != nil {
+		// Not taken: never "up to date" for it. A manifest that offers an
+		// older app also withdraws any offer kept.
+		next.FailedAt, next.Failure = c.cfg.Now().UTC(), "offline"
+		if errors.Is(err, ErrSignature) || errors.Is(err, ErrExpired) || errors.Is(err, ErrRollback) ||
+			errors.Is(err, ErrDowngrade) || errors.Is(err, ErrFormat) || errors.Is(err, ErrChannel) ||
+			errors.Is(err, ErrNewer) || errors.Is(err, ErrUnsafeAddr) {
+			next.Failure = "refused"
+		}
+		if errors.Is(err, ErrDowngrade) {
 			next.Available, next.Ready = nil, ""
 		}
-	}
-	if serr := c.saveLocked(next); serr != nil && err == nil {
-		err = serr
-	}
-	if err != nil {
+		c.saveLocked(next)
 		return nil, err
 	}
+	next.CheckedAt, next.FailedAt, next.Failure = c.cfg.Now().UTC(), time.Time{}, ""
+	next.Last = Last{Version: m.Version}
+	if newer {
+		if next.Available == nil || *next.Available != m.App {
+			next.Ready = "" // another release: an earlier download is not it
+		}
+		a := m.App
+		next.Available = &a
+	} else {
+		next.Available, next.Ready = nil, ""
+	}
+	if err := c.saveLocked(next); err != nil {
+		return nil, err
+	}
+	// The last valid manifest, kept for the floor it sets.
+	_ = fsutil.WriteAtomic(c.manifestCopy(), raw, c.cfg.Replace)
+	c.removeStaleLocked()
 	return next.Available, nil
+}
+
+// removeStaleLocked removes downloads other than the one ready.
+func (c *Checker) removeStaleLocked() {
+	entries, _ := os.ReadDir(c.cfg.Dir)
+	for _, e := range entries {
+		n := e.Name()
+		if (strings.HasPrefix(n, "Keepin-") && (strings.HasSuffix(n, ".exe") || strings.HasSuffix(n, ".exe.part"))) && n != c.st.Ready {
+			os.Remove(filepath.Join(c.cfg.Dir, n))
+		}
+	}
 }
 
 func (c *Checker) fetch(ctx context.Context) ([]byte, error) {
@@ -191,19 +280,23 @@ func (c *Checker) client() *http.Client {
 }
 
 // Download fetches the available app into Dir and verifies it: its exact
-// size and SHA-256. It returns the verified file's path. A download that
-// fails or does not match leaves nothing behind.
-func (c *Checker) Download(ctx context.Context) (string, error) {
+// size and SHA-256. progress, when set, hears the bytes received of the
+// size. It returns the verified file's path. A download that fails or
+// does not match leaves nothing behind.
+func (c *Checker) Download(ctx context.Context, progress func(done, total int64)) (string, error) {
 	if !c.On() {
 		return "", ErrOff
 	}
 	c.busy.Lock()
 	defer c.busy.Unlock()
-	st := c.State()
+	st := c.State() // an older or current app is not offered here
 	if st.Available == nil {
-		return "", errors.New("update: nothing to download")
+		return "", errors.New("update: nothing newer to download")
 	}
 	a := *st.Available
+	if err := a.valid(); err != nil {
+		return "", err
+	}
 	name := "Keepin-" + a.SHA256[:16] + ".exe"
 	final := filepath.Join(c.cfg.Dir, name)
 	if st.Ready == name {
@@ -219,7 +312,7 @@ func (c *Checker) Download(ctx context.Context) (string, error) {
 		return "", err
 	}
 	part := final + ".part"
-	err := c.downloadTo(ctx, a, part)
+	err := c.downloadTo(ctx, a, part, progress)
 	if err == nil {
 		err = os.Rename(part, final)
 	}
@@ -240,7 +333,7 @@ func (c *Checker) Download(ctx context.Context) (string, error) {
 	return final, nil
 }
 
-func (c *Checker) downloadTo(ctx context.Context, a Artifact, part string) error {
+func (c *Checker) downloadTo(ctx context.Context, a Artifact, part string, progress func(done, total int64)) error {
 	if err := a.valid(); err != nil {
 		return err
 	}
@@ -262,7 +355,11 @@ func (c *Checker) downloadTo(ctx context.Context, a Artifact, part string) error
 		return err
 	}
 	defer f.Close()
-	if _, err := io.Copy(f, io.LimitReader(res.Body, a.Size+1)); err != nil {
+	var body io.Reader = io.LimitReader(res.Body, a.Size+1)
+	if progress != nil {
+		body = &counting{r: body, total: a.Size, fn: progress}
+	}
+	if _, err := io.Copy(f, body); err != nil {
 		return err
 	}
 	if err := f.Sync(); err != nil {
@@ -287,4 +384,21 @@ func (c *Checker) saveLocked(next State) error {
 	}
 	c.st = next
 	return nil
+}
+
+// counting reports the bytes read through it.
+type counting struct {
+	r     io.Reader
+	done  int64
+	total int64
+	fn    func(done, total int64)
+}
+
+func (c *counting) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	if n > 0 {
+		c.done += int64(n)
+		c.fn(c.done, c.total)
+	}
+	return n, err
 }

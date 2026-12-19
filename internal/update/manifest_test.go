@@ -191,7 +191,7 @@ func TestCompareVersions(t *testing.T) {
 	if c, err := CompareVersions("1.0.0+build.5", "1.0.0"); err != nil || c != 0 {
 		t.Errorf("build metadata: %d %v", c, err)
 	}
-	for _, bad := range []string{"", "1.0", "1.0.0.0", "01.0.0", "1.0.0-", "1.0.0-a..b", "v1.0.0", "1.0.x"} {
+	for _, bad := range []string{"", "1.0", "1.0.0.0", "01.0.0", "1.0.0-", "1.0.0-a..b", "v1.0.0", "1.0.x", "1.0.0-01", "1.0.0+", "1.0.0+a..b"} {
 		if _, err := CompareVersions(bad, "1.0.0"); err == nil {
 			t.Errorf("%q taken", bad)
 		}
