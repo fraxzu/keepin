@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -493,4 +494,126 @@ func TestUserPauseOutlastsARestart(t *testing.T) {
 		t.Errorf("Lanjutkan went on with a job the user paused: %v", js[0].State)
 	}
 	c.release <- struct{}{}
+}
+
+// U13: a hundred links in one paste, with duplicates and lines to fix,
+// each valid line a job in its order with the quality of the moment, and
+// the queue saved whole (PRD 14.1).
+func TestHundredLinksInOnePaste(t *testing.T) {
+	c := newCP()
+	c.lookupBlock = true // nothing finishes meanwhile
+	dir := t.TempDir()
+	fs := NewFileStore(filepath.Join(t.TempDir(), "queue.json"), nil)
+	m := New(c, 2)
+	m.Store = fs
+	var lines []string
+	for i := 0; i < 100; i++ {
+		switch {
+		case i%25 == 7:
+			lines = append(lines, "bukan tautan")
+		case i%25 == 9:
+			lines = append(lines, "https://example.com/video")
+		case i%25 == 11:
+			lines = append(lines, fmt.Sprintf("https://youtu.be/hund%07d", i-1)) // the line before, again
+		default:
+			lines = append(lines, fmt.Sprintf("https://youtu.be/hund%07d", i))
+		}
+	}
+	start := time.Now()
+	sum := m.AddLines(link.Lines(strings.Join(lines, "\r\n")), planner.Up720, dir)
+	if took := time.Since(start); took > time.Second {
+		t.Errorf("queuing a hundred links took %v", took)
+	}
+	if sum.Queued != 92 || len(sum.Problems) != 8 {
+		t.Fatalf("queued %d, problems %d", sum.Queued, len(sum.Problems))
+	}
+	js := m.Snapshot()
+	dups := 0
+	for i, j := range js {
+		if i > 0 && j.Line <= js[i-1].Line {
+			t.Fatalf("out of order at %d: %d after %d", i, j.Line, js[i-1].Line)
+		}
+		if j.Duplicate {
+			dups++
+		}
+	}
+	if dups != 4 {
+		t.Errorf("%d duplicates marked, want 4", dups)
+	}
+	for _, p := range sum.Problems {
+		if p.No%25 != 8 && p.No%25 != 10 {
+			t.Errorf("problem at line %d", p.No)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	m.Shutdown(ctx)
+	q, err := fs.Load()
+	if err != nil || len(q.Jobs) != 92 || q.Jobs[0].Pref != string(planner.Up720) {
+		t.Fatalf("saved %d jobs, %v", len(q.Jobs), err)
+	}
+}
+
+// U14: one paused, one canceled, one waiting for a component; the others
+// run, and nothing of the canceled one goes on.
+func TestPauseCancelAndWaitLetOthersRun(t *testing.T) {
+	c := newCP()
+	m := New(c, 2)
+	miss := &missing{m: map[string]bool{"ffmpeg": true}}
+	m.Missing = miss.has
+	dir := t.TempDir()
+	mp3 := optWithURL()
+	mp3.ID, mp3.Tool, mp3.Container = "a-mp3", "ffmpeg", planner.MP3
+	a, _ := m.AddChosen(media("othersaaaa1"), optWithURL(), dir)
+	b, _ := m.AddChosen(media("othersbbbb1"), optWithURL(), dir)
+	w, _ := m.AddChosen(media("othersmp3a1"), mp3, dir)
+	d, _ := m.AddChosen(media("othersdddd1"), optWithURL(), dir)
+	c.inRun(t, 2) // a and b
+	m.Pause(a.ID)
+	m.Cancel(b.ID)
+	js := waitFor(t, m, "two more run", func(js []Job) bool {
+		return js[0].State == Paused && js[1].State == Canceled && js[3].State == Downloading
+	})
+	if js[2].State != WaitingTool {
+		t.Errorf("the MP3 job does not wait for FFmpeg: %v", js[2].State)
+	}
+	c.release <- struct{}{}
+	waitFor(t, m, "the fourth done", func(js []Job) bool { return js[3].State == Done })
+	c.mu.Lock()
+	runs := len(c.keys)
+	c.mu.Unlock()
+	if runs != 3 {
+		t.Errorf("%d runs: the canceled job ran again, or the paused one went on", runs)
+	}
+	_ = w
+	_ = d
+}
+
+// U16: Keepin stopped while saving queue.json leaves the old file whole.
+func TestStopWhileSavingKeepsAWholeQueue(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "queue.json")
+	fs := NewFileStore(p, nil)
+	first := Saved{SchemaVersion: 1, NextID: 1, Jobs: []Record{{ID: 1, Key: "aa", PageURL: "https://youtu.be/firstfirst1", Dir: dir, State: Paused}}}
+	if err := fs.Save(first); err != nil {
+		t.Fatal(err)
+	}
+	// The move never happens: as if the process died between writing the
+	// new copy and replacing the file.
+	broken := NewFileStore(p, func(src, dst string) error { return errors.New("stopped") })
+	if err := broken.Save(Saved{SchemaVersion: 1, NextID: 2}); err == nil {
+		t.Fatal("a failed replace reported success")
+	}
+	q, err := NewFileStore(p, nil).Load()
+	if err != nil || q.NextID != 1 || len(q.Jobs) != 1 {
+		t.Fatalf("after the stop: %+v %v", q, err)
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 1 {
+		var names []string
+		for _, e := range entries {
+			names = append(names, e.Name())
+		}
+		t.Errorf("left beside the queue: %v", names)
+	}
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"sync"
 )
 
@@ -39,6 +40,13 @@ type StateFile struct {
 func (f *StateFile) Load(v any) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	// A copy WriteAtomic made but never moved into place, left by a stop
+	// in between: the file itself is whole, old or new (PRD 10.2).
+	if leftovers, _ := filepath.Glob(filepath.Join(filepath.Dir(f.Path), "."+filepath.Base(f.Path)+"-*")); len(leftovers) > 0 {
+		for _, l := range leftovers {
+			os.Remove(l)
+		}
+	}
 	raw, err := os.ReadFile(f.Path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
