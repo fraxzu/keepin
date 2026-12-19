@@ -316,3 +316,62 @@ func TestSettleMakesOneResult(t *testing.T) {
 		}
 	})
 }
+
+// A result gone after the name was claimed leaves no empty file behind
+// (review of Phase 4).
+func TestSettleRemovesAnEmptyClaim(t *testing.T) {
+	f := newFake(t)
+	e := newEngine(f)
+	dir := t.TempDir()
+	os.MkdirAll(WorkDir(dir, "ab01"), 0o755)
+	final := filepath.Join(dir, "Klip.mp4")
+	os.WriteFile(final, nil, 0o644)
+	if _, err := e.Settle(dir, "ab01", Checkpoint{Out: "out.mp4", Final: final, Size: 15}); apperr.CodeOf(err) != apperr.RestartNeeded {
+		t.Fatalf("err = %v", err)
+	}
+	if _, err := os.Stat(final); err == nil {
+		t.Error("the empty claim stayed")
+	}
+}
+
+// Streams that state no size: a track saved whole is known as whole by
+// the size the server told, and is not asked for again (review of
+// Phase 4).
+func TestCompleteTrackOfUnknownSizeGoesOn(t *testing.T) {
+	f := newFake(t)
+	e := newEngine(f)
+	dir := t.TempDir()
+	job := lookupJob(t, e, dir, "ab02")
+	real := make([]int64, len(job.Option.Streams))
+	unsized := func(j *Job) {
+		j.Option.Streams = append(j.Option.Streams[:0:0], j.Option.Streams...)
+		for i := range j.Option.Streams {
+			real[i] = max(real[i], j.Option.Streams[i].Size)
+			j.Option.Streams[i].Size = 0
+		}
+	}
+	unsized(&job)
+	var sv saves
+	ctx, cancel := context.WithCancelCause(context.Background())
+	job.Saved = func(cp Checkpoint) {
+		sv.add(cp)
+		whole, part := false, false
+		for i, tr := range cp.Tracks {
+			whole = whole || tr.Stored == real[i]
+			part = part || (tr.Stored > 0 && tr.Stored < real[i])
+		}
+		if whole && part {
+			cancel(ErrStopped)
+		}
+	}
+	if _, err := e.Run(ctx, job, nil); err == nil {
+		t.Skip("both tracks finished before the stop")
+	}
+	cp := sv.get()
+	again := lookupJob(t, e, dir, "ab02")
+	unsized(&again)
+	again.Resume = &cp
+	if _, err := e.Run(context.Background(), again, nil); err != nil {
+		t.Fatalf("going on: %v (resume point %+v)", err, cp.Tracks)
+	}
+}

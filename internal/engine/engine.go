@@ -261,8 +261,11 @@ type Track struct {
 	File string `json:"file"`
 	// Identity, Size and the validators identify the representation the
 	// stored bytes belong to; Stored counts them.
-	Identity     string `json:"identity,omitempty"`
-	Size         int64  `json:"size,omitempty"`
+	Identity string `json:"identity,omitempty"`
+	Size     int64  `json:"size,omitempty"`
+	// Total is the size the server told for a stream that stated none
+	// (Size 0), so that a complete track is known as complete.
+	Total        int64  `json:"total,omitempty"`
 	ETag         string `json:"etag,omitempty"`
 	LastModified string `json:"lastModified,omitempty"`
 	Stored       int64  `json:"stored"`
@@ -513,6 +516,9 @@ func (e *Engine) Settle(dir, key string, cp Checkpoint) (*Result, error) {
 	case errors.Is(oerr, fs.ErrNotExist) && ferr == nil && fst.Size() == cp.Size:
 		// Moved: the result is in place.
 	default:
+		if ferr == nil && fst.Size() == 0 {
+			os.Remove(cp.Final) // the empty name it claimed, not a result
+		}
 		return nil, apperr.New(apperr.RestartNeeded, "the result of the interrupted job is gone")
 	}
 	os.RemoveAll(work)
@@ -648,7 +654,7 @@ func (e *Engine) download(ctx context.Context, job Job, work string, resume *Che
 		if s.Fetcher == ytdlp.Route {
 			continue // yt-dlp transfers it and checks it itself
 		}
-		if tracks[i].Stored == s.Size && s.Size > 0 {
+		if full := max(s.Size, tracks[i].Total); full > 0 && tracks[i].Stored == full {
 			validators[i] = transfer.Validators{ETag: tracks[i].ETag, LastModified: tracks[i].LastModified}
 			continue // complete already
 		}
@@ -706,6 +712,10 @@ func (e *Engine) download(ctx context.Context, job Job, work string, resume *Che
 		go func() {
 			defer wg.Done()
 			start := tracks[i].Stored
+			full := max(s.Size, tracks[i].Total) // 0 while unknown
+			if full > 0 && start == full {
+				return // complete already
+			}
 			flag := os.O_RDWR | os.O_CREATE | os.O_EXCL
 			if start > 0 {
 				flag = os.O_RDWR
@@ -731,10 +741,13 @@ func (e *Engine) download(ctx context.Context, job Job, work string, resume *Che
 			if e.MaxChunk > 0 {
 				chunk = min(chunk, e.MaxChunk)
 			}
-			src := transfer.Source{URL: s.URL, Header: s.Header, Size: s.Size, Identity: s.Identity, Chunk: chunk, Validators: validators[i],
-				Saved: func(stored int64, v transfer.Validators) {
+			src := transfer.Source{URL: s.URL, Header: s.Header, Size: full, Identity: s.Identity, Chunk: chunk, Validators: validators[i],
+				Saved: func(stored, total int64, v transfer.Validators) {
 					cp.set(func(c *Checkpoint) {
 						c.Tracks[i].Stored, c.Tracks[i].ETag, c.Tracks[i].LastModified = stored, v.ETag, v.LastModified
+						if s.Size == 0 {
+							c.Tracks[i].Total = total
+						}
 					})
 				}}
 			refresh := e.refresher(job.Media, s)
@@ -751,8 +764,8 @@ func (e *Engine) download(ctx context.Context, job Job, work string, resume *Che
 				mu.Unlock()
 				rep.update(StageDownloading, d, total)
 			}, counted)
-			if err == nil && s.Size > 0 && n != s.Size {
-				err = apperr.New(apperr.RestartNeeded, "downloaded %d of %d bytes", n, s.Size)
+			if err == nil && full > 0 && n != full {
+				err = apperr.New(apperr.RestartNeeded, "downloaded %d of %d bytes", n, full)
 			}
 			if err != nil {
 				errs[i] = err
@@ -795,7 +808,7 @@ func resumeTracks(job Job, work string, resume *Checkpoint) ([]Track, error) {
 			continue
 		}
 		st, err := os.Stat(filepath.Join(work, r.File))
-		if err != nil || st.Size() < r.Stored || (s.Size > 0 && r.Stored > s.Size) {
+		if err != nil || st.Size() < r.Stored || (s.Size > 0 && r.Stored > s.Size) || (r.Total > 0 && r.Stored > r.Total) {
 			return nil, apperr.New(apperr.RestartNeeded, "the saved bytes are incomplete")
 		}
 		tracks[i] = r

@@ -45,10 +45,11 @@ type Source struct {
 	// are taken (RFC 9110 sections 8.8 and 14).
 	Validators
 	// Saved, when set, is called after each range is written and synced
-	// to disk, with the bytes now stored and the validators they were
+	// to disk, with the bytes now stored, the total size (learned from the
+	// first Content-Range when Size was 0) and the validators they were
 	// checked against: a resume point that never runs ahead of the data
 	// (PRD 8.2.1).
-	Saved func(stored int64, v Validators)
+	Saved func(stored, total int64, v Validators)
 }
 
 // Validators identify one representation of a resource, as its server
@@ -179,7 +180,7 @@ func (d *Downloader) Fetch(ctx context.Context, src Source, dst *os.File, start 
 					if serr := dst.Sync(); serr != nil {
 						return off, writeError(serr)
 					}
-					src.Saved(off, src.Validators)
+					src.Saved(off, src.Size, src.Validators)
 				}
 				break
 			}
