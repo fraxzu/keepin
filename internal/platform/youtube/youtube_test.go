@@ -429,7 +429,7 @@ func TestTraceOutputHasNoURLs(t *testing.T) {
 	if !strings.Contains(out, "keepin-trace platform=youtube") {
 		t.Fatalf("missing trace line: %q", out)
 	}
-	if strings.Contains(out, "http") || strings.Contains(out, "googlevideo") || strings.Contains(out, "first") {
-		t.Fatalf("trace leaked URL or visitor token: %q", out)
+	if strings.Contains(out, "http") || strings.Contains(out, "googlevideo") || strings.Contains(out, "first") || strings.Contains(out, id) {
+		t.Fatalf("trace leaked URL, visitor token or video ID: %q", out)
 	}
 }

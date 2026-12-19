@@ -303,8 +303,8 @@ func (c *Client) media(videoID string, ans *playerAnswer) (*platform.Media, erro
 	}
 	if traceEnabled() {
 		fmt.Fprintf(os.Stderr,
-			"keepin-trace platform=youtube video_id=%s kept=%d kept_adaptive_hd=%v kept_aac=%v dropped_hd=%d dropped_aac=%d reasons={ciphered:%d n:%d otf:%d target_dur:%d host:%d drm:%d container:%d codec:%d spatial:%d}\n",
-			videoID, len(m.Streams), hasKeptAdaptiveHD, hasKeptAAC, droppedHD, droppedAAC,
+			"keepin-trace platform=youtube kept=%d kept_adaptive_hd=%v kept_aac=%v dropped_hd=%d dropped_aac=%d reasons={ciphered:%d n:%d otf:%d target_dur:%d host:%d drm:%d container:%d codec:%d spatial:%d}\n",
+			len(m.Streams), hasKeptAdaptiveHD, hasKeptAAC, droppedHD, droppedAAC,
 			ciphered, droppedN, droppedOTF, droppedTarget, droppedHost, drm, droppedContainer, droppedCodec, droppedSpatial,
 		)
 	}
