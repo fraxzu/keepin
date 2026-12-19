@@ -152,8 +152,9 @@ type entry struct {
 	// cp is where the job's last run stopped; nil starts anew.
 	cp *engine.Checkpoint
 	// pausing and stopping tell a run being stopped to go on later: paused
-	// by the user, or Keepin closing.
-	pausing, stopping bool
+	// by the user, or Keepin closing; canceling a run the user canceled,
+	// whatever it ends with.
+	pausing, stopping, canceling bool
 	// netTries counts the waits for the network in a row; netTimer is the
 	// next try.
 	netTries int
@@ -367,7 +368,7 @@ func (m *Manager) Cancel(id int) {
 		return
 	}
 	if e.busy && e.cancel != nil {
-		e.pausing = false
+		e.pausing, e.canceling = false, true
 		e.cancel(nil) // the run ends as Canceled, its files with it
 		m.mu.Unlock()
 		return
@@ -823,6 +824,18 @@ func (m *Manager) lookup(ctx context.Context, e *entry, gen int) {
 	}
 	e.netTries = 0
 	e.media = lk.Media
+	if e.canceling || e.pausing || e.stopping {
+		// The answer came after the user paused or canceled: it is kept
+		// for later, and nothing starts.
+		e.job.Title = lk.Media.Title
+		if e.canceling {
+			e.job.State = Canceled
+		} else {
+			e.job.State, e.job.Interrupted = Paused, e.stopping
+		}
+		e.canceling, e.pausing, e.stopping = false, false, false
+		return
+	}
 	e.job.Title = lk.Media.Title
 	if e.job.HasOption {
 		// Read again to go on: the format chosen before, if still offered.
@@ -858,10 +871,12 @@ func (m *Manager) run(ctx context.Context, e *entry, gen int) {
 	m.mu.Lock()
 	defer func() {
 		m.mu.Unlock()
-		m.notify(true)
+		// The history has the entry before anyone hears the job is done,
+		// so a view reading it then finds it (review of Phase 4).
 		if finished != nil && m.OnDone != nil {
 			m.OnDone(*finished)
 		}
+		m.notify(true)
 	}()
 	if e.gen != gen {
 		return
@@ -873,6 +888,7 @@ func (m *Manager) run(ctx context.Context, e *entry, gen int) {
 		return
 	}
 	e.cp, e.netTries = nil, 0
+	e.canceling, e.pausing, e.stopping = false, false, false // saved: done whatever was asked late
 	e.job.State = Done
 	e.job.Path, e.job.Size = res.Path, res.Size
 	e.job.Done = res.Downloaded
@@ -890,9 +906,17 @@ func (m *Manager) checkpoint(e *entry, gen int, cp engine.Checkpoint) {
 		m.mu.Unlock()
 		return
 	}
+	finalizing := (cp.Final != "") != (e.cp != nil && e.cp.Final != "")
 	e.cp = &cp
 	e.netTries = 0 // bytes moved: the connection is back
 	m.mu.Unlock()
+	if finalizing {
+		// The name claimed for the result is on disk before the result
+		// moves into it, and its release before the claim goes: a stop in
+		// between is settled without a second copy (PRD 10.2, U16).
+		m.saveNow()
+		return
+	}
 	m.dirty()
 }
 
@@ -905,6 +929,14 @@ func (m *Manager) failLocked(e *entry, err error) {
 			e.job.Done = stored(e.cp)
 		}
 	}()
+	if e.canceling {
+		// Canceled by the user, however the run ended: its files go, even
+		// when a pause before kept them (review of Phase 4).
+		e.canceling, e.pausing, e.stopping = false, false, false
+		e.job.State = Canceled
+		m.discardLocked(e)
+		return
+	}
 	if e.pausing || e.stopping {
 		// Stopped to go on later; what it saved stays.
 		e.job.State, e.job.Interrupted = Paused, e.stopping
