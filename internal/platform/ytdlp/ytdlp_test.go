@@ -258,6 +258,13 @@ func TestDenoOnlyWhenTheFallbackNeedsIt(t *testing.T) {
 	if _, err := client(r, nil, components.YtDlp).Fetch(context.Background(), parse(t, page)); apperr.ToolOf(err) != "deno" {
 		t.Fatalf("with 360p-only and JS warning: want deno, got %v", err)
 	}
+	// HD only in a format Keepin does not save in MP4 (VP9 WebM), H.264
+	// at 360p: Deno is still asked for (review of the owner's fixes).
+	r.json[page] = strings.Replace(noVideo, `"vcodec":"none","acodec":"mp4a.40.2","filesize":100}`,
+		`"vcodec":"none","acodec":"mp4a.40.2","filesize":100},{"format_id":"18","url":"https://rr.googlevideo.com/v","protocol":"https","ext":"mp4","vcodec":"avc1.42001E","acodec":"mp4a.40.2","width":640,"height":360,"filesize":1000},{"format_id":"247","url":"https://rr.googlevideo.com/v247","protocol":"https","ext":"webm","vcodec":"vp9","acodec":"none","width":1280,"height":720,"filesize":5000}`, 1)
+	if _, err := client(r, nil, components.YtDlp).Fetch(context.Background(), parse(t, page)); apperr.ToolOf(err) != "deno" {
+		t.Fatalf("with VP9 720p and H.264 360p and JS warning: want deno, got %v", err)
+	}
 	// HD video (720p) despite the warning: no Deno asked for.
 	r.json[page] = strings.Replace(noVideo, `"vcodec":"none","acodec":"mp4a.40.2","filesize":100}`,
 		`"vcodec":"none","acodec":"mp4a.40.2","filesize":100},{"format_id":"136","url":"https://rr.googlevideo.com/v720","protocol":"https","ext":"mp4","vcodec":"avc1.4D401F","acodec":"none","width":1280,"height":720,"filesize":5000}`, 1)

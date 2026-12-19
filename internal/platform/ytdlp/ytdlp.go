@@ -33,6 +33,7 @@ import (
 	"keepin.my.id/desktop/internal/components"
 	"keepin.my.id/desktop/internal/link"
 	"keepin.my.id/desktop/internal/media/mp4probe"
+	"keepin.my.id/desktop/internal/planner"
 	"keepin.my.id/desktop/internal/platform"
 	"keepin.my.id/desktop/internal/tool"
 )
@@ -88,7 +89,7 @@ func (c *Client) Fetch(ctx context.Context, l link.Link) (*platform.Media, error
 	if err != nil {
 		return nil, err
 	}
-	if l.Platform == link.YouTube && deno == nil && needsJS(warn) && maxVideoClass(m) <= 360 {
+	if l.Platform == link.YouTube && deno == nil && needsJS(warn) && offeredClass(m) <= 360 {
 		return nil, apperr.NeedTool(string(components.Deno), "the YouTube fallback needs a JavaScript runtime")
 	}
 	return m, nil
@@ -99,6 +100,18 @@ var jsNeed = regexp.MustCompile(`No supported JavaScript runtime|Signature solvi
 func needsJS(stderr []byte) bool { return jsNeed.Match(stderr) }
 
 func traceEnabled() bool { return os.Getenv("KEEPIN_TRACE") == "1" }
+
+// offeredClass is the highest video class Keepin offers from m: a VP9 or
+// muxed HD it cannot save in MP4 does not count.
+func offeredClass(m *platform.Media) int {
+	best := 0
+	for _, o := range planner.Options(m) {
+		if o.Kind == planner.Video && o.Class > best {
+			best = o.Class
+		}
+	}
+	return best
+}
 
 func maxVideoClass(m *platform.Media) int {
 	best := 0
