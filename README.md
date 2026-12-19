@@ -8,16 +8,17 @@ paste a link, see what will be saved, choose a quality, and get a file that
 plays everywhere. Everything runs on your computer. No account, no ads, no
 telemetry, no background service, and no dependency on Keepin's web backend.
 
-> **Status: Phase 2 — Windows app (in review).** `Keepin.exe` is the
+> **Status: Phase 3 — five platforms (in review).** `Keepin.exe` is the
 > desktop app, drawn natively on the GPU with
 > [MyGo](https://github.com/egoist/mygo) (`github.com/egoist/mygo/ui`, no
-> WebView, no Electron), over the Phase 1 engine. YouTube works natively;
-> other platforms need the components of Phase 3. See [`PRD.md`](PRD.md)
-> (v1.2) for the full plan, [`ARCHITECTURE.md`](ARCHITECTURE.md) for how the
-> code is layered and [`docs/PHASE2_REPORT.md`](docs/PHASE2_REPORT.md) for
-> what Phase 2 delivers and measures.
+> WebView, no Electron). YouTube works natively; TikTok, Instagram,
+> Facebook and X go through yt-dlp, and MP3 through FFmpeg, each installed
+> only with your permission. See [`PRD.md`](PRD.md) for the full plan,
+> [`ARCHITECTURE.md`](ARCHITECTURE.md) for how the code is layered and
+> [`docs/PHASE3_REPORT.md`](docs/PHASE3_REPORT.md) for what Phase 3
+> delivers and measures.
 
-## What the app does (Phase 2)
+## What the app does (Phases 2 and 3)
 
 - Paste one link to see its thumbnail, title and duration, and the
   qualities that video really offers (MP4 · 2160p (4K), MP4 · 1080p, …,
@@ -29,6 +30,13 @@ telemetry, no background service, and no dependency on Keepin's web backend.
   (Phase 4).
 - Folder choice, queue quality, jobs at once (1–4), system, light or dark
   theme, and Indonesian or English, saved as you change them.
+- TikTok, Instagram, Facebook and X, read through
+  [yt-dlp](https://github.com/yt-dlp/yt-dlp), and YouTube's fallback; MP3
+  converted on your computer by FFmpeg. Neither ships with Keepin: each is
+  downloaded only after you agree, from the version Keepin approves, with
+  its size shown first and its official SHA-256 (and for yt-dlp its
+  signature) checked before it runs. Settings installs, updates and
+  removes them.
 - Full keyboard use (`Ctrl+L` link, `Ctrl+J` queue, `Ctrl+,` settings,
   `Esc` stops a lookup), screen reader names and announcements, and
   layouts from 560 px wide at any display scale.
@@ -110,7 +118,14 @@ internal/media/mp4test/   synthetic MP4 fixtures for tests (core)
 internal/link/            link recognition, validation, bulk paste lines (core)
 internal/fsutil/          safe names, no-overwrite claims (core)
 internal/apperr/          stable error codes and messages, PRD 11 (core)
+internal/components/      approved yt-dlp, FFmpeg and Deno: consent, install, checks (core)
+internal/tool/            how the core runs a component, through the host (core)
+internal/platform/ytdlp/  TikTok, Instagram, Facebook, X and YouTube's fallback (core)
+internal/media/mp4probe/  reads a remote MP4's tracks before download (core)
+internal/media/mp3check/  MP3 result check (core)
 internal/hostfs/          desktop storage, data folder, Explorer (OS adapter)
+internal/hostexec/        runs a component in its own Job Object (OS adapter)
+internal/integration/     tests against the real publishers and platforms
 internal/archtest/        keeps OS and UI code out of the core
 ```
 

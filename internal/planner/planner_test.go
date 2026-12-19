@@ -2,6 +2,7 @@ package planner
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -50,7 +51,7 @@ func TestOptionsBunny(t *testing.T) {
 	for _, o := range opts {
 		ids = append(ids, o.ID)
 	}
-	want := []string{"v2160-av1", "v1440-av1", "v1080-h264", "v720-h264", "v480-h264", "v360-h264", "a-m4a", "a-opus"}
+	want := []string{"v2160-av1", "v1440-av1", "v1080-h264", "v720-h264", "v480-h264", "v360-h264", "a-m4a", "a-opus", "a-mp3"}
 	if len(ids) != len(want) {
 		t.Fatalf("ids = %v, want %v", ids, want)
 	}
@@ -224,5 +225,51 @@ func TestClassLabel(t *testing.T) {
 		if got := ClassLabel(class); got != want {
 			t.Errorf("ClassLabel(%d) = %q, want %q", class, got, want)
 		}
+	}
+}
+
+// TestPhase3Audio: a muxed file with HE-AAC (Facebook) is offered; M4A
+// comes from the video's own sound when no separate AAC track exists
+// (TikTok); MP3 takes the best audio and needs FFmpeg.
+func TestPhase3Audio(t *testing.T) {
+	m := &platform.Media{Duration: 10 * time.Second, Streams: []platform.Stream{
+		{ID: "hd", Container: "mp4", VideoCodec: "avc1.64001F", AudioCodec: "mp4a.40.5", Width: 720, Height: 1280, Size: 5000},
+		{ID: "sd", Container: "mp4", VideoCodec: "avc1.42C01E", AudioCodec: "mp4a.40.5", Width: 224, Height: 400, Size: 1000},
+		{ID: "vp9", Container: "mp4", VideoCodec: "vp09.00.31.08", Width: 1080, Height: 1920, Size: 9000},
+	}}
+	opts := Options(m)
+	var ids []string
+	for _, o := range opts {
+		ids = append(ids, o.ID)
+	}
+	if strings.Join(ids, ",") != "v720-h264-muxed,v224-h264-muxed,a-m4a,a-mp3" {
+		t.Fatalf("ids = %v", ids)
+	}
+	m4a, _ := Find(opts, "a-m4a")
+	mp3, _ := Find(opts, "a-mp3")
+	if m4a.Streams[0].ID != "sd" || m4a.AudioCodec != "mp4a.40.5" || mp3.Streams[0].ID != "sd" || mp3.Tool != "ffmpeg" || mp3.Container != MP3 {
+		t.Errorf("m4a %+v, mp3 %+v", m4a, mp3)
+	}
+	if CodecName("mp4a.40.29") != "HE-AACv2" {
+		t.Error("HE-AACv2 unnamed")
+	}
+	// A separate AAC track is preferred to taking the sound out of a video.
+	m.Streams = append(m.Streams, platform.Stream{ID: "aud", Container: "mp4", AudioCodec: "mp4a.40.2", Size: 300})
+	if m4a, _ := Find(Options(m), "a-m4a"); m4a.Streams[0].ID != "aud" {
+		t.Errorf("m4a from %s", m4a.Streams[0].ID)
+	}
+	// MP3 from Opus when there is no AAC at all.
+	opus := &platform.Media{Streams: []platform.Stream{{ID: "251", Container: "webm", AudioCodec: "opus", Size: 100}}}
+	if o, ok := Find(Options(opus), "a-mp3"); !ok || o.Streams[0].ID != "251" {
+		t.Errorf("mp3 from opus: %+v %v", o, ok)
+	}
+	if p, _ := ParsePreference("mp3"); p != PrefMP3 {
+		t.Error("mp3 preference")
+	}
+	if o, err := Choose(Options(opus), PrefMP3); err != nil || o.ID != "a-mp3" {
+		t.Errorf("Choose mp3 = %+v %v", o, err)
+	}
+	if _, err := Choose([]Option{{ID: "a-m4a", Kind: Audio, Container: M4A}}, PrefMP3); err == nil {
+		t.Error("MP3 replaced silently")
 	}
 }

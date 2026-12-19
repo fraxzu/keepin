@@ -84,7 +84,10 @@ type Error struct {
 	// route (an answer it cannot read, streams it cannot use), never for a
 	// refusal, a sign-in or a verification (PRD 6.1).
 	Fallback bool
-	Err      error
+	// Tool names the component a tool_required failure waits for:
+	// "yt-dlp", "ffmpeg" or "deno".
+	Tool string
+	Err  error
 }
 
 func (e *Error) Error() string {
@@ -133,4 +136,18 @@ func Is(err error, code Code) bool { return CodeOf(err) == code }
 func (e *Error) WithFallback() *Error {
 	e.Fallback = true
 	return e
+}
+
+// NeedTool returns a tool_required failure waiting for the component tool.
+func NeedTool(tool, format string, args ...any) *Error {
+	return &Error{Code: ToolRequired, Tool: tool, Detail: fmt.Sprintf(format, args...)}
+}
+
+// ToolOf returns the component a tool_required failure waits for, or "".
+func ToolOf(err error) string {
+	var e *Error
+	if errors.As(err, &e) && e.Code == ToolRequired {
+		return e.Tool
+	}
+	return ""
 }

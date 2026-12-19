@@ -1,15 +1,18 @@
 package ui
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"keepin.my.id/desktop/internal/apperr"
+	"keepin.my.id/desktop/internal/components"
 	"keepin.my.id/desktop/internal/engine"
 	"keepin.my.id/desktop/internal/i18n"
 	"keepin.my.id/desktop/internal/jobs"
@@ -42,11 +45,27 @@ type Jobs interface {
 	Running() bool
 }
 
+// Components manages the optional components (PRD 9): the component
+// manager.
+type Components interface {
+	All() []components.Status
+	OnChange(fn func(components.Status))
+	Install(name components.Name) error
+	Later(name components.Name) error
+	Cancel(name components.Name)
+	Remove(name components.Name) error
+	// Problem is why the component record could not be used as it is
+	// (written by a newer Keepin, or damaged), nil when it could.
+	Problem() error
+}
+
 // Deps are what the host gives the interface.
 type Deps struct {
-	Looker   Looker
-	Jobs     Jobs
-	Settings *settings.Store
+	// Components is nil where none are managed (tests of other parts).
+	Components Components
+	Looker     Looker
+	Jobs       Jobs
+	Settings   *settings.Store
 	// Initial are the settings read at start, and LoadErr why they could
 	// not be read, to show once.
 	Initial settings.Settings
@@ -81,6 +100,8 @@ const (
 	lkResult
 	lkError
 	lkBulk
+	// lkTool: the link needs a component (need) before it can be read.
+	lkTool
 )
 
 // failure is an error as the interface shows it.
@@ -131,6 +152,11 @@ type Model struct {
 	jobs     *ui.Signal[[]jobs.Job]
 	filter   *ui.Signal[int]
 	askClose *ui.Signal[bool]
+	// comps holds each component's status; need is the component the
+	// lookup on screen waits for.
+	comps   *ui.Signal[map[components.Name]components.Status]
+	need    *ui.Signal[components.Name]
+	toolErr *ui.Signal[string]
 
 	inputEl  ui.Element
 	hasInput bool
@@ -141,6 +167,13 @@ type Model struct {
 	asked string
 	// known keeps the states announced, to announce each change once.
 	known map[int]jobs.State
+	// starting holds the components whose install the model asked for and
+	// whose status does not show it yet, so one need asks once.
+	starting map[components.Name]bool
+	// held holds the components whose install failed or was canceled this
+	// session: nothing installs them again by itself until the user acts
+	// (PRD 9.2.6; review P3-02).
+	held map[components.Name]bool
 }
 
 // newModel makes the model; it must run while the view is made.
@@ -169,7 +202,12 @@ func newModel(d Deps) *Model {
 		jobs:      ui.NewSignalFunc([]jobs.Job(nil), nil),
 		filter:    ui.NewSignal(0),
 		askClose:  ui.NewSignal(false),
+		comps:     ui.NewSignalFunc(map[components.Name]components.Status{}, nil),
+		need:      ui.NewSignal[components.Name](""),
+		toolErr:   ui.NewSignal(""),
 		known:     map[int]jobs.State{},
+		starting:  map[components.Name]bool{},
+		held:      map[components.Name]bool{},
 	}
 	if d.LoadErr != nil {
 		m.loadErr.Set(d.LoadErr.Error())
@@ -179,7 +217,121 @@ func newModel(d Deps) *Model {
 	d.Jobs.OnChange(func(js []jobs.Job) {
 		c.Post(func() { m.jobsChanged(js) })
 	})
+	if d.Components != nil {
+		all := map[components.Name]components.Status{}
+		for _, st := range d.Components.All() {
+			all[st.Name] = st
+		}
+		m.comps.Set(all)
+		d.Components.OnChange(func(st components.Status) {
+			c.Post(func() { m.compChanged(st) })
+		})
+	}
 	return m
+}
+
+// compChanged takes in a component's status. When the component the
+// lookup on screen waits for is ready, the same lookup goes on, without
+// pasting again (PRD 4.1, 9.2.6).
+func (m *Model) compChanged(st components.Status) {
+	all := map[components.Name]components.Status{}
+	for k, v := range m.comps.Peek() {
+		all[k] = v
+	}
+	prev := all[st.Name]
+	all[st.Name] = st
+	m.comps.Set(all)
+	switch {
+	case installing(st) || st.Phase == components.Ready:
+		delete(m.starting, st.Name)
+		if st.Phase == components.Ready {
+			delete(m.held, st.Name)
+		}
+	case installing(prev):
+		// The transaction failed or was canceled: whoever waits keeps
+		// waiting, and nothing starts again by itself.
+		delete(m.starting, st.Name)
+		m.held[st.Name] = true
+	}
+	if st.Phase == components.Ready && prev.Phase != components.Ready && m.state.Peek() == lkTool && m.need.Peek() == st.Name {
+		m.ctx.Announce(m.now("tool.announce.ready", toolName(m.lang.Peek(), st.Name)))
+		m.search()
+	}
+}
+
+// installing reports a component's install transaction running.
+func installing(st components.Status) bool {
+	return st.Phase == components.Fetching || st.Phase == components.Checking
+}
+
+// install is the user's Pasang (or Perbarui, Coba lagi) of a component.
+func (m *Model) install(name components.Name) {
+	if m.d.Components == nil {
+		return
+	}
+	delete(m.held, name)
+	if err := m.d.Components.Install(name); err != nil {
+		m.toolErr.Set(i18n.Error(m.lang.Peek(), apperr.CodeOf(err)))
+		return
+	}
+	m.toolErr.Set("")
+}
+
+// autoInstall starts the install of a component a lookup or a job newly
+// needs, when the user already agreed to it (PRD 9.2.3): one transaction
+// for every task waiting, as the manager joins a running one and the
+// model asks once per need. It does nothing after Nanti or Hapus (no
+// consent), while the component is installed, installing, broken or
+// failed, or after a failure or Batal this session (held), so it never
+// retries by itself (PRD 9.2.6).
+func (m *Model) autoInstall(name components.Name) {
+	if m.d.Components == nil || name == "" {
+		return
+	}
+	st := m.comps.Peek()[name]
+	if st.Decision != components.Granted || st.Phase != components.Absent || st.Err != nil ||
+		m.starting[name] || m.held[name] {
+		return
+	}
+	m.starting[name] = true
+	if err := m.d.Components.Install(name); err != nil {
+		delete(m.starting, name)
+		m.held[name] = true
+		m.toolErr.Set(i18n.Error(m.lang.Peek(), apperr.CodeOf(err)))
+	}
+}
+
+// remove is the user's Hapus (or Coba lagi after a failed removal); a
+// failure stays visible on the component as its RemoveErr.
+func (m *Model) remove(name components.Name) {
+	if m.d.Components == nil {
+		return
+	}
+	if err := m.d.Components.Remove(name); err != nil {
+		m.toolErr.Set(i18n.Error(m.lang.Peek(), apperr.CodeOf(err)))
+		return
+	}
+	m.toolErr.Set("")
+}
+
+// later is the user's Nanti: remembered, and the result area goes back to
+// the field (PRD 4.3).
+func (m *Model) later(name components.Name) {
+	if m.d.Components == nil {
+		return
+	}
+	if err := m.d.Components.Later(name); err != nil {
+		m.toolErr.Set(i18n.Error(m.lang.Peek(), apperr.CodeOf(err)))
+	}
+}
+
+// needTool shows that the lookup on screen needs a component. With the
+// user's consent already given, it installs at once (PRD 9.2.3).
+func (m *Model) needTool(name components.Name) {
+	m.need.Set(name)
+	m.state.Set(lkTool)
+	m.ctx.Announce(m.now("tool.announce.need", toolName(m.lang.Peek(), name)))
+	m.autoInstall(name)
 }
 
 // t returns a binding of a catalog string in the current language.
@@ -293,6 +445,10 @@ func (m *Model) search() {
 					m.state.Set(lkIdle)
 					return
 				}
+				if tool := apperr.ToolOf(err); tool != "" && m.d.Components != nil {
+					m.needTool(components.Name(tool))
+					return
+				}
 				m.fail.Set(failureOf(err))
 				m.state.Set(lkError)
 				m.ctx.Announce(i18n.Error(m.lang.Peek(), apperr.CodeOf(err)))
@@ -373,7 +529,7 @@ func (m *Model) linkChanged() {
 		return
 	}
 	st := m.state.Peek()
-	if (st == lkResult || st == lkError) && strings.TrimSpace(m.input.Peek()) != m.asked {
+	if (st == lkResult || st == lkError || st == lkTool) && strings.TrimSpace(m.input.Peek()) != m.asked {
 		m.dropResult()
 	}
 }
@@ -405,7 +561,9 @@ func kindOfTab(tab int) planner.Kind {
 	return planner.Video
 }
 
-func isAudioPref(p planner.Preference) bool { return p == planner.PrefM4A || p == planner.PrefOpus }
+func isAudioPref(p planner.Preference) bool {
+	return p == planner.PrefM4A || p == planner.PrefOpus || p == planner.PrefMP3
+}
 
 // syncPick keeps the choice on the tab shown (review P2-01): the main
 // Download never acts on a format of the other tab. Coming to a tab
@@ -526,6 +684,18 @@ func (m *Model) inQueue(opt planner.Option) bool {
 // arrival at done or failed once, never every byte (PRD 5.8).
 func (m *Model) jobsChanged(js []jobs.Job) {
 	m.jobs.Set(js)
+	// Jobs that start waiting for a component now are a new need: with
+	// consent given, it installs once for all of them (review P3-02).
+	var need []components.Name
+	for _, j := range js {
+		prev, seen := m.known[j.ID]
+		if j.State == jobs.WaitingTool && (!seen || prev != jobs.WaitingTool) && !slices.Contains(need, components.Name(j.Tool)) {
+			need = append(need, components.Name(j.Tool))
+		}
+	}
+	for _, name := range need {
+		m.autoInstall(name)
+	}
 	for _, j := range js {
 		prev, seen := m.known[j.ID]
 		m.known[j.ID] = j.State
@@ -561,26 +731,31 @@ func (m *Model) counts() (active, waiting, attention, done int) {
 // save writes the settings as they are now. A failed write shows the error
 // and puts the view back to what is saved (PRD 5.5).
 func (m *Model) save() {
-	st := settings.Settings{
-		Language:  string(m.lang.Peek()),
-		Theme:     m.theme.Peek(),
-		Folder:    m.folder.Peek(),
-		Quality:   m.quality.Peek(),
-		MaxActive: m.maxActive.Peek(),
-	}
 	if m.d.Settings == nil {
 		return
 	}
-	if err := m.d.Settings.Save(st); err != nil {
-		m.saveErr.Set(m.now("settings.savefailed"))
+	// Only the interface's own fields change: the component decisions in
+	// the same file stay as the component manager wrote them.
+	st, err := m.d.Settings.Update(func(s *settings.Settings) {
+		s.Language = string(m.lang.Peek())
+		s.Theme = m.theme.Peek()
+		s.Folder = m.folder.Peek()
+		s.Quality = m.quality.Peek()
+		s.MaxActive = m.maxActive.Peek()
+	})
+	if err != nil {
+		// A newer settings.json reads as far as this Keepin understands
+		// it: those are the saved values to go back to.
 		back, lerr := m.d.Settings.Load()
-		if lerr == nil {
+		if lerr == nil || errors.Is(lerr, settings.ErrNewer) {
 			m.lang.Set(i18n.Parse(back.Language))
 			m.theme.Set(back.Theme)
 			m.folder.Set(back.Folder)
 			m.quality.Set(back.Quality)
 			m.maxActive.Set(back.MaxActive)
 		}
+		// Said after going back, in the language now shown.
+		m.saveErr.Set(m.now("settings.savefailed"))
 		return
 	}
 	m.saveErr.Set("")
@@ -644,13 +819,20 @@ func displayDir(dir, def string) string {
 // fmtSize returns an option's size as the format rows show it.
 func (m *Model) fmtSize(o planner.Option) string {
 	l := m.lang.Get()
+	var out string
 	switch {
 	case o.Size <= 0:
 		return i18n.T(l, "format.unknownsize")
 	case o.SizeEstimated:
-		return "≈" + i18n.Size(l, o.Size)
+		out = "≈" + i18n.Size(l, o.Size)
+	default:
+		out = i18n.Size(l, o.Size)
 	}
-	return i18n.Size(l, o.Size)
+	if o.Container == planner.MP3 {
+		// What is downloaded, not the MP3's own size (PRD 6.2).
+		return i18n.F(l, "format.dlsize", out)
+	}
+	return out
 }
 
 // jobLine describes a job's progress for its row: stage, amount, speed and
@@ -684,9 +866,6 @@ func (m *Model) jobLine(j jobs.Job) string {
 			parts = append(parts, i18n.F(l, "error.retryin", j.RetryAfter))
 		}
 	}
-	if j.State == jobs.WaitingTool {
-		parts = append(parts, i18n.T(l, "job.phase3"))
-	}
 	return strings.Join(parts, " · ")
 }
 
@@ -697,7 +876,9 @@ func stateText(l i18n.Lang, j jobs.Job) string {
 	case jobs.Looking:
 		return i18n.T(l, "state.looking")
 	case jobs.WaitingTool:
-		return i18n.T(l, "state.tool")
+		return i18n.F(l, "state.tool.of", toolName(l, components.Name(cmp.Or(j.Tool, "yt-dlp"))))
+	case jobs.Converting:
+		return i18n.T(l, "state.convert")
 	case jobs.NeedsAction:
 		if j.Duplicate {
 			return i18n.T(l, "job.duplicate")

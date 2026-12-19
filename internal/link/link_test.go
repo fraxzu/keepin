@@ -102,3 +102,48 @@ func TestParseText(t *testing.T) {
 		t.Fatalf("two links: %v", err)
 	}
 }
+
+// TestPostShapes: links of the four yt-dlp platforms are accepted only in
+// the forms of one post, cleaned of tracking parameters (PRD 6.1).
+func TestPostShapes(t *testing.T) {
+	ok := map[string][2]string{
+		"https://www.tiktok.com/@patroxofficial/video/6742501081818877190?langCountry=en": {"https://www.tiktok.com/@patroxofficial/video/6742501081818877190", "6742501081818877190"},
+		"https://vm.tiktok.com/ZTR45GpSF/":                                                {"https://vm.tiktok.com/ZTR45GpSF/", ""},
+		"https://vt.tiktok.com/ZSe4FqkKd":                                                 {"https://vt.tiktok.com/ZSe4FqkKd", ""},
+		"https://www.tiktok.com/t/ZT8abc/":                                                {"https://www.tiktok.com/t/ZT8abc/", ""},
+		"https://www.instagram.com/reel/Chunk8-jurw/?igsh=abc":                            {"https://www.instagram.com/reel/Chunk8-jurw/", "Chunk8-jurw"},
+		"https://instagram.com/p/BQ0eAlwhDrw":                                             {"https://instagram.com/p/BQ0eAlwhDrw", "BQ0eAlwhDrw"},
+		"https://www.instagram.com/someone/reel/CDUMkliABpa/":                             {"https://www.instagram.com/someone/reel/CDUMkliABpa/", "CDUMkliABpa"},
+		"https://www.facebook.com/cnn/videos/10155529876156509/":                          {"https://www.facebook.com/cnn/videos/10155529876156509/", "10155529876156509"},
+		"https://www.facebook.com/watch/?v=647537299265662&ref=sharing":                   {"https://www.facebook.com/watch/?v=647537299265662", "647537299265662"},
+		"https://fb.watch/aBcD12/":                                                        {"https://fb.watch/aBcD12/", ""},
+		"https://www.facebook.com/reel/1234567890":                                        {"https://www.facebook.com/reel/1234567890", "1234567890"},
+		"https://www.facebook.com/share/v/1AbCdEf/":                                       {"https://www.facebook.com/share/v/1AbCdEf/", ""},
+		"https://twitter.com/captainamerica/status/719944021058060289?s=20":               {"https://twitter.com/captainamerica/status/719944021058060289", "719944021058060289"},
+		"https://x.com/i/web/status/910031516746514432":                                   {"https://x.com/i/web/status/910031516746514432", "910031516746514432"},
+		"http://mobile.twitter.com/a_b/status/1/video/1":                                  {"https://mobile.twitter.com/a_b/status/1/video/1", "1"},
+	}
+	for in, want := range ok {
+		l, err := Parse(in)
+		if err != nil || l.URL != want[0] || l.ID != want[1] {
+			t.Errorf("%s → %+v %v, want %v", in, l, err, want)
+		}
+	}
+	for _, in := range []string{
+		"https://www.tiktok.com/@patroxofficial",
+		"https://www.tiktok.com/",
+		"https://www.tiktok.com/?_r=1",
+		"https://www.instagram.com/instagram/",
+		"https://www.instagram.com/stories/someone/123/",
+		"https://www.facebook.com/cnn",
+		"https://www.facebook.com/watch/?v=abc",
+		"https://www.facebook.com/watch/",
+		"https://x.com/home",
+		"https://twitter.com/someone",
+		"https://x.com/someone/status/12x",
+	} {
+		if l, err := Parse(in); !apperr.Is(err, apperr.InvalidLink) {
+			t.Errorf("%s accepted: %+v %v", in, l, err)
+		}
+	}
+}

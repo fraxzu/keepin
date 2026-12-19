@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"keepin.my.id/desktop/internal/apperr"
+	"keepin.my.id/desktop/internal/components"
 	"keepin.my.id/desktop/internal/i18n"
 	"keepin.my.id/desktop/internal/link"
 	"keepin.my.id/desktop/internal/planner"
@@ -23,6 +24,7 @@ var qualityKeys = []struct {
 	{planner.Up480, "quality.480"},
 	{planner.PrefM4A, "quality.m4a"},
 	{planner.PrefOpus, "quality.opus"},
+	{planner.PrefMP3, "quality.mp3"},
 }
 
 func qualityLabel(l i18n.Lang, pref string) string {
@@ -68,6 +70,8 @@ func optionName(l i18n.Lang, o planner.Option) string {
 		return i18n.F(l, "format.class", planner.ClassLabel(o.Class))
 	case o.Container == planner.WebM:
 		return i18n.T(l, "quality.opus")
+	case o.Container == planner.MP3:
+		return i18n.T(l, "quality.mp3")
 	}
 	return i18n.T(l, "quality.m4a")
 }
@@ -77,6 +81,9 @@ func optionName(l i18n.Lang, o planner.Option) string {
 func optionSpoken(l i18n.Lang, o planner.Option) string {
 	if o.Kind == planner.Video {
 		return fmt.Sprintf("%s, %d × %d, %s", optionName(l, o), o.Width, o.Height, planner.CodecName(o.VideoCodec))
+	}
+	if o.Container == planner.MP3 {
+		return fmt.Sprintf("%s, %s", optionName(l, o), i18n.T(l, "format.mp3.note"))
 	}
 	return fmt.Sprintf("%s, %s", optionName(l, o), planner.CodecName(o.AudioCodec))
 }
@@ -107,6 +114,7 @@ func downloadScreen(m *Model, root ui.Element) {
 				ui.Show(func() bool { return m.state.Get() == lkError }, func() { errorState(m) })
 				ui.Show(func() bool { return m.state.Get() == lkResult }, func() { resultState(m, compact) })
 				ui.Show(func() bool { return m.state.Get() == lkBulk }, func() { bulkState(m) })
+				ui.Show(func() bool { return m.state.Get() == lkTool }, func() { toolState(m) })
 			})
 		})
 	})
@@ -118,10 +126,16 @@ func downloadScreen(m *Model, root ui.Element) {
 func inputGroup(m *Model, compact func() bool) {
 	group := ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Group().Label(m.t("input.group"))
 	group.Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Height(52), s.Radius(pillRadius), s.BorderWidth(1),
-			s.BorderColor(controlEdge), s.Background(s.Palette.Surface), s.PaddingLeft(18), s.PaddingRight(6),
+		// The buttons sit inset by the same 10 DIPs on every side, room for
+		// a button's focus ring inside the field's edge. The field draws its
+		// 2-DIP focus outline only while its text has the focus: a focused
+		// button shows its own ring, never doubled by the field's, which
+		// made Search look stuck to the edge.
+		textFocus := ui.NewSignal(false)
+		ui.Row().Style(s.Width(s.Fill), s.Height(60), s.Radius(pillRadius), s.BorderWidth(1),
+			s.BorderColor(controlEdge), s.Background(s.Palette.Surface), s.PaddingLeft(22), s.PaddingRight(10),
 			s.Gap(8), s.Align(s.Center),
-			s.FocusWithin(s.BorderColor(s.Palette.Text), s.BorderWidth(2))).Children(func() {
+			s.When(textFocus.Get, s.Of(s.BorderColor(s.Palette.Text), s.BorderWidth(2)))).Children(func() {
 			// The link icon becomes the platform's name once recognized.
 			ui.Show(func() bool { return m.recognized() == "" }, func() {
 				ui.Icon(iconLink).Style(s.Width(18), s.Height(18), s.TextColor(s.Palette.TextMuted))
@@ -135,6 +149,7 @@ func inputGroup(m *Model, compact func() bool) {
 				OnChange(m.linkChanged).
 				Label(m.t("input.label")).
 				AutoFocus().
+				OnFocus(textFocus.Set).
 				Style(s.Grow(1), s.MinWidth(80), s.Height(s.Fill), s.FontSize(sizeBody), s.TextColor(s.Palette.Text),
 					s.PlaceholderColor(s.Palette.TextMuted))
 			m.hasInput = true
@@ -392,6 +407,9 @@ func optionDetails(l i18n.Lang, o planner.Option) []string {
 		}
 		return out
 	}
+	if o.Container == planner.MP3 {
+		return []string{i18n.T(l, "format.mp3.note"), o.Container.Ext()}
+	}
 	return []string{planner.CodecName(o.AudioCodec), o.Container.Ext()}
 }
 
@@ -475,6 +493,12 @@ func formatRows(m *Model, compact func() bool) {
 						}
 						if o.NoAudio {
 							badge(kindWarning, i18n.T(l, "format.noaudio"))
+						}
+						if o.Tool != "" && m.d.Components != nil {
+							// MP3 says ahead that it needs FFmpeg (PRD 4.3).
+							ui.Show(func() bool { return m.comps.Get()[components.Name(o.Tool)].Phase != components.Ready }, func() {
+								badge(kindInfo, i18n.F(l, "format.needs", toolName(l, components.Name(o.Tool))))
+							})
 						}
 					})
 					ui.Text(m.fmtSize(o)).Style(numText, s.NoWrap(true))

@@ -2,9 +2,12 @@ package settings
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"keepin.my.id/desktop/internal/apperr"
@@ -13,7 +16,7 @@ import (
 func TestLoadMissingGivesDefaults(t *testing.T) {
 	st := &Store{Path: filepath.Join(t.TempDir(), "Keepin", "settings.json")}
 	s, err := st.Load()
-	if err != nil || s != Defaults() {
+	if err != nil || !reflect.DeepEqual(s, Defaults()) {
 		t.Fatalf("Load = %+v, %v", s, err)
 	}
 	if s.Quality != "1080" || s.MaxActive != 2 || s.Language != "id" || s.Theme != ThemeSystem {
@@ -30,7 +33,7 @@ func TestSaveAndReload(t *testing.T) {
 	}
 	got, err := (&Store{Path: st.Path}).Load()
 	want.SchemaVersion = SchemaVersion
-	if err != nil || got != want {
+	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("reloaded %+v, %v; want %+v", got, err, want)
 	}
 	// No temporary file is left beside it.
@@ -63,7 +66,7 @@ func TestDamagedFileKeepsDefaultsAndIsNotOverwrittenOnLoad(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "settings.json")
 	os.WriteFile(p, []byte("{not json"), 0o644)
 	s, err := (&Store{Path: p}).Load()
-	if apperr.CodeOf(err) != apperr.StateWriteFailed || s != Defaults() {
+	if apperr.CodeOf(err) != apperr.StateWriteFailed || !reflect.DeepEqual(s, Defaults()) {
 		t.Fatalf("damaged: %+v, %v", s, err)
 	}
 	if b, _ := os.ReadFile(p); string(b) != "{not json" {
@@ -105,5 +108,143 @@ func TestFailedReplaceKeepsOldFile(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(filepath.Dir(p)); len(entries) != 1 {
 		t.Fatalf("a failed save left %d entries", len(entries))
+	}
+}
+
+// TestUpdateKeepsComponentChoices: the interface and the component manager
+// both write through Update, and neither loses the other's change.
+func TestUpdateKeepsComponentChoices(t *testing.T) {
+	st := &Store{Path: filepath.Join(t.TempDir(), "settings.json")}
+	if _, err := st.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Update(func(s *Settings) {
+		s.Components = map[string]Choice{"yt-dlp": {"granted", "yt-dlp/yt-dlp"}}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Update(func(s *Settings) { s.Language = "en" }); err != nil {
+		t.Fatal(err)
+	}
+	back, err := (&Store{Path: st.Path}).Load()
+	if err != nil || back.Language != "en" || back.Components["yt-dlp"].Decision != "granted" {
+		t.Fatalf("after restart = %+v %v", back, err)
+	}
+	// Concurrent updates lose nothing.
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			st.Update(func(s *Settings) {
+				if s.Components == nil {
+					s.Components = map[string]Choice{}
+				}
+				s.Components[fmt.Sprintf("c%d", i)] = Choice{"later", "p"}
+			})
+		}()
+	}
+	wg.Wait()
+	if n := len(st.Current().Components); n != 21 {
+		t.Errorf("%d choices kept, want 21", n)
+	}
+}
+
+func TestBadChoicesAreNoConsent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	os.WriteFile(path, []byte(`{"schemaVersion":1,"components":{"yt-dlp":{"decision":"yes","publisher":"yt-dlp/yt-dlp"},"ffmpeg":{"decision":"granted"},"deno":{"decision":"later","publisher":"denoland/deno"}}}`), 0o644)
+	s, err := (&Store{Path: path}).Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Components) != 1 || s.Components["deno"].Decision != "later" {
+		t.Errorf("choices = %+v", s.Components)
+	}
+}
+
+func TestFailedUpdateChangesNothing(t *testing.T) {
+	dir := t.TempDir()
+	st := &Store{Path: filepath.Join(dir, "settings.json")}
+	st.Load()
+	st.Update(func(s *Settings) { s.Theme = ThemeDark })
+	st.Replace = func(src, dst string) error { return errors.New("disk said no") }
+	if _, err := st.Update(func(s *Settings) { s.Components = map[string]Choice{"yt-dlp": {"granted", "p"}} }); err == nil {
+		t.Fatal("update reported success")
+	}
+	if c := st.Current(); c.Components != nil || c.Theme != ThemeDark {
+		t.Errorf("memory changed: %+v", c)
+	}
+}
+
+// A newer Keepin may give any member another shape: the file is still
+// recognised as newer and never overwritten, and what still reads is used
+// (review P3-R1-01).
+func TestNewerFileOfAnotherShapeIsNeverOverwritten(t *testing.T) {
+	for _, body := range []string{
+		`{"schemaVersion": 2, "language": "en", "components": [{"name": "yt-dlp", "decision": "granted"}]}`,
+		`{"schemaVersion": 2, "language": "en", "maxActive": "four", "theme": {"mode": "dark"}}`,
+		`{"schemaVersion": 2.5, "language": "en"}`,
+		"\xef\xbb\xbf" + `{"language": "en", "schemaVersion": 1e999, "quality": ["720"]}`,
+	} {
+		t.Run(body, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "settings.json")
+			os.WriteFile(p, []byte(body), 0o644)
+			st := &Store{Path: p}
+			s, err := st.Load()
+			if !errors.Is(err, ErrNewer) || s.Language != "en" {
+				t.Fatalf("newer: %+v, %v", s, err)
+			}
+			if s.MaxActive != Defaults().MaxActive || s.Components != nil {
+				t.Errorf("a member of another shape was not left at its default: %+v", s)
+			}
+			if err := st.Save(Defaults()); !errors.Is(err, ErrNewer) {
+				t.Errorf("Save over a newer file: %v", err)
+			}
+			if _, err := st.Update(func(s *Settings) { s.Theme = ThemeDark }); !errors.Is(err, ErrNewer) {
+				t.Errorf("Update over a newer file: %v", err)
+			}
+			if b, _ := os.ReadFile(p); string(b) != body {
+				t.Fatal("newer file overwritten")
+			}
+		})
+	}
+}
+
+// A file without a schema is still read as this one's: settings from
+// before the schema existed keep working.
+func TestFileWithoutSchemaIsRead(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "settings.json")
+	os.WriteFile(p, []byte(`{"language": "en", "maxActive": 3}`), 0o644)
+	st := &Store{Path: p}
+	s, err := st.Load()
+	if err != nil || s.Language != "en" || s.MaxActive != 3 {
+		t.Fatalf("%+v, %v", s, err)
+	}
+	if err := st.Save(s); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The schema key is matched as encoding/json matches it, ignoring case and
+// taking the last one (independent review of Revision 2).
+func TestNewerFileKeyedInAnotherCaseIsNeverOverwritten(t *testing.T) {
+	for _, body := range []string{
+		`{"SchemaVersion": 2, "language": "en"}`,
+		`{"SCHEMAVERSION": 2, "language": "en"}`,
+		`{"schemaVersion": 1, "SchemaVersion": 2, "language": "en"}`,
+		`{"schemaVersion": 2, "language": "en", "schemaVersion": null}`,
+	} {
+		t.Run(body, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "settings.json")
+			os.WriteFile(p, []byte(body), 0o644)
+			st := &Store{Path: p}
+			if _, err := st.Load(); !errors.Is(err, ErrNewer) {
+				t.Errorf("Load = %v", err)
+			}
+			st.Save(Defaults())
+			if b, _ := os.ReadFile(p); string(b) != body {
+				t.Error("newer file overwritten")
+			}
+		})
 	}
 }

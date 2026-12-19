@@ -975,7 +975,7 @@ func TestTabWithoutFormatTurnsDownloadOff(t *testing.T) {
 		h := newHarness(t, 960, 680, false, st)
 		h.looker.videos = map[string]fakeVideo{"videoonly11": {"Tanpa audio", planner.Options(&platform.Media{Streams: []platform.Stream{
 			{ID: "137", Container: "mp4", Width: 1920, Height: 1080, VideoCodec: "avc1.640028", Size: 18000},
-			{ID: "140", Container: "mp4", AudioCodec: "mp4a.40.5", Size: 100}, // HE-AAC: not offered
+			{ID: "140", Container: "mp4", AudioCodec: "ac-3", Size: 100}, // AC-3: not offered
 		}})}}
 		h.tt.Focus(c.edit)
 		h.tt.Type("https://youtu.be/videoonly11")

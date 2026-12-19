@@ -17,19 +17,24 @@ import (
 // core lists the shared packages, relative to internal/.
 var core = []string{
 	"apperr",
+	"components",
 	"engine",
 	"fsutil",
 	"i18n",
 	"jobs",
 	"link",
+	"media/mp3check",
 	"media/mp4check",
 	"media/mp4mux",
+	"media/mp4probe",
 	"media/mp4test",
 	"media/webm",
 	"planner",
 	"platform",
 	"platform/youtube",
+	"platform/ytdlp",
 	"settings",
+	"tool",
 	"transfer",
 }
 

@@ -58,6 +58,8 @@ type fakeYouTube struct {
 	refuse403 atomic.Int32
 	served    atomic.Int64 // media bytes served
 	players   atomic.Int32
+	// noFormats answers with streams the native route cannot use.
+	noFormats bool
 	// durations overrides the approxDurationMs of an itag.
 	durations map[string]int
 	title     string
@@ -165,6 +167,10 @@ func (f *fakeYouTube) answer(id string) map[string]any {
 			format("140", `audio/mp4; codecs="mp4a.40.2"`, 0, 0),
 		},
 	}
+	if f.noFormats {
+		ans["streamingData"] = map[string]any{"expiresInSeconds": "21540", "adaptiveFormats": []any{
+			format("248", `video/webm; codecs="vp9"`, 1920, 1080)}}
+	}
 	return ans
 }
 
@@ -185,7 +191,7 @@ func TestLookupAndRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if lk.Media.Title != f.title || lk.Media.Duration != 4*time.Second || len(lk.Options) != 2 {
+	if lk.Media.Title != f.title || lk.Media.Duration != 4*time.Second || len(lk.Options) != 3 {
 		t.Fatalf("lookup = %+v, %d options", lk.Media, len(lk.Options))
 	}
 	opt, err := planner.Choose(lk.Options, planner.Up1080)
