@@ -224,3 +224,26 @@ func TestFileWithoutSchemaIsRead(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The schema key is matched as encoding/json matches it, ignoring case and
+// taking the last one (independent review of Revision 2).
+func TestNewerFileKeyedInAnotherCaseIsNeverOverwritten(t *testing.T) {
+	for _, body := range []string{
+		`{"SchemaVersion": 2, "language": "en"}`,
+		`{"SCHEMAVERSION": 2, "language": "en"}`,
+		`{"schemaVersion": 1, "SchemaVersion": 2, "language": "en"}`,
+	} {
+		t.Run(body, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "settings.json")
+			os.WriteFile(p, []byte(body), 0o644)
+			st := &Store{Path: p}
+			if _, err := st.Load(); !errors.Is(err, ErrNewer) {
+				t.Errorf("Load = %v", err)
+			}
+			st.Save(Defaults())
+			if b, _ := os.ReadFile(p); string(b) != body {
+				t.Error("newer file overwritten")
+			}
+		})
+	}
+}

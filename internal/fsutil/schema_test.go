@@ -22,8 +22,26 @@ func TestSchemaOfReadsOnlyTheVersion(t *testing.T) {
 		{`{"schemaVersion":1.5}`, 2},
 		{`{"schemaVersion":2e3}`, 2000},
 		{`{"schemaVersion":1e999}`, math.MaxInt32},
+		{`{"schemaVersion":1e999999999999}`, math.MaxInt32},
+		{`{"schemaVersion":1.0000000000000001}`, 2},
+		{`{"schemaVersion":1e-999999999999}`, 0},
+		{`{"schemaVersion":1e600000000}`, math.MaxInt32},
+		{`{"schemaVersion":-1e600000000}`, math.MinInt32},
+		{`{"schemaVersion":2147483646.5}`, math.MaxInt32},
+		{`{"schemaVersion":-1e999999999999}`, math.MinInt32},
 		{`{"schemaVersion":0}`, 0},
+		{`{"schemaVersion":-0}`, 0},
+		{`{"schemaVersion":0.5}`, 0},
 		{`{"schemaVersion":-4}`, -4},
+		{`{"schemaVersion":-4.5}`, -5},
+		{`{"schemaVersion":-1e999}`, math.MinInt32},
+		// matched as encoding/json matches a field: any case, the last one
+		{`{"SchemaVersion":2}`, 2},
+		{`{"SCHEMAVERSION":3,"components":[]}`, 3},
+		{`{"schemaVersion":1,"SchemaVersion":2}`, 2},
+		{`{"schemaVersion":2,"schemaversion":1}`, 1},
+		{`{"schema\u0056ersion":2}`, 2},
+		{" \r\n\t{\"schemaVersion\" :\n 2 } \n", 2},
 	} {
 		got, err := SchemaOf([]byte(tc.body))
 		if err != nil || got != tc.want {
@@ -34,6 +52,8 @@ func TestSchemaOfReadsOnlyTheVersion(t *testing.T) {
 		``, `null`, `[]`, `[{"schemaVersion":2}]`, `"x"`, `{`, `{"schemaVersion":2`,
 		`{}`, `{"schemaVersion":null}`, `{"schemaVersion":"2"}`, `{"schemaVersion":true}`,
 		`{"schemaVersion":[2]}`, `{"schemaVersion":{"major":2}}`,
+		`{"schemaVersion":2} x`, `{"schemaVersion":2}{}`, `{"schemaVersion":-}`, `{"schemaVersion":+2}`,
+		`{"schemaVersion":.5}`, `{"schemaVersion":01}`, `{"schemaVersion":2,}`, `{"schema":2}`,
 	} {
 		if _, err := SchemaOf([]byte(body)); !errors.Is(err, ErrNoSchema) {
 			t.Errorf("%q: %v", body, err)
