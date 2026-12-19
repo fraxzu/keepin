@@ -193,6 +193,7 @@ func (c *Client) media(videoID string, ans *playerAnswer) (*platform.Media, erro
 		droppedHost, droppedContainer        int
 		droppedCodec, droppedSpatial         int
 		hasKeptAdaptiveHD, hasKeptAAC        bool
+		maxKept, maxDropped                  int
 		playerLoudness                       *number
 	)
 	if ans.PlayerConfig.AudioConfig.LoudnessDB != nil {
@@ -212,11 +213,15 @@ func (c *Client) media(videoID string, ans *playerAnswer) (*platform.Media, erro
 				drm++
 				continue
 			}
-			isHD, isAACTrack := classifyFormat(f)
+			cls, isAACTrack := classifyFormat(f)
+			isHD := cls > 360
 			if f.URL == "" {
 				ciphered++
 				if adaptive && isHD {
 					droppedHD++
+				}
+				if adaptive {
+					maxDropped = max(maxDropped, cls)
 				}
 				if isAACTrack {
 					droppedAAC++
@@ -231,6 +236,9 @@ func (c *Client) media(videoID string, ans *playerAnswer) (*platform.Media, erro
 					if adaptive && isHD {
 						droppedHD++
 					}
+					if adaptive {
+						maxDropped = max(maxDropped, cls)
+					}
 					if isAACTrack {
 						droppedAAC++
 					}
@@ -239,6 +247,9 @@ func (c *Client) media(videoID string, ans *playerAnswer) (*platform.Media, erro
 					if adaptive && isHD {
 						droppedHD++
 					}
+					if adaptive {
+						maxDropped = max(maxDropped, cls)
+					}
 					if isAACTrack {
 						droppedAAC++
 					}
@@ -246,6 +257,9 @@ func (c *Client) media(videoID string, ans *playerAnswer) (*platform.Media, erro
 					droppedTarget++
 					if adaptive && isHD {
 						droppedHD++
+					}
+					if adaptive {
+						maxDropped = max(maxDropped, cls)
 					}
 					if isAACTrack {
 						droppedAAC++
@@ -261,8 +275,11 @@ func (c *Client) media(videoID string, ans *playerAnswer) (*platform.Media, erro
 				}
 				continue
 			}
-			if s.HasVideo() && !s.HasAudio() && s.Container == "mp4" && mp4VideoCodec(s.VideoCodec) && s.ShortSide() > 360 {
-				hasKeptAdaptiveHD = true
+			if s.HasVideo() && !s.HasAudio() && s.Container == "mp4" && mp4VideoCodec(s.VideoCodec) {
+				maxKept = max(maxKept, s.ShortSide())
+				if s.ShortSide() > 360 {
+					hasKeptAdaptiveHD = true
+				}
 			}
 			if !s.HasVideo() && s.HasAudio() && s.Container == "mp4" && aacCodec(s.AudioCodec) {
 				hasKeptAAC = true
@@ -328,8 +345,12 @@ func (c *Client) media(videoID string, ans *playerAnswer) (*platform.Media, erro
 		}
 		return nil, &apperr.Error{Code: apperr.NoFormat, Detail: "YouTube listed no streams for this client", Fallback: true}
 	}
-	if !hasKeptAdaptiveHD && droppedHD > 0 {
-		return m, (&apperr.Error{Code: apperr.NoFormat, Detail: "adaptive HD streams need the fallback"}).WithFallback()
+	// A higher class left out for a technical reason (a signature, the n
+	// parameter, OTF) while the native route keeps 480p or less: the
+	// fallback is asked for a better one (owner, 2026-12-20). A source that
+	// only has 480p or 360p keeps its own classes, never upscaled.
+	if maxDropped > maxKept && maxKept <= maxNativeOnly {
+		return m, (&apperr.Error{Code: apperr.NoFormat, Detail: "higher classes need the fallback"}).WithFallback()
 	}
 	if hasKeptAdaptiveHD && !hasKeptAAC && droppedAAC > 0 {
 		return m, (&apperr.Error{Code: apperr.NoFormat, Detail: "standalone AAC audio streams need the fallback"}).WithFallback()
@@ -351,27 +372,37 @@ func mp4VideoCodec(c string) bool {
 	return strings.HasPrefix(c, "avc1") || strings.HasPrefix(c, "avc3") || strings.HasPrefix(c, "av01")
 }
 
-func classifyFormat(f *playerFormat) (isHD, isStandaloneAAC bool) {
+// maxNativeOnly is the highest class the native route keeps without asking
+// the fallback for a higher one it had to leave out.
+const maxNativeOnly = 480
+
+// classifyFormat returns the class (short side) of an MP4 video format
+// Keepin can save (H.264, AV1), 0 for any other, and whether the format is
+// stereo AAC audio of its own.
+func classifyFormat(f *playerFormat) (class int, isStandaloneAAC bool) {
 	mediaType, params, err := mime.ParseMediaType(f.MimeType)
 	if err != nil {
-		return false, false
+		return 0, false
 	}
 	kind, container, _ := strings.Cut(mediaType, "/")
 	codecs := splitCodecs(params["codecs"])
 	switch kind {
 	case "video":
+		if container != "mp4" || len(codecs) == 0 || !mp4VideoCodec(codecs[0]) {
+			break
+		}
 		w, h := int(f.Width), int(f.Height)
 		if w > 0 && h > 0 {
-			isHD = min(w, h) > 360
+			class = min(w, h)
 		} else if h > 0 {
-			isHD = h > 360
+			class = h
 		}
 	case "audio":
 		if container == "mp4" && len(codecs) > 0 && aacCodec(codecs[0]) && f.AudioChannels <= 2 && f.SpatialAudioType == "" {
 			isStandaloneAAC = true
 		}
 	}
-	return isHD, isStandaloneAAC
+	return class, isStandaloneAAC
 }
 
 func splitCodecs(raw string) []string {

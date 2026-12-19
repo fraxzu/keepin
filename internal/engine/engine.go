@@ -191,8 +191,8 @@ func (e *Engine) Lookup(ctx context.Context, text string) (*Lookup, error) {
 		return nil, err
 	}
 	opts := planner.Options(m)
-	if native != nil && (len(opts) == 0 || topClass(opts) < topClass(native.Options)) {
-		return native, nil // the fallback offers less
+	if native != nil && !fallbackBetter(native.Options, opts) {
+		return native, nil // the fallback offers nothing better
 	}
 	if len(opts) == 0 {
 		return nil, apperr.New(apperr.NoFormat, "no format Keepin can save")
@@ -200,15 +200,63 @@ func (e *Engine) Lookup(ctx context.Context, text string) (*Lookup, error) {
 	return &Lookup{Link: l, Media: m, Options: opts}, nil
 }
 
-// topClass is the highest video class of options, 0 without video.
-func topClass(opts []planner.Option) int {
-	best := 0
-	for _, o := range opts {
-		if o.Kind == planner.Video && o.Class > best {
-			best = o.Class
+// topVideo is the highest video option, nil without video.
+func topVideo(opts []planner.Option) *planner.Option {
+	var best *planner.Option
+	for i := range opts {
+		if o := &opts[i]; o.Kind == planner.Video && (best == nil || o.Class > best.Class) {
+			best = o
 		}
 	}
 	return best
+}
+
+// topClass is the highest video class of options, 0 without video.
+func topClass(opts []planner.Option) int {
+	if o := topVideo(opts); o != nil {
+		return o.Class
+	}
+	return 0
+}
+
+// fallbackBetter reports whether the fallback's options beat the native
+// route's: a higher top class, or at the same class a codec that plays
+// more widely (H.264 over AV1), the video's own AAC track rather than one
+// borrowed from a low muxed file, or sound rather than none. Anything else
+// keeps the native route, which runs no tool (owner, 2026-12-20).
+func fallbackBetter(native, fb []planner.Option) bool {
+	n, f := topVideo(native), topVideo(fb)
+	switch {
+	case f == nil:
+		return false
+	case n == nil:
+		return true
+	case f.Class != n.Class:
+		return f.Class > n.Class
+	}
+	if rf, rn := codecRank(f.VideoCodec), codecRank(n.VideoCodec); rf != rn {
+		return rf > rn
+	}
+	if bf, bn := borrowedAudio(f), borrowedAudio(n); bf != bn {
+		return !bf
+	}
+	return n.NoAudio && !f.NoAudio
+}
+
+// codecRank: H.264 plays everywhere, AV1 needs a recent decoder.
+func codecRank(codec string) int {
+	switch {
+	case strings.HasPrefix(codec, "avc1"), strings.HasPrefix(codec, "avc3"):
+		return 2
+	case strings.HasPrefix(codec, "av01"):
+		return 1
+	}
+	return 0
+}
+
+// borrowedAudio reports a video whose sound comes from another, muxed file.
+func borrowedAudio(o *planner.Option) bool {
+	return len(o.Streams) == 2 && o.Streams[1].HasVideo()
 }
 
 func (e *Engine) viaYtDlp(ctx context.Context, l link.Link) (*platform.Media, error) {

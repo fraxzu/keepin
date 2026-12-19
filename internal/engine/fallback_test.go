@@ -2,11 +2,14 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"testing"
+	"time"
 
 	"keepin.my.id/desktop/internal/apperr"
 	"keepin.my.id/desktop/internal/components"
 	"keepin.my.id/desktop/internal/planner"
+	"keepin.my.id/desktop/internal/platform"
 	"keepin.my.id/desktop/internal/platform/ytdlp"
 )
 
@@ -83,5 +86,36 @@ func TestRefreshFindsTheStreamWhenTheFallbackIsAsked(t *testing.T) {
 	src, err := e.refresher(m, m.Streams[muxed])(context.Background())
 	if err != nil || src.URL == "" {
 		t.Fatalf("refresh = %+v, %v", src, err)
+	}
+}
+
+// At the same top class the fallback wins only with a wider-playing codec,
+// the video's own AAC track or sound at all; otherwise the native route
+// stays (owner, 2026-12-20).
+func TestFallbackBetterAtTheSameClass(t *testing.T) {
+	v := func(h int, codec string) platform.Stream {
+		return platform.Stream{ID: fmt.Sprintf("v%d%s", h, codec), Container: "mp4", VideoCodec: codec, Width: h * 16 / 9, Height: h, Size: 1000}
+	}
+	aac := platform.Stream{ID: "140", Container: "mp4", AudioCodec: "mp4a.40.2", Bitrate: 128_000, Size: 100}
+	muxed := platform.Stream{ID: "18", Container: "mp4", VideoCodec: "avc1.42001E", AudioCodec: "mp4a.40.2", Width: 640, Height: 360, Size: 500}
+	opts := func(s ...platform.Stream) []planner.Option {
+		return planner.Options(&platform.Media{Duration: time.Minute, Streams: s})
+	}
+	for _, c := range []struct {
+		name       string
+		native, fb []planner.Option
+		want       bool
+	}{
+		{"higher class", opts(v(480, "avc1.4D401F"), aac), opts(v(720, "av01.0.08M.08"), aac), true},
+		{"lower class", opts(v(720, "avc1.4D401F"), aac), opts(v(480, "avc1.4D401F"), aac), false},
+		{"same class, H.264 native vs AV1", opts(v(720, "avc1.4D401F"), aac), opts(v(720, "av01.0.08M.08"), aac), false},
+		{"same class, AV1 native vs H.264", opts(v(720, "av01.0.08M.08"), aac), opts(v(720, "avc1.4D401F"), aac), true},
+		{"same class, borrowed sound vs own AAC", opts(v(720, "avc1.4D401F"), muxed), opts(v(720, "avc1.4D401F"), aac), true},
+		{"same everything", opts(v(720, "avc1.4D401F"), aac), opts(v(720, "avc1.4D401F"), aac), false},
+		{"fallback has no video", opts(v(360, "avc1.4D401F"), aac), opts(aac), false},
+	} {
+		if got := fallbackBetter(c.native, c.fb); got != c.want {
+			t.Errorf("%s: fallbackBetter = %v, want %v", c.name, got, c.want)
+		}
 	}
 }
