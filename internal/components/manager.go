@@ -93,9 +93,11 @@ type Status struct {
 	RemoveErr error
 }
 
-// UpdateAvailable reports an installed version other than the approved.
+// UpdateAvailable reports an installation other than the approved
+// release: another version, or the same version from another publisher or
+// asset.
 func (s Status) UpdateAvailable() bool {
-	return s.Installed != nil && s.Installed.Version != s.Release.Version
+	return s.Installed != nil && !s.Installed.Is(s.Release)
 }
 
 // Config is what a manager needs.
@@ -368,15 +370,24 @@ func (inst *Installed) validate(name Name, rel Release) error {
 	return nil
 }
 
-// required names the files an installation must have to be Ready. For the
-// approved release, that is every file the manifest keeps, such as
-// FFmpeg's DLLs (review P3-R1-02): a record that leaves one out is not
-// complete, whatever it lists. An earlier version, kept until its update
-// succeeds, was installed from that version's own manifest, which this
-// Keepin no longer has: its record, checked above for the executable, is
-// the only list there is.
+// Is reports whether the installation is the approved release: its
+// version, from its publisher, of its asset. It is the one definition the
+// file check, Install and UpdateAvailable share (independent review of
+// Revision 2).
+func (inst *Installed) Is(rel Release) bool {
+	return inst != nil && inst.Version == rel.Version && inst.Asset == rel.Asset && inst.Publisher == rel.Publisher
+}
+
+// required names the files an installation must have to be Ready. For
+// the approved version, that is every file the manifest keeps, such as
+// FFmpeg's DLLs (review P3-R1-02), even when the record names another
+// publisher or asset: a record that leaves one out is not complete,
+// whatever it lists, and Install replaces it. An earlier version, kept
+// until its update succeeds, was installed from that version's own
+// manifest, which this Keepin no longer has: its record, checked above
+// for the executable, is the only list there is.
 func (inst *Installed) required(rel Release) []string {
-	if inst.Version != rel.Version || inst.Asset != rel.Asset || inst.Publisher != rel.Publisher {
+	if inst.Version != rel.Version {
 		return []string{rel.Exe}
 	}
 	names := make([]string, 0, len(rel.Files))
@@ -567,7 +578,7 @@ func (m *Manager) Install(name Name) error {
 	case it.phase == Fetching || it.phase == Checking:
 		m.mu.Unlock()
 		return nil
-	case it.phase == Ready && it.inst.Version == it.rel.Version:
+	case it.phase == Ready && it.inst.Is(it.rel):
 		m.mu.Unlock()
 		return nil
 	}
@@ -865,18 +876,34 @@ func (m *Manager) install(ctx context.Context, rel Release, it *item) error {
 	if m.held {
 		return m.problem
 	}
-	m.removeVersion(rel.Name, rel.Version)
+	// A folder of the same version, the installation being replaced or a
+	// leftover, moves aside rather than going first: should anything below
+	// fail, it comes back as it was, and the record still matches it.
+	aside := filepath.Join(stage, "previous")
+	if _, err := os.Stat(final); err == nil {
+		if err := os.Rename(final, aside); err != nil {
+			return apperr.Wrap(apperr.ToolIntegrity, err, "the component is in use; try again when it is done")
+		}
+	}
+	restore := func() {
+		m.removeVersion(rel.Name, rel.Version)
+		if _, err := os.Stat(aside); err == nil {
+			os.Rename(aside, final)
+		}
+	}
 	if err := os.MkdirAll(filepath.Dir(final), 0o755); err != nil {
+		restore()
 		return apperr.Wrap(apperr.FolderDenied, err, "creating the component folder")
 	}
 	if err := os.Rename(place, final); err != nil {
+		restore()
 		return apperr.Wrap(apperr.FolderDenied, err, "activating the component")
 	}
 	old := it.inst
 	it.inst = inst
 	if err := m.writeStateLocked(); err != nil {
 		it.inst = old
-		m.removeVersion(rel.Name, rel.Version)
+		restore()
 		return err
 	}
 	if old != nil && old.Dir != inst.Dir && it.users == 0 {

@@ -227,7 +227,7 @@ func TestToolPromptThenLookupContinues(t *testing.T) {
 		h.until("check", func() bool { return h.tt.HasText(c.checking) })
 		comps.set(components.YtDlp, func(s *components.Status) {
 			s.Phase = components.Ready
-			s.Installed = &components.Installed{Version: s.Release.Version}
+			s.Installed = &components.Installed{Version: s.Release.Version, Publisher: s.Release.Publisher, Asset: s.Release.Asset}
 		})
 		h.until("the lookup goes on", func() bool { return h.tt.HasText("Klip TikTok") })
 		if h.looker.calls != 2 {
@@ -283,7 +283,7 @@ func TestSettingsComponents(t *testing.T) {
 	h, comps := newToolHarness(t, 960, 900, false, settings.Defaults())
 	comps.set(components.YtDlp, func(s *components.Status) {
 		s.Phase, s.Decision, s.Users = components.Ready, components.Granted, 1
-		s.Installed = &components.Installed{Version: s.Release.Version}
+		s.Installed = &components.Installed{Version: s.Release.Version, Publisher: s.Release.Publisher, Asset: s.Release.Asset}
 	})
 	comps.set(components.Deno, func(s *components.Status) {
 		s.Phase, s.Decision = components.Ready, components.Granted
@@ -372,7 +372,7 @@ func TestMP3SaysItNeedsFFmpeg(t *testing.T) {
 	h.shot("56-mp3-perlu-ffmpeg-terang")
 	comps.set(components.FFmpeg, func(s *components.Status) {
 		s.Phase = components.Ready
-		s.Installed = &components.Installed{Version: s.Release.Version}
+		s.Installed = &components.Installed{Version: s.Release.Version, Publisher: s.Release.Publisher, Asset: s.Release.Asset}
 	})
 	h.until("badge gone", func() bool { return !h.tt.HasText("Perlu FFmpeg") })
 }

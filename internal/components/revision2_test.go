@@ -271,3 +271,123 @@ func TestEveryVersionNeedsItsExecutable(t *testing.T) {
 		t.Errorf("status = %v", s)
 	}
 }
+
+// The approved release is one definition everywhere: a record of the
+// approved version from another publisher or asset is not it, so it must
+// not pass the required-file check while Install takes it as current
+// (independent review of Revision 2).
+func TestApprovedVersionFromAnotherSourceIsNotCurrent(t *testing.T) {
+	for _, field := range []string{"publisher", "asset"} {
+		t.Run(field, func(t *testing.T) {
+			e, r, st := ffmpegEnv(t)
+			editRecord(t, e.dir, func(inst *Installed) {
+				delete(inst.Files, "avutil.dll")
+				if field == "publisher" {
+					inst.Publisher = "someone/else"
+				} else {
+					inst.Asset = "other.zip"
+				}
+			})
+			os.Remove(filepath.Join(e.dir, st.Installed.Dir, "avutil.dll"))
+			m := e.manager(t, r)
+			if s := m.Status(FFmpeg); s.Phase == Ready && !s.UpdateAvailable() {
+				t.Errorf("shown as the approved release: %v", s)
+			}
+			if l, err := m.Acquire(FFmpeg); err == nil {
+				l.Release()
+				t.Errorf("an incomplete installation was run")
+			}
+			hits := e.pub.hit("/z/pkg.zip")
+			if err := m.Install(FFmpeg); err != nil {
+				t.Fatal(err)
+			}
+			s := settle(t, m, FFmpeg)
+			if e.pub.hit("/z/pkg.zip") == hits {
+				t.Fatalf("Install did nothing: %v", s)
+			}
+			if s.Phase != Ready || s.UpdateAvailable() || s.Installed.Publisher != r.Publisher || len(s.Installed.Files) != 3 {
+				t.Errorf("after Install = %v %+v", s, s.Installed)
+			}
+		})
+	}
+}
+
+// A complete record of the approved version from another source is
+// usable, and offered as an update to the approved release.
+func TestCompleteRecordFromAnotherSourceIsAnUpdate(t *testing.T) {
+	e, r, _ := ffmpegEnv(t)
+	editRecord(t, e.dir, func(inst *Installed) { inst.Asset = "other.zip" })
+	m := e.manager(t, r)
+	s := m.Status(FFmpeg)
+	if s.Phase != Ready || !s.UpdateAvailable() {
+		t.Fatalf("status = %v", s)
+	}
+	l, err := m.Acquire(FFmpeg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Release()
+}
+
+// The schema key is matched as encoding/json matches it, ignoring case and
+// taking the last one, so a newer record keyed in another case is held.
+func TestNewerRecordKeyedInAnotherCaseIsHeld(t *testing.T) {
+	for _, body := range []string{
+		`{"SchemaVersion":2,"components":{}}`,
+		`{"SCHEMAVERSION":2,"components":[]}`,
+		`{"schemaVersion":1,"SchemaVersion":2,"components":{}}`,
+	} {
+		t.Run(body, func(t *testing.T) {
+			e, r, _, _ := installedEnv(t)
+			writeState(t, e.dir, body)
+			m := e.manager(t, r)
+			if !errors.Is(m.Problem(), ErrNewerState) {
+				t.Fatalf("problem = %v", m.Problem())
+			}
+			if err := m.Install(YtDlp); !errors.Is(err, ErrNewerState) {
+				t.Errorf("Install = %v", err)
+			}
+			settle(t, m, YtDlp)
+			if b, _ := os.ReadFile(filepath.Join(e.dir, stateFile)); string(b) != body {
+				t.Errorf("rewritten: %s", b)
+			}
+		})
+	}
+}
+
+// Replacing an installation of the same version moves it aside first:
+// when the record cannot be written, it comes back as it was, still
+// matches its record, and stays usable (independent review of Revision 2).
+func TestFailedReplacementOfTheSameVersionKeepsIt(t *testing.T) {
+	e, r, st := ffmpegEnv(t)
+	editRecord(t, e.dir, func(inst *Installed) { inst.Asset = "other.zip" })
+	m := e.manager(t, r)
+	m.cfg.Replace = func(src, dst string) error { return os.ErrPermission }
+	if err := m.Install(FFmpeg); err != nil {
+		t.Fatal(err)
+	}
+	s := settle(t, m, FFmpeg)
+	if s.Err == nil || s.Phase != Ready || s.Installed.Asset != "other.zip" {
+		t.Fatalf("after the failed replacement = %v %+v %v", s, s.Installed, s.Err)
+	}
+	for _, f := range []string{"ffmpeg.exe", "avcodec.dll", "avutil.dll"} {
+		if !exists(filepath.Join(e.dir, st.Installed.Dir, f)) {
+			t.Errorf("%s is gone", f)
+		}
+	}
+	l, err := m.Acquire(FFmpeg)
+	if err != nil {
+		t.Fatalf("the kept installation is refused: %v", err)
+	}
+	l.Release()
+	if s := e.manager(t, r).Status(FFmpeg); s.Phase != Ready || s.Installed.Asset != "other.zip" {
+		t.Errorf("after restart = %v", s)
+	}
+	m.cfg.Replace = nil
+	if err := m.Install(FFmpeg); err != nil {
+		t.Fatal(err)
+	}
+	if s := settle(t, m, FFmpeg); s.Phase != Ready || s.UpdateAvailable() || s.Err != nil {
+		t.Errorf("retry = %v %v", s, s.Err)
+	}
+}
