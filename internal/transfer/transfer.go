@@ -198,9 +198,10 @@ func (d *Downloader) Fetch(ctx context.Context, src Source, dst *os.File, start 
 				if rerr != nil {
 					return off, rerr
 				}
-				// A platform that states no size (0) is not a change of size:
-				// the size learned stays (second review of Phase 4).
-				if next.Size != 0 && next.Size != src.Size || next.Identity != src.Identity {
+				// A size not stated on one side (0) is no change of size: the
+				// one known stays, and every 206 is still held to it and to
+				// the validators (reviews of Phase 4).
+				if next.Size != 0 && src.Size != 0 && next.Size != src.Size || next.Identity != src.Identity {
 					return off, apperr.New(apperr.RestartNeeded, "the refreshed source is another version")
 				}
 				if next.Size == 0 {

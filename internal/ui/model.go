@@ -204,6 +204,7 @@ type Model struct {
 	// chosen for a job that takes no files.
 	missing *ui.Signal[map[string]bool]
 	dirErr  *ui.Signal[string]
+	checks  int // the missing-file checks started, on the window's thread
 
 	inputEl  ui.Element
 	hasInput bool
@@ -1048,6 +1049,8 @@ func (m *Model) reloadHistory() {
 		return
 	}
 	c := m.ctx
+	m.checks++
+	gen := m.checks
 	go func() {
 		gone := map[string]bool{}
 		for _, e := range entries {
@@ -1055,7 +1058,11 @@ func (m *Model) reloadHistory() {
 				gone[e.Path] = true
 			}
 		}
-		c.Post(func() { m.missing.Set(gone) })
+		c.Post(func() {
+			if gen == m.checks { // only the latest check counts
+				m.missing.Set(gone)
+			}
+		})
 	}()
 }
 

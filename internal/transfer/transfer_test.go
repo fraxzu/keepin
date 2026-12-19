@@ -352,3 +352,24 @@ func TestRefreshOfASourceOfUnknownSize(t *testing.T) {
 		}
 	}
 }
+
+// Refused before any answer told the size, a source of unknown size takes
+// the size its renewal states (third review of Phase 4).
+func TestRefreshStatesTheSizeWhenNoneIsKnown(t *testing.T) {
+	data := testData(3_000)
+	srv := rangeServer(t, data, func(w http.ResponseWriter, r *http.Request, first, last int64) bool {
+		if !strings.Contains(r.URL.RawQuery, "fresh") {
+			w.WriteHeader(http.StatusForbidden)
+			return true
+		}
+		return false
+	})
+	refresh := func(ctx context.Context) (Source, error) {
+		return Source{URL: srv.URL + "/?fresh", Size: int64(len(data)), Identity: "v1"}, nil
+	}
+	f := tempFile(t)
+	n, err := newDL(srv).Fetch(context.Background(), Source{URL: srv.URL + "/?old", Identity: "v1"}, f, 0, nil, refresh)
+	if err != nil || n != int64(len(data)) || !bytes.Equal(readAll(t, f), data) {
+		t.Fatalf("Fetch = %d, %v", n, err)
+	}
+}
