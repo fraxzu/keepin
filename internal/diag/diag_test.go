@@ -97,7 +97,7 @@ func TestForgetsAfterSevenDays(t *testing.T) {
 // file is neither shown nor exported.
 func TestExportIsWhatIsShown(t *testing.T) {
 	l, _ := newLog(t)
-	l.Record(Event{Kind: "component", Code: "tool_integrity", Platform: "ffmpeg", Stage: "install"})
+	l.Record(Event{Kind: "component", Code: "tool_integrity", Platform: "ffmpeg", Stage: "fetching"})
 	f, _ := os.OpenFile(filepath.Join(l.Dir, current), os.O_APPEND|os.O_WRONLY, 0)
 	f.WriteString(`{"at":"2026-12-19T12:00:00Z","kind":"job","stage":"https://example.com/secret"}` + "\n")
 	f.WriteString("not json\n")

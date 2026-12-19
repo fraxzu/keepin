@@ -21,6 +21,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"keepin.my.id/desktop/internal/apperr"
 )
 
 // MaxBytes is the most the log files take together; MaxAge the oldest an
@@ -50,24 +52,44 @@ type Event struct {
 	Version string `json:"version,omitempty"`
 }
 
-// word is what a field may hold: a short lowercase machine word.
-var word = regexp.MustCompile(`^[a-z0-9][a-z0-9._+-]{0,39}$`)
+// Each field takes only its own vocabulary: a host name, a video ID, a
+// token or a user name is no member of any, so none can be written
+// (review of Phase 5 groundwork: a "plain word" let them through).
+var (
+	kinds     = set("start", "job", "component", "update")
+	platforms = set("youtube", "tiktok", "instagram", "facebook", "x", "yt-dlp", "ffmpeg", "deno", "keepin")
+	stages    = set(
+		// job states
+		"waiting", "looking", "tool", "action", "download", "mux", "convert", "verify", "finalize", "paused", "network",
+		"done", "failed", "canceled",
+		// component phases
+		"absent", "fetching", "checking", "ready", "broken",
+		// update steps
+		"check", "fetch", "apply")
+	// Version is SemVer as builds stamp it, or a CI build's commit.
+	version = regexp.MustCompile(`^(\d{1,4}\.\d{1,4}\.\d{1,4}(-[0-9A-Za-z]{1,16}(\.[0-9A-Za-z]{1,16}){0,3})?|ci-[0-9a-f]{12})$`)
+)
 
-// ErrField marks an event with a field that is not a plain word: it is not
+func set(words ...string) map[string]bool {
+	m := map[string]bool{}
+	for _, w := range words {
+		m[w] = true
+	}
+	return m
+}
+
+// ErrField marks an event with a field outside its vocabulary: it is not
 // written, so free text never reaches the log.
-var ErrField = errors.New("diag: a field is not a plain word")
+var ErrField = errors.New("diag: a field is outside its vocabulary")
 
 func (e Event) valid() error {
-	if !word.MatchString(e.Kind) {
+	switch {
+	case !kinds[e.Kind],
+		e.Code != "" && !apperr.Known(apperr.Code(e.Code)),
+		e.Platform != "" && !platforms[e.Platform],
+		e.Stage != "" && !stages[e.Stage],
+		e.Version != "" && !version.MatchString(e.Version):
 		return ErrField
-	}
-	for _, f := range []string{e.Code, e.Platform, e.Stage, e.Version} {
-		if f != "" && !word.MatchString(strings.ToLower(f)) {
-			return ErrField
-		}
-		if f != "" && strings.Contains(f, "..") {
-			return ErrField
-		}
 	}
 	return nil
 }
@@ -76,6 +98,8 @@ func (e Event) valid() error {
 // without a Dir writes nothing.
 type Log struct {
 	Dir string
+	// pruned is when entries past MaxAge were last removed from disk.
+	pruned time.Time
 	// Max is the most the files take together; 0 is MaxBytes.
 	Max int64
 	// Now reads the clock; tests replace it.
@@ -134,12 +158,49 @@ func (l *Log) Record(e Event) error {
 	return err
 }
 
-// pruneLocked removes a file whose newest entry is older than MaxAge.
+// pruneLocked keeps no entry older than MaxAge on disk (PRD 10.3): a
+// file wholly older goes, and the entries of one partly older are
+// rewritten without them. It runs at the first entry and then at most
+// hourly, so a log written every few days loses its old entries too.
 func (l *Log) pruneLocked() {
+	now := l.now()
+	if !l.pruned.IsZero() && now.Sub(l.pruned) < time.Hour {
+		return
+	}
+	l.pruned = now
+	cutoff := now.Add(-MaxAge)
 	for _, name := range []string{previous, current} {
 		p := filepath.Join(l.Dir, name)
-		if st, err := os.Stat(p); err == nil && l.now().Sub(st.ModTime()) > MaxAge {
+		st, err := os.Stat(p)
+		if err != nil {
+			continue
+		}
+		if st.ModTime().Before(cutoff) {
 			os.Remove(p)
+			continue
+		}
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		var kept []byte
+		dropped := false
+		for _, line := range strings.Split(string(raw), "\n") {
+			if line == "" {
+				continue
+			}
+			var e Event
+			if json.Unmarshal([]byte(line), &e) != nil || e.valid() != nil || e.At.Before(cutoff) {
+				dropped = true
+				continue
+			}
+			kept = append(append(kept, line...), '\n')
+		}
+		if dropped {
+			tmp := p + ".tmp"
+			if os.WriteFile(tmp, kept, 0o644) == nil {
+				os.Rename(tmp, p)
+			}
 		}
 	}
 }
