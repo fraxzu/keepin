@@ -744,15 +744,18 @@ func (m *Model) save() {
 		s.MaxActive = m.maxActive.Peek()
 	})
 	if err != nil {
-		m.saveErr.Set(m.now("settings.savefailed"))
+		// A newer settings.json reads as far as this Keepin understands
+		// it: those are the saved values to go back to.
 		back, lerr := m.d.Settings.Load()
-		if lerr == nil {
+		if lerr == nil || errors.Is(lerr, settings.ErrNewer) {
 			m.lang.Set(i18n.Parse(back.Language))
 			m.theme.Set(back.Theme)
 			m.folder.Set(back.Folder)
 			m.quality.Set(back.Quality)
 			m.maxActive.Set(back.MaxActive)
 		}
+		// Said after going back, in the language now shown.
+		m.saveErr.Set(m.now("settings.savefailed"))
 		return
 	}
 	m.saveErr.Set("")

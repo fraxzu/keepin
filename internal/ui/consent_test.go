@@ -1,7 +1,11 @@
 package ui
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -115,7 +119,7 @@ func TestSettingsShowFailedRemoval(t *testing.T) {
 	h, c := newToolHarness(t, 960, 900, false, settings.Defaults())
 	c.set(components.YtDlp, func(s *components.Status) {
 		s.Phase = components.Ready
-		s.Installed = &components.Installed{Version: s.Release.Version}
+		s.Installed = &components.Installed{Version: s.Release.Version, Publisher: s.Release.Publisher, Asset: s.Release.Asset}
 		s.RemoveErr = apperr.New(apperr.StateWriteFailed, "writing components.json")
 	})
 	h.tt.Key(ui.Cmd, ui.KeyComma)
@@ -167,5 +171,43 @@ func TestSettingsExplainTheRecord(t *testing.T) {
 	h2.hasAll("Catatan komponen rusak", "components.json.damaged")
 	if _, ok := h2.tt.AccessNamed("Pasang yt-dlp"); !ok {
 		t.Error("no way to install again after a damaged record")
+	}
+}
+
+// A change that cannot be saved over a newer settings.json goes back to
+// the values read, as the message says (independent review of Revision 2).
+func TestFailedSaveOverNewerSettingsGoesBack(t *testing.T) {
+	if err := RegisterFonts(); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(t.TempDir(), "settings.json")
+	body := `{"schemaVersion": 2, "language": "id", "components": [{"name": "yt-dlp"}]}`
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	store := &settings.Store{Path: p}
+	st, err := store.Load()
+	if !errors.Is(err, settings.ErrNewer) {
+		t.Fatalf("Load = %v", err)
+	}
+	h := &harness{t: t, looker: &fakeLooker{}, jobs: &fakeJobs{}}
+	d := Deps{Looker: h.looker, Jobs: h.jobs, Settings: store, Initial: st, DefaultDir: `C:\Users\Anda\Downloads\Keepin`,
+		Version: "0.3.0-test", Reveal: func(string) error { return nil }}
+	h.tt = ui.NewTesterWith(View(d, func(a *App) { h.app = a }, func() { h.quit = true }), 960, 680,
+		ui.TesterOptions{Now: time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC)})
+	t.Cleanup(h.tt.Close)
+	h.tt.Key(ui.Cmd, ui.KeyComma)
+	h.until("settings", func() bool { return h.tt.HasText("Pekerjaan aktif bersamaan") })
+	if err := h.tt.Click("English"); err != nil {
+		t.Fatal(err)
+	}
+	h.until("message", func() bool {
+		return h.tt.HasText("Perubahan belum tersimpan. Pengaturan kembali ke nilai yang tersimpan.")
+	})
+	if h.tt.HasText("Jobs at once") {
+		t.Error("the view kept a language that was not saved")
+	}
+	if b, _ := os.ReadFile(p); string(b) != body {
+		t.Error("the newer settings.json was overwritten")
 	}
 }
