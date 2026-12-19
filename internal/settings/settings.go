@@ -47,7 +47,14 @@ type Settings struct {
 	// (yt-dlp, ffmpeg, deno), with the publisher it was given for (PRD 9.2,
 	// 10.1). A missing or unreadable entry is no consent.
 	Components map[string]Choice `json:"components,omitempty"`
+	// History is whether finished downloads are recorded (PRD 5.5);
+	// missing means on. A newer member of schema 1: an older Keepin
+	// ignores it.
+	History *bool `json:"history,omitempty"`
 }
+
+// KeepHistory reports whether finished downloads are recorded.
+func (s Settings) KeepHistory() bool { return s.History == nil || *s.History }
 
 // Choice is a decision about one component: "granted" (Pasang) or "later"
 // (Nanti), for one publisher.
@@ -204,6 +211,10 @@ func (st *Store) Update(fn func(*Settings)) (Settings, error) {
 }
 
 func clone(s Settings) Settings {
+	if s.History != nil {
+		h := *s.History
+		s.History = &h
+	}
 	if s.Components != nil {
 		c := make(map[string]Choice, len(s.Components))
 		for k, v := range s.Components {

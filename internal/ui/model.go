@@ -14,6 +14,8 @@ import (
 	"keepin.my.id/desktop/internal/apperr"
 	"keepin.my.id/desktop/internal/components"
 	"keepin.my.id/desktop/internal/engine"
+	"keepin.my.id/desktop/internal/fsutil"
+	"keepin.my.id/desktop/internal/history"
 	"keepin.my.id/desktop/internal/i18n"
 	"keepin.my.id/desktop/internal/jobs"
 	"keepin.my.id/desktop/internal/link"
@@ -43,6 +45,21 @@ type Jobs interface {
 	Remove(id int)
 	SetMaxActive(n int)
 	Running() bool
+	// Phase 4: pause and go on, a new start, another folder, and the
+	// queue kept between runs (PRD 4.4, 8).
+	Pause(id int)
+	Resume(id int)
+	ResumeAll()
+	StartOver(id int)
+	ChangeDir(id int, dir string)
+	SaveErr() error
+}
+
+// History is the record of finished downloads (PRD 5.5): history.Store.
+type History interface {
+	Entries() []history.Entry
+	Remove(key string) error
+	Clear() error
 }
 
 // Components manages the optional components (PRD 9): the component
@@ -83,6 +100,17 @@ type Deps struct {
 	// draw (the title bar, menus), the theme setting: system, light or dark.
 	Appearance func(theme string)
 	Version    string
+	// History is nil where none is kept (tests of other parts); HistoryErr
+	// is why it could not be read, to show.
+	History    History
+	HistoryErr error
+	// QueueErr is why the saved queue could not be read, to show.
+	QueueErr error
+	// Exists reports whether a file is still where the history says; nil
+	// takes every file as there.
+	Exists func(path string) bool
+	// Clock reads the time for the history's days; nil is time.Now.
+	Clock func() time.Time
 }
 
 // Screens.
@@ -157,6 +185,18 @@ type Model struct {
 	comps   *ui.Signal[map[components.Name]components.Status]
 	need    *ui.Signal[components.Name]
 	toolErr *ui.Signal[string]
+	// Phase 4: the history shown and its filters, whether it is kept, why
+	// the queue or the history could not be saved, and whether the banner
+	// of jobs put back after a restart was put aside.
+	hist        *ui.Signal[[]history.Entry]
+	histQuery   *ui.Signal[string]
+	histPlat    *ui.Signal[string]
+	histErr     *ui.Signal[string]
+	askClear    *ui.Signal[bool]
+	keepHist    *ui.Signal[bool]
+	queueErr    *ui.Signal[string]
+	pendingSeen *ui.Signal[bool]
+	detail      *ui.Signal[int]
 
 	inputEl  ui.Element
 	hasInput bool
@@ -180,39 +220,54 @@ type Model struct {
 func newModel(d Deps) *Model {
 	st := d.Initial.Normalize()
 	m := &Model{
-		d:         d,
-		ctx:       ui.Current(),
-		lang:      ui.NewSignal(i18n.Parse(st.Language)),
-		theme:     ui.NewSignal(st.Theme),
-		folder:    ui.NewSignal(st.Folder),
-		quality:   ui.NewSignal(st.Quality),
-		maxActive: ui.NewSignal(st.MaxActive),
-		saveErr:   ui.NewSignal(""),
-		loadErr:   ui.NewSignal(""),
-		screen:    ui.NewSignal(scrDownload),
-		input:     ui.NewSignal(""),
-		state:     ui.NewSignal(lkIdle),
-		result:    ui.NewSignal[*engine.Lookup](nil),
-		fail:      ui.NewSignal(failure{}),
-		thumb:     ui.NewSignal[*ui.Bitmap](nil),
-		thumbErr:  ui.NewSignal(false),
-		pick:      ui.NewSignal(""),
-		tab:       ui.NewSignal(0),
-		bulk:      ui.NewSignal[*jobs.Summary](nil),
-		jobs:      ui.NewSignalFunc([]jobs.Job(nil), nil),
-		filter:    ui.NewSignal(0),
-		askClose:  ui.NewSignal(false),
-		comps:     ui.NewSignalFunc(map[components.Name]components.Status{}, nil),
-		need:      ui.NewSignal[components.Name](""),
-		toolErr:   ui.NewSignal(""),
-		known:     map[int]jobs.State{},
-		starting:  map[components.Name]bool{},
-		held:      map[components.Name]bool{},
+		d:           d,
+		ctx:         ui.Current(),
+		lang:        ui.NewSignal(i18n.Parse(st.Language)),
+		theme:       ui.NewSignal(st.Theme),
+		folder:      ui.NewSignal(st.Folder),
+		quality:     ui.NewSignal(st.Quality),
+		maxActive:   ui.NewSignal(st.MaxActive),
+		saveErr:     ui.NewSignal(""),
+		loadErr:     ui.NewSignal(""),
+		screen:      ui.NewSignal(scrDownload),
+		input:       ui.NewSignal(""),
+		state:       ui.NewSignal(lkIdle),
+		result:      ui.NewSignal[*engine.Lookup](nil),
+		fail:        ui.NewSignal(failure{}),
+		thumb:       ui.NewSignal[*ui.Bitmap](nil),
+		thumbErr:    ui.NewSignal(false),
+		pick:        ui.NewSignal(""),
+		tab:         ui.NewSignal(0),
+		bulk:        ui.NewSignal[*jobs.Summary](nil),
+		jobs:        ui.NewSignalFunc([]jobs.Job(nil), nil),
+		filter:      ui.NewSignal(0),
+		askClose:    ui.NewSignal(false),
+		comps:       ui.NewSignalFunc(map[components.Name]components.Status{}, nil),
+		need:        ui.NewSignal[components.Name](""),
+		toolErr:     ui.NewSignal(""),
+		known:       map[int]jobs.State{},
+		hist:        ui.NewSignalFunc([]history.Entry(nil), nil),
+		histQuery:   ui.NewSignal(""),
+		histPlat:    ui.NewSignal(""),
+		histErr:     ui.NewSignal(""),
+		askClear:    ui.NewSignal(false),
+		keepHist:    ui.NewSignal(st.KeepHistory()),
+		queueErr:    ui.NewSignal(""),
+		pendingSeen: ui.NewSignal(false),
+		detail:      ui.NewSignal(0),
+		starting:    map[components.Name]bool{},
+		held:        map[components.Name]bool{},
 	}
 	if d.LoadErr != nil {
 		m.loadErr.Set(d.LoadErr.Error())
 	}
 	m.jobs.Set(d.Jobs.Snapshot())
+	m.queueErr.Set(queueErrText(cmp.Or(d.Jobs.SaveErr(), d.QueueErr)))
+	m.reloadHistory()
+	m.histErr.Set(histErrText(d.HistoryErr))
+	for _, j := range m.jobs.Peek() {
+		m.known[j.ID] = j.State // put back: not new
+	}
 	c := m.ctx
 	d.Jobs.OnChange(func(js []jobs.Job) {
 		c.Post(func() { m.jobsChanged(js) })
@@ -684,6 +739,13 @@ func (m *Model) inQueue(opt planner.Option) bool {
 // arrival at done or failed once, never every byte (PRD 5.8).
 func (m *Model) jobsChanged(js []jobs.Job) {
 	m.jobs.Set(js)
+	m.queueErr.Set(queueErrText(m.d.Jobs.SaveErr()))
+	for _, j := range js {
+		if prev, seen := m.known[j.ID]; j.State == jobs.Done && (!seen || prev != jobs.Done) {
+			m.reloadHistory() // a new entry, unless history is off
+			break
+		}
+	}
 	// Jobs that start waiting for a component now are a new need: with
 	// consent given, it installs once for all of them (review P3-02).
 	var need []components.Name
@@ -717,8 +779,8 @@ func (m *Model) counts() (active, waiting, attention, done int) {
 		switch {
 		case j.State.Busy():
 			active++
-		case j.State == jobs.Waiting:
-			waiting++
+		case j.State == jobs.Waiting || j.State == jobs.Paused || j.State == jobs.WaitingNetwork:
+			waiting++ // to go on: in turn, paused, or for the network
 		case j.State.Attention():
 			attention++
 		case j.State == jobs.Done:
@@ -860,6 +922,17 @@ func (m *Model) jobLine(j jobs.Job) string {
 			parts = append(parts, i18n.F(l, "state.remaining", i18n.Clock(j.ETA)))
 		}
 	}
+	if (j.State == jobs.Paused || j.State == jobs.WaitingNetwork || j.State == jobs.NeedsAction) && j.Done > 0 {
+		// The last position, kept (PRD 4.4).
+		if j.Total > 0 {
+			parts = append(parts, i18n.F(l, "state.saved", i18n.F(l, "state.of", i18n.Size(l, j.Done), i18n.Size(l, j.Total))))
+		} else {
+			parts = append(parts, i18n.F(l, "state.saved", i18n.Size(l, j.Done)))
+		}
+	}
+	if j.State == jobs.WaitingNetwork && !j.RetryAt.IsZero() {
+		parts = append(parts, i18n.F(l, "state.network.retry", i18n.Clock(max(0, j.RetryAt.Sub(m.clock())).Round(time.Second))))
+	}
 	if j.State == jobs.Failed {
 		parts = append(parts, i18n.Error(l, j.Err))
 		if j.RetryAfter > 0 {
@@ -873,6 +946,13 @@ func stateText(l i18n.Lang, j jobs.Job) string {
 	switch j.State {
 	case jobs.Waiting:
 		return i18n.T(l, "state.waiting")
+	case jobs.Paused:
+		if j.Interrupted {
+			return i18n.T(l, "state.interrupted")
+		}
+		return i18n.T(l, "state.paused")
+	case jobs.WaitingNetwork:
+		return i18n.T(l, "state.network")
 	case jobs.Looking:
 		return i18n.T(l, "state.looking")
 	case jobs.WaitingTool:
@@ -886,8 +966,8 @@ func stateText(l i18n.Lang, j jobs.Job) string {
 		if j.Silent {
 			return i18n.T(l, "job.silent")
 		}
-		if j.Err == apperr.NoFormat {
-			return i18n.Error(l, apperr.NoFormat)
+		if j.Err == apperr.NoFormat || j.Err == apperr.RestartNeeded || j.Err == apperr.DiskFull {
+			return i18n.Error(l, j.Err)
 		}
 		return i18n.T(l, "state.action")
 	case jobs.Downloading:
@@ -920,4 +1000,120 @@ func jobName(j jobs.Job) string {
 		return j.Title + j.Option.Container.Ext()
 	}
 	return j.Title
+}
+
+// queueErrText is the key of why the queue was not saved, "" when it was.
+func queueErrText(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, fsutil.ErrNewerFile):
+		return "queue.newer"
+	case errors.Is(err, fsutil.ErrDamagedFile):
+		return "queue.damaged"
+	}
+	return "queue.savefailed"
+}
+
+// reloadHistory reads the history kept.
+func (m *Model) reloadHistory() {
+	if m.d.History != nil {
+		m.hist.Set(m.d.History.Entries())
+	}
+}
+
+// pending counts the jobs put back after Keepin closed that wait to go on.
+func (m *Model) pending() int {
+	n := 0
+	for _, j := range m.jobs.Get() {
+		if j.State == jobs.Paused && j.Interrupted {
+			n++
+		}
+	}
+	return n
+}
+
+// clock reads the time.
+func (m *Model) clock() time.Time {
+	if m.d.Clock != nil {
+		return m.d.Clock()
+	}
+	return time.Now()
+}
+
+// exists reports whether a file the history names is still there.
+func (m *Model) exists(path string) bool {
+	if m.d.Exists == nil {
+		return true
+	}
+	return m.d.Exists(path)
+}
+
+// setKeepHistory saves whether finished downloads are recorded.
+func (m *Model) setKeepHistory(on bool) {
+	m.keepHist.Set(on)
+	if m.d.Settings == nil {
+		return
+	}
+	st, err := m.d.Settings.Update(func(s *settings.Settings) { s.History = &on })
+	if err != nil {
+		m.saveErr.Set(m.now("settings.savefailed"))
+		m.keepHist.Set(st.KeepHistory()) // what is really saved
+		return
+	}
+	m.saveErr.Set("")
+}
+
+// forget removes one history entry, never its file.
+func (m *Model) forget(key string) {
+	if m.d.History == nil {
+		return
+	}
+	if err := m.d.History.Remove(key); err != nil {
+		m.histErr.Set(histErrText(err))
+	} else {
+		m.histErr.Set("")
+	}
+	m.reloadHistory()
+}
+
+// clearHistory removes every entry; the media stay.
+func (m *Model) clearHistory() {
+	if m.d.History == nil {
+		return
+	}
+	if err := m.d.History.Clear(); err != nil {
+		m.histErr.Set(histErrText(err))
+	} else {
+		m.histErr.Set("")
+	}
+	m.reloadHistory()
+}
+
+func histErrText(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, fsutil.ErrNewerFile):
+		return "history.newer"
+	case errors.Is(err, fsutil.ErrDamagedFile):
+		return "history.damaged"
+	}
+	return "history.failed"
+}
+
+// changeJobDir asks for another folder for a job that cannot write where
+// it is, off the window's thread as the dialog blocks.
+func (m *Model) changeJobDir(id int) {
+	if m.d.ChooseFolder == nil {
+		return
+	}
+	j, _ := jobByID(m, id)
+	go func() {
+		dir, err := m.d.ChooseFolder(j.Dir)
+		if err != nil || dir == "" {
+			return
+		}
+		m.d.Jobs.ChangeDir(id, dir)
+	}()
 }

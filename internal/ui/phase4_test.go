@@ -1,0 +1,295 @@
+package ui
+
+import (
+	"errors"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"keepin.my.id/desktop/internal/apperr"
+	"keepin.my.id/desktop/internal/fsutil"
+	"keepin.my.id/desktop/internal/history"
+	"keepin.my.id/desktop/internal/jobs"
+	"keepin.my.id/desktop/internal/planner"
+	"keepin.my.id/desktop/internal/platform"
+	"keepin.my.id/desktop/internal/settings"
+)
+
+// Phase 4: the queue kept between runs, pause and recovery, and the
+// history (PRD 4.4, 5.4, 5.5, 8).
+
+var p4Now = time.Date(2026, 12, 19, 15, 0, 0, 0, time.Local)
+
+type fakeHistory struct {
+	mu      sync.Mutex
+	entries []history.Entry
+	removed []string
+	cleared bool
+	err     error
+}
+
+func (f *fakeHistory) Entries() []history.Entry {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]history.Entry(nil), f.entries...)
+}
+func (f *fakeHistory) Remove(key string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.removed = append(f.removed, key)
+	f.entries = slices.DeleteFunc(f.entries, func(e history.Entry) bool { return e.Key == key })
+	return f.err
+}
+func (f *fakeHistory) Clear() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.err != nil {
+		return f.err
+	}
+	f.cleared, f.entries = true, nil
+	return nil
+}
+
+type p4Opts struct {
+	jobs    []jobs.Job
+	hist    *fakeHistory
+	missing map[string]bool
+	st      settings.Settings
+	w, h    float32
+	dark    bool
+	saveErr error
+}
+
+func newP4Harness(t *testing.T, o p4Opts) *harness {
+	t.Helper()
+	if err := RegisterFonts(); err != nil {
+		t.Fatal(err)
+	}
+	if o.w == 0 {
+		o.w, o.h = 960, 680
+	}
+	if o.st.Language == "" {
+		o.st = settings.Defaults()
+	}
+	hs := &harness{t: t, looker: &fakeLooker{}, jobs: &fakeJobs{list: o.jobs, saveErr: o.saveErr}}
+	store := &settings.Store{Path: filepath.Join(t.TempDir(), "settings.json")}
+	d := Deps{Looker: hs.looker, Jobs: hs.jobs, Settings: store, Initial: o.st, DefaultDir: `C:\Users\Anda\Downloads\Keepin`,
+		Version: "0.4.0-test", Reveal: func(string) error { return nil }, Clock: func() time.Time { return p4Now },
+		Exists:       func(p string) bool { return !o.missing[p] },
+		ChooseFolder: func(string) (string, error) { return `D:\Lain`, nil }}
+	if o.hist != nil {
+		d.History = o.hist
+	}
+	hs.tt = ui.NewTesterWith(View(d, func(a *App) { hs.app = a }, func() { hs.quit = true }), o.w, o.h,
+		ui.TesterOptions{Dark: o.dark, Now: p4Now})
+	t.Cleanup(hs.tt.Close)
+	return hs
+}
+
+func p4Opt(fetcher string) planner.Option {
+	return planner.Option{ID: "v1080-h264", Kind: planner.Video, Container: planner.MP4, Class: 1080, Width: 1920, Height: 1080,
+		Streams: []platform.Stream{{ID: "137", Size: 40e6, Fetcher: fetcher}}}
+}
+
+func p4Job(id int, title string, st jobs.State) jobs.Job {
+	return jobs.Job{ID: id, Title: title, Platform: "youtube", State: st, Option: p4Opt(""), HasOption: true, ETA: -1, Attempt: 1,
+		Dir: `C:\Users\Anda\Downloads\Keepin`}
+}
+
+func (h *harness) waitCall(what string) {
+	h.t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		h.tt.Frame()
+		if slices.Contains(h.jobs.callList(), what) {
+			return
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	h.t.Fatalf("no %q among %v", what, h.jobs.callList())
+}
+
+// Put back after a restart, jobs wait for Lanjutkan (PRD 4.4).
+func TestPendingBannerWaitsForTheUser(t *testing.T) {
+	a, b := p4Job(1, "Jalan sore", jobs.Paused), p4Job(2, "Teh hangat", jobs.Paused)
+	a.Interrupted, b.Interrupted = true, true
+	a.Done, a.Total = 12e6, 40e6
+	user := p4Job(3, "Dijeda sendiri", jobs.Paused) // paused by the user: not counted
+	h := newP4Harness(t, p4Opts{jobs: []jobs.Job{a, b, user}})
+	h.tt.Frame()
+	h.hasAll("2 unduhan tertunda", "Keepin ditutup sebelum unduhan ini selesai.", "0 aktif · 3 menunggu")
+	h.shot("60-tertunda-terang")
+	if err := h.tt.Click("Lanjutkan"); err != nil {
+		t.Fatal(err)
+	}
+	h.waitCall("resumeall 0")
+	h.tt.Frame()
+	if h.tt.HasText("2 unduhan tertunda") {
+		t.Error("the banner stayed after Lanjutkan")
+	}
+	h.tt.Key(ui.Cmd, ui.KeyJ)
+	h.until("queue", func() bool { return h.tt.HasText("Tertunda sejak Keepin ditutup") })
+	h.hasAll("12,0 MB dari 40,0 MB tersimpan", "Dijeda")
+}
+
+func TestQueueOffersWhatEachStateAllows(t *testing.T) {
+	dl := p4Job(1, "Unduhan Keepin", jobs.Downloading)
+	dl.Pausable, dl.Done, dl.Total = true, 10e6, 40e6
+	tk := p4Job(2, "Unduhan TikTok", jobs.Downloading)
+	tk.Option = p4Opt("yt-dlp")
+	tk.Platform = "tiktok"
+	net := p4Job(3, "Menunggu", jobs.WaitingNetwork)
+	net.Err, net.RetryAt, net.Done, net.Total = apperr.Offline, p4Now.Add(15*time.Second), 5e6, 40e6
+	chg := p4Job(4, "Berubah", jobs.NeedsAction)
+	chg.Err, chg.Total = apperr.RestartNeeded, 40e6
+	full := p4Job(5, "Penuh", jobs.NeedsAction)
+	full.Err = apperr.DiskFull
+	paused := p4Job(6, "Dijeda", jobs.Paused)
+	h := newP4Harness(t, p4Opts{jobs: []jobs.Job{dl, tk, net, chg, full, paused}, w: 1100, h: 900})
+	h.tt.Key(ui.Cmd, ui.KeyJ)
+	h.until("queue", func() bool { return h.tt.HasText("Unduhan Keepin") })
+	for _, name := range []string{"Jeda Unduhan Keepin.mp4", "Jeda Menunggu.mp4", "Lanjutkan Dijeda.mp4", "Unduh Berubah.mp4 dari awal", "Ubah folder Penuh.mp4", "Coba lagi Penuh.mp4"} {
+		if _, ok := h.tt.AccessNamed(name); !ok {
+			t.Errorf("no %q", name)
+		}
+	}
+	if _, ok := h.tt.AccessNamed("Jeda Unduhan TikTok.mp4"); ok {
+		t.Error("Jeda offered for a transfer that would start over")
+	}
+	h.hasAll("Menunggu jaringan", "coba lagi dalam 00:15", "Sumber berubah", "Ruang kosong tidak cukup")
+	h.shot("61-antrean-pemulihan-terang")
+	for _, c := range []struct{ click, call string }{
+		{"Jeda Unduhan Keepin.mp4", "pause 1"}, {"Lanjutkan Dijeda.mp4", "resume 6"}, {"Unduh Berubah.mp4 dari awal", "startover 4"},
+		{"Ubah folder Penuh.mp4", `changedir D:\Lain 5`}, {"Coba lagi Penuh.mp4", "resume 5"}, {"Coba sekarang", "resume 3"},
+	} {
+		if err := h.tt.Click(c.click); err != nil {
+			t.Fatal(err)
+		}
+		h.waitCall(c.call)
+	}
+}
+
+// Detail: the full name, size and reason, why Jeda is not offered, and
+// what a new start costs (PRD 5.4, 8.2.4).
+func TestDetailExplains(t *testing.T) {
+	tk := p4Job(1, "Unduhan TikTok yang judulnya panjang sekali", jobs.Downloading)
+	tk.Option, tk.Platform = p4Opt("yt-dlp"), "tiktok"
+	chg := p4Job(2, "Berubah", jobs.NeedsAction)
+	chg.Err, chg.Total, chg.Attempt = apperr.RestartNeeded, 40e6, 2
+	h := newP4Harness(t, p4Opts{jobs: []jobs.Job{tk, chg}})
+	h.tt.Key(ui.Cmd, ui.KeyJ)
+	h.until("queue", func() bool { return h.tt.HasText("Berubah") })
+	h.tt.Click("Detail Unduhan TikTok yang judulnya panjang sekali.mp4")
+	h.tt.Frame()
+	h.hasAll("Jeda tidak tersedia", "TikTok", "MP4 · 1080p")
+	h.tt.Click("Detail Berubah.mp4")
+	h.tt.Frame()
+	h.hasAll("Mengunduh dari awal memakai sekitar 40,0 MB data lagi.", "restart_needed", "Percobaan")
+	if h.tt.HasText("Jeda tidak tersedia") {
+		t.Error("the first detail stayed open")
+	}
+	h.shot("62-detail-terang")
+}
+
+func TestQueueSaveFailureShows(t *testing.T) {
+	h := newP4Harness(t, p4Opts{saveErr: errors.New("disk")})
+	h.tt.Frame()
+	h.hasAll("Antrean belum tersimpan.")
+	n := newP4Harness(t, p4Opts{saveErr: fsutil.ErrNewerFile})
+	n.tt.Frame()
+	n.hasAll("Antrean ditulis Keepin yang lebih baru")
+}
+
+func p4History() *fakeHistory {
+	return &fakeHistory{entries: []history.Entry{
+		{Key: "a", Title: "Jalan sore", Platform: "youtube", Format: "MP4 · 1080p", Size: 42e6, Path: `C:\x\Jalan sore.mp4`, At: p4Now.Add(-2 * time.Hour)},
+		{Key: "b", Title: "Teh hangat", Platform: "tiktok", Format: "MP4 · 576p", Size: 3e6, Path: `C:\x\Teh hangat.mp4`, At: p4Now.Add(-26 * time.Hour)},
+		{Key: "c", Title: "Kelas keramik", Platform: "youtube", Format: "MP3", Size: 5e6, Path: `C:\x\Kelas keramik.mp3`, At: time.Date(2026, 11, 3, 10, 0, 0, 0, time.Local)},
+	}}
+}
+
+func TestHistoryScreen(t *testing.T) {
+	hist := p4History()
+	h := newP4Harness(t, p4Opts{hist: hist, missing: map[string]bool{`C:\x\Teh hangat.mp4`: true}})
+	h.tt.Key(ui.Cmd, ui.KeyH)
+	h.until("history", func() bool { return h.tt.HasText("Jalan sore") })
+	h.hasAll("Hari ini", "Kemarin", "3 November 2026", "Berkas tidak ditemukan", "YouTube · MP4 · 1080p · 42,0 MB · 13.00")
+	if _, ok := h.tt.AccessNamed("Buka folder Teh hangat"); ok {
+		t.Error("Buka folder offered for a file that moved")
+	}
+	h.shot("63-riwayat-terang")
+	// The search and the platform filter.
+	if err := h.tt.Focus("Cari judul"); err != nil {
+		t.Fatal(err)
+	}
+	h.tt.Type("keramik")
+	h.until("search", func() bool { return !h.tt.HasText("Jalan sore") })
+	h.hasAll("Kelas keramik")
+	h.tt.Key(ui.Cmd, ui.KeyA)
+	h.tt.Key(0, ui.KeyBackspace)
+	h.until("cleared search", func() bool { return h.tt.HasText("Jalan sore") })
+	// One entry, never its file.
+	if err := h.tt.Click("Hapus catatan Teh hangat"); err != nil {
+		t.Fatal(err)
+	}
+	h.until("forgotten", func() bool { return !h.tt.HasText("Teh hangat") })
+	// Clearing says how many entries go and that the media stay.
+	if err := h.tt.Click("Bersihkan riwayat"); err != nil {
+		t.Fatal(err)
+	}
+	h.until("dialog", func() bool { return h.tt.HasText("2 catatan dihapus dari riwayat. Berkas media tetap di foldernya.") })
+	if !h.tt.Focused("Batal") {
+		t.Error("clearing is the default of its dialog")
+	}
+	h.shot("64-bersihkan-riwayat-terang")
+	if err := h.tt.Click("Bersihkan"); err != nil {
+		t.Fatal(err)
+	}
+	h.until("empty", func() bool { return h.tt.HasText("Unduhan yang selesai akan muncul di sini.") })
+	if !hist.cleared || len(hist.removed) != 1 {
+		t.Errorf("cleared=%v removed=%v", hist.cleared, hist.removed)
+	}
+}
+
+func TestHistoryShotsDarkAndNarrow(t *testing.T) {
+	h := newP4Harness(t, p4Opts{hist: p4History(), dark: true})
+	h.tt.Key(ui.Cmd, ui.KeyH)
+	h.until("history", func() bool { return h.tt.HasText("Jalan sore") })
+	h.shot("65-riwayat-gelap")
+	n := newP4Harness(t, p4Opts{hist: p4History(), w: 600, h: 560})
+	n.tt.Key(ui.Cmd, ui.KeyH)
+	n.until("history", func() bool { return n.tt.HasText("Jalan sore") })
+	n.hasAll("Riwayat", "Cari judul")
+	n.shot("66-riwayat-sempit-terang")
+	a := p4Job(1, "Jalan sore", jobs.Paused)
+	a.Interrupted = true
+	d := newP4Harness(t, p4Opts{jobs: []jobs.Job{a}, dark: true})
+	d.tt.Frame()
+	d.shot("67-tertunda-gelap")
+}
+
+func TestHistorySwitchSaves(t *testing.T) {
+	h := newP4Harness(t, p4Opts{hist: p4History(), w: 960, h: 2400}) // the whole of Settings in view
+	h.tt.Key(ui.Cmd, ui.KeyComma)
+	h.until("settings", func() bool { return h.tt.HasText("Simpan riwayat") })
+	sw, ok := h.tt.AccessByRole(ui.RoleSwitch, "Simpan riwayat")
+	if !ok || !sw.Checked {
+		t.Fatalf("no switch on: %+v", sw)
+	}
+	h.tt.ClickAt(ui.Point{X: sw.Bounds.X + sw.Bounds.W/2, Y: sw.Bounds.Y + sw.Bounds.H/2})
+	h.tt.Frame()
+	st, err := (&settings.Store{Path: h.app.m.d.Settings.Path}).Load()
+	if err != nil || st.KeepHistory() {
+		t.Fatalf("history still on after the switch: %+v %v", st, err)
+	}
+	h.tt.Key(ui.Cmd, ui.KeyH)
+	h.until("history", func() bool { return h.tt.HasText("Riwayat dimatikan di Pengaturan.") })
+	if !strings.Contains(strings.Join(h.tt.Texts(), "\n"), "Jalan sore") {
+		t.Error("turning history off hid the history kept")
+	}
+}
