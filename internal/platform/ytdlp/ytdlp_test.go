@@ -69,6 +69,10 @@ func newCDN(t *testing.T) *cdn {
 	if err := mp4test.WriteProgressive(filepath.Join(dir, "v.mp4"), false, v); err != nil {
 		t.Fatal(err)
 	}
+	fv := mp4test.Track{Video: true, Timescale: 12800, Samples: 50, Dur: 512, GOP: 25, PerFragment: 25, SampleSize: 300}
+	if err := mp4test.WriteFragmented(filepath.Join(dir, "frag.mp4"), fv); err != nil {
+		t.Fatal(err)
+	}
 	c := &cdn{}
 	c.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c.mu.Lock()
@@ -188,12 +192,16 @@ func TestProbesUnstatedFormats(t *testing.T) {
 	if !strings.HasPrefix(hd.VideoCodec, "avc1.") || hd.AudioCodec != "" {
 		t.Errorf("hd after probe (silent file) = %+v", hd)
 	}
-	// The VP9 and HE-AACv2 tracks are not offered as MP4 or M4A.
+	// VP9 is not offered in MP4; HE-AACv2 (mp4a.40.29, Facebook audio) is
+	// supported by planner and kept when a size-only probe fails.
 	opts := planner.Options(m)
 	for _, o := range opts {
-		if strings.HasPrefix(o.VideoCodec, "vp09") || o.AudioCodec == "mp4a.40.29" {
-			t.Errorf("offered %+v", o)
+		if strings.HasPrefix(o.VideoCodec, "vp09") {
+			t.Errorf("offered VP9 in MP4: %+v", o)
 		}
+	}
+	if a, ok := planner.Find(opts, "a-m4a"); !ok || a.AudioCodec != "mp4a.40.29" {
+		t.Errorf("expected HE-AACv2 a-m4a option to survive size-only probe failure, got %+v %v", a, ok)
 	}
 }
 
@@ -244,11 +252,17 @@ func TestDenoOnlyWhenTheFallbackNeedsIt(t *testing.T) {
 	if apperr.ToolOf(err) != "deno" {
 		t.Fatalf("want deno, got %v", err)
 	}
-	// Video formats despite the warning: no Deno asked for.
+	// 360p-only despite the JS warning: Deno must be requested.
 	r.json[page] = strings.Replace(noVideo, `"vcodec":"none","acodec":"mp4a.40.2","filesize":100}`,
 		`"vcodec":"none","acodec":"mp4a.40.2","filesize":100},{"format_id":"18","url":"https://rr.googlevideo.com/v","protocol":"https","ext":"mp4","vcodec":"avc1.42001E","acodec":"mp4a.40.2","width":640,"height":360,"filesize":1000}`, 1)
+	if _, err := client(r, nil, components.YtDlp).Fetch(context.Background(), parse(t, page)); apperr.ToolOf(err) != "deno" {
+		t.Fatalf("with 360p-only and JS warning: want deno, got %v", err)
+	}
+	// HD video (720p) despite the warning: no Deno asked for.
+	r.json[page] = strings.Replace(noVideo, `"vcodec":"none","acodec":"mp4a.40.2","filesize":100}`,
+		`"vcodec":"none","acodec":"mp4a.40.2","filesize":100},{"format_id":"136","url":"https://rr.googlevideo.com/v720","protocol":"https","ext":"mp4","vcodec":"avc1.4D401F","acodec":"none","width":1280,"height":720,"filesize":5000}`, 1)
 	if _, err := client(r, nil, components.YtDlp).Fetch(context.Background(), parse(t, page)); err != nil {
-		t.Fatalf("with a video format: %v", err)
+		t.Fatalf("with a 720p video format: %v", err)
 	}
 	// With Deno installed, yt-dlp gets it as its only runtime.
 	r.calls = nil
@@ -366,4 +380,177 @@ func (r *dlRunner) Run(ctx context.Context, c tool.Command) error {
 		return &tool.ExitError{Code: r.code}
 	}
 	return nil
+}
+
+func TestKeepsFragmentedMP4FromProbe(t *testing.T) {
+	c := newCDN(t)
+	page := "https://www.youtube.com/watch?v=V3BwDnShUCk"
+	js := fmt.Sprintf(`{"_type":"video","id":"V3BwDnShUCk","webpage_url":"%s","duration":2,
+"formats":[
+ {"format_id":"136","url":"%s/frag.mp4","protocol":"https","ext":"mp4","vcodec":"avc1.4D401F","acodec":"none","width":1280,"height":720},
+ {"format_id":"140","url":"https://rr1.googlevideo.com/a","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","abr":128,"filesize":32000}
+]}`, page, c.srv.URL)
+	r := &fakeRunner{json: map[string]string{page: js}}
+	m, err := client(r, c, components.YtDlp).Fetch(context.Background(), parse(t, page))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got136 bool
+	for _, s := range m.Streams {
+		if s.ID == "136" {
+			got136 = true
+			if !s.Fragmented || s.Size == 0 || !strings.HasPrefix(s.VideoCodec, "avc1.") {
+				t.Errorf("fragmented 136 = %+v", s)
+			}
+		}
+	}
+	if !got136 {
+		t.Fatalf("fragmented MP4 136 was dropped; streams = %+v", m.Streams)
+	}
+}
+
+func TestDoesNotDropOverflowFormatsWithSufficientMeta(t *testing.T) {
+	c := newCDN(t)
+	page := "https://www.youtube.com/watch?v=V3BwDnShUCk"
+	var formats []string
+	// 12 formats all missing filesize (so all enter probeAll, exceeding maxProbes=8),
+	// with known codecs and dimensions. The 4 lowest-res overflow formats must NOT
+	// be dropped even though they are not probed.
+	for i := 0; i < 10; i++ {
+		h := 144 + i*100
+		w := h * 16 / 9
+		formats = append(formats, fmt.Sprintf(
+			`{"format_id":"v%d","url":"%s/frag.mp4","protocol":"https","ext":"mp4","vcodec":"avc1.4D401F","acodec":"none","width":%d,"height":%d,"tbr":%d}`,
+			i, c.srv.URL, w, h, 300+i*100,
+		))
+	}
+	formats = append(formats,
+		fmt.Sprintf(`{"format_id":"140-0","url":"%s/frag.mp4","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","format_note":"German, auto-dubbed","abr":130,"language_preference":-10}`, c.srv.URL),
+		fmt.Sprintf(`{"format_id":"140-7","url":"%s/frag.mp4","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","format_note":"English (original)","abr":128,"language_preference":10}`, c.srv.URL),
+	)
+	js := fmt.Sprintf(`{"_type":"video","id":"V3BwDnShUCk","webpage_url":"%s","duration":87,"formats":[%s]}`, page, strings.Join(formats, ","))
+	m, err := client(&fakeRunner{json: map[string]string{page: js}}, c, components.YtDlp).Fetch(context.Background(), parse(t, page))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Streams) != 12 {
+		t.Fatalf("got %d streams, want all 12 kept", len(m.Streams))
+	}
+	// Verify the 2 audio tracks + 6 highest-res videos (v4..v9) were prioritized and probed,
+	// while the 4 lowest-res videos (v0..v3) stayed unprobed (Size==0) yet kept.
+	byID := map[string]int{}
+	for i, s := range m.Streams {
+		byID[s.ID] = i
+	}
+	for _, id := range []string{"140-7", "140-0", "v9", "v8", "v7", "v6", "v5", "v4"} {
+		if m.Streams[byID[id]].Size == 0 {
+			t.Errorf("expected prioritized format %s to be probed (Size>0), got Size=0", id)
+		}
+	}
+	for _, id := range []string{"v0", "v1", "v2", "v3"} {
+		if m.Streams[byID[id]].Size != 0 {
+			t.Errorf("expected overflow format %s to skip probe (Size==0), got Size=%d", id, m.Streams[byID[id]].Size)
+		}
+	}
+}
+
+// Regression test for Bug 2: prefer original stereo DRC over auto-dubbed,
+// 5.1 surround (258), and non-DRC tracks.
+func TestAudioSelectionPrefersOriginalStereoAndDrc(t *testing.T) {
+	page := "https://www.youtube.com/watch?v=V3BwDnShUCk"
+	js := fmt.Sprintf(`{"_type":"video","id":"V3BwDnShUCk","webpage_url":"%s","duration":87.58,
+"formats":[
+ {"format_id":"298","url":"https://rr1.googlevideo.com/298","protocol":"https","ext":"mp4","vcodec":"avc1.4D4020","acodec":"none","width":1280,"height":720,"fps":60,"filesize":10000000},
+ {"format_id":"140-0","url":"https://rr1.googlevideo.com/140-0","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","format_note":"German, auto-dubbed","abr":129.8,"tbr":135,"audio_channels":2,"language_preference":-10,"filesize":1420886},
+ {"format_id":"258","url":"https://rr1.googlevideo.com/258","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","format_note":"English (original)","abr":384,"audio_channels":6,"language_preference":10,"filesize":4200000},
+ {"format_id":"140-7-drc","url":"https://rr1.googlevideo.com/140-7-drc","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","format_note":"English (original), DRC","abr":129.7,"audio_channels":2,"language_preference":10,"filesize":1419900},
+ {"format_id":"140-7","url":"https://rr1.googlevideo.com/140-7","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","format_note":"English (original)","abr":129.6,"tbr":110,"audio_channels":2,"language_preference":10,"filesize":1419384}
+]}`, page)
+	r := &fakeRunner{json: map[string]string{page: js}}
+	m, err := client(r, nil, components.YtDlp).Fetch(context.Background(), parse(t, page))
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]int{}
+	for i, s := range m.Streams {
+		byID[s.ID] = i
+	}
+	dub := m.Streams[byID["140-0"]]
+	surround := m.Streams[byID["258"]]
+	drc := m.Streams[byID["140-7-drc"]]
+	orig := m.Streams[byID["140-7"]]
+	if dub.AudioOriginal || !dub.AudioDubbed {
+		t.Errorf("140-0 dub flags = %+v", dub)
+	}
+	if surround.AudioChannels != 6 {
+		t.Errorf("258 AudioChannels = %d, want 6", surround.AudioChannels)
+	}
+	if !drc.AudioOriginal || !drc.IsDrc || drc.AudioChannels != 2 {
+		t.Errorf("140-7-drc flags = %+v", drc)
+	}
+	if !orig.AudioOriginal || orig.AudioDubbed || orig.IsDrc || orig.Bitrate != 129600 || orig.AudioLanguagePref != 10 {
+		t.Errorf("140-7 orig = %+v (want abr=129600, orig=true, drc=false, langPref=10)", orig)
+	}
+	a, ok := planner.Find(planner.Options(m), "a-m4a")
+	if !ok || a.Streams[0].ID != "140-7-drc" {
+		t.Fatalf("planner chose %+v, want 140-7-drc (original stereo DRC over 5.1/dub/non-DRC)", a)
+	}
+
+	// When no track is labeled "original", neutral must still beat auto-dubbed
+	// even when auto-dubbed has a higher bitrate.
+	noOrig := fmt.Sprintf(`{"_type":"video","id":"V3BwDnShUCk","webpage_url":"%s","duration":87.58,
+"formats":[
+ {"format_id":"140-0","url":"https://rr1.googlevideo.com/140-0","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","format_note":"auto-dubbed","abr":130,"filesize":1420886},
+ {"format_id":"140-7","url":"https://rr1.googlevideo.com/140-7","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","format_note":"medium","abr":128,"filesize":1419384}
+]}`, page)
+	r.json[page] = noOrig
+	m2, err := client(r, nil, components.YtDlp).Fetch(context.Background(), parse(t, page))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a2, ok := planner.Find(planner.Options(m2), "a-m4a")
+	if !ok || a2.Streams[0].ID != "140-7" {
+		t.Fatalf("no-original case: planner chose %+v, want neutral 140-7", a2)
+	}
+}
+
+func TestFailedSizeProbeKeepsStreamWithSufficientMeta(t *testing.T) {
+	c := newCDN(t)
+	page := "https://www.youtube.com/watch?v=V3BwDnShUCk"
+	// 136 has complete codec + dimensions + filesize_approx, but missing exact filesize.
+	// Its probe URL returns 404 (simulating range refusal/timeout during probe):
+	// it MUST be kept (not dropped to 360p), while a format with missing codec MUST be dropped.
+	js := fmt.Sprintf(`{"_type":"video","id":"V3BwDnShUCk","webpage_url":"%s","duration":80,
+"formats":[
+ {"format_id":"136","url":"%s/missing.mp4","protocol":"https","ext":"mp4","vcodec":"avc1.4D401F","acodec":"none","width":1280,"height":720,"filesize_approx":10000000},
+ {"format_id":"bad","url":"%s/missing.mp4","protocol":"https","ext":"mp4","vcodec":"","acodec":"","width":1280,"height":720},
+ {"format_id":"18","url":"https://rr1.googlevideo.com/18","protocol":"https","ext":"mp4","vcodec":"avc1.42001E","acodec":"mp4a.40.2","width":640,"height":360,"filesize":3000000},
+ {"format_id":"140","url":"https://rr1.googlevideo.com/140","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","abr":128,"filesize":1280000}
+]}`, page, c.srv.URL, c.srv.URL)
+	m, err := client(&fakeRunner{json: map[string]string{page: js}}, c, components.YtDlp).Fetch(context.Background(), parse(t, page))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got136, gotBad bool
+	for _, s := range m.Streams {
+		if s.ID == "136" {
+			got136 = true
+			if s.Size != 0 || s.Bitrate != 1_000_000 {
+				t.Errorf("136 after failed size probe = %+v (want Size=0, Bitrate=1000000 from filesize_approx)", s)
+			}
+		}
+		if s.ID == "bad" {
+			gotBad = true
+		}
+	}
+	if !got136 {
+		t.Fatalf("720p stream 136 was dropped when size-only probe failed; streams = %+v", m.Streams)
+	}
+	if gotBad {
+		t.Fatalf("stream with unknown codecs should be dropped when probe fails")
+	}
+	got, err := planner.Choose(planner.Options(m), planner.Up720)
+	if err != nil || got.ID != "v720-h264" {
+		t.Fatalf("Choose(Up720) = %+v, %v; want v720-h264", got, err)
+	}
 }

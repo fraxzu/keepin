@@ -149,6 +149,7 @@ func isOpusWebM(s *platform.Stream) bool {
 // class, highest first, then the audio options.
 func Options(m *platform.Media) []Option {
 	audio := bestAudio(m.Streams, isAAC)
+	muxedAudio := smallestMuxed(m.Streams)
 	var opts []Option
 	byClass := map[int]Option{}
 	consider := func(o Option) {
@@ -177,6 +178,11 @@ func Options(m *platform.Media) []Option {
 		case audio != nil:
 			o.AudioCodec = audio.AudioCodec
 			o.Streams = []platform.Stream{s, *audio}
+		case muxedAudio != nil:
+			// No standalone AAC survived: borrow AAC audio from the best muxed
+			// MP4 stream (e.g. itag 18) instead of dropping HD video classes.
+			o.AudioCodec = muxedAudio.AudioCodec
+			o.Streams = []platform.Stream{s, *muxedAudio}
 		default:
 			if hasAnyAudio(m.Streams) {
 				// The video has sound, but not in a codec MP4 carries here.
@@ -192,18 +198,10 @@ func Options(m *platform.Media) []Option {
 		}
 		consider(o)
 	}
-	// AV1 is offered only above the highest H.264 class: below it, H.264
-	// plays more widely at a higher resolution.
-	topH264 := 0
+	// H.264 already beats AV1 within the same resolution class via better().
+	// Keep an AV1 class that has no H.264 at that same class so a limit like
+	// Up720 picks 720p AV1 instead of silently downgrading to 360p H.264.
 	for _, o := range byClass {
-		if videoRank(o.VideoCodec) == 2 {
-			topH264 = max(topH264, o.Class)
-		}
-	}
-	for _, o := range byClass {
-		if videoRank(o.VideoCodec) < 2 && o.Class <= topH264 {
-			continue
-		}
 		opts = append(opts, o)
 	}
 	slices.SortFunc(opts, func(a, b Option) int { return cmp.Compare(b.Class, a.Class) })
@@ -212,7 +210,7 @@ func Options(m *platform.Media) []Option {
 	// sound is kept; no other track replaces it.
 	aac := audio
 	if aac == nil {
-		aac = smallestMuxed(m.Streams)
+		aac = muxedAudio
 	}
 	if aac != nil {
 		o := Option{ID: "a-m4a", Kind: Audio, Container: M4A, AudioCodec: aac.AudioCodec, Streams: []platform.Stream{*aac}}
@@ -299,8 +297,12 @@ func hasAnyAudio(streams []platform.Stream) bool {
 	return false
 }
 
-// bestAudio picks the audio-only stream of the original track that ok
-// accepts, of the highest bitrate.
+// bestAudio picks the best audio-only stream that ok accepts, preferring:
+// 1. original over neutral over dubbed/descriptive and higher language pref
+// 2. stereo/mono over multichannel surround (5.1 downmix attenuates dialogue)
+// 3. usable bitrate (>= 96 kbps) before DRC tie-break (48k 139 never beats 128k)
+// 4. DRC / Stable Volume (matches YouTube app loudness without re-encoding)
+// 5. higher bitrate.
 func bestAudio(streams []platform.Stream, ok func(*platform.Stream) bool) *platform.Stream {
 	var best *platform.Stream
 	for i := range streams {
@@ -308,18 +310,35 @@ func bestAudio(streams []platform.Stream, ok func(*platform.Stream) bool) *platf
 		if s.HasVideo() || !s.HasAudio() || !ok(s) {
 			continue
 		}
-		switch {
-		case best == nil:
-		case s.AudioOriginal != best.AudioOriginal:
-			if !s.AudioOriginal {
-				continue
-			}
-		case s.Bitrate <= best.Bitrate:
-			continue
+		if best == nil || betterAudio(s, best) {
+			best = s
 		}
-		best = s
 	}
 	return best
+}
+
+const usableAudioBitrate = 96_000
+
+func betterAudio(a, b *platform.Stream) bool {
+	if a.AudioOriginal != b.AudioOriginal {
+		return a.AudioOriginal
+	}
+	if a.AudioDubbed != b.AudioDubbed {
+		return !a.AudioDubbed
+	}
+	if a.AudioLanguagePref != b.AudioLanguagePref {
+		return a.AudioLanguagePref > b.AudioLanguagePref
+	}
+	if sa, sb := a.AudioChannels <= 2, b.AudioChannels <= 2; sa != sb {
+		return sa
+	}
+	if ua, ub := a.Bitrate >= usableAudioBitrate, b.Bitrate >= usableAudioBitrate; ua != ub {
+		return ua
+	}
+	if a.IsDrc != b.IsDrc {
+		return a.IsDrc
+	}
+	return a.Bitrate > b.Bitrate
 }
 
 // size sums the known sizes of streams. When one is unknown it estimates

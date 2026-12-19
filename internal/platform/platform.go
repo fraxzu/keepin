@@ -71,10 +71,18 @@ type Stream struct {
 	Duration      time.Duration
 	AudioChannels int
 	SampleRate    int
-	// AudioTrack is the audio track ID of a video with several (dubs), and
-	// AudioOriginal tells that this is the original track.
-	AudioTrack    string
-	AudioOriginal bool
+	// AudioTrack is the audio track ID of a video with several (dubs),
+	// AudioOriginal tells that this is the original track, AudioDubbed marks
+	// dubbed/descriptive tracks so they never outrank neutral/original tracks,
+	// AudioLanguagePref is the extractor's language preference (higher wins),
+	// IsDrc marks dynamic-range-compressed (Stable Volume) audio, and
+	// LoudnessDB is the source loudness metadata when reported (0 if absent).
+	AudioTrack        string
+	AudioOriginal     bool
+	AudioDubbed       bool
+	AudioLanguagePref int
+	IsDrc             bool
+	LoudnessDB        float64
 	// Identity is a strong marker of the source version (YouTube's
 	// lastModified), used to check that a refreshed URL serves the same
 	// bytes.

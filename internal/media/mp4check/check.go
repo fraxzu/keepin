@@ -232,6 +232,19 @@ func checkTrak(trak *mp4.TrakBox, movieTS uint32, mdatStart, mdatEnd int64) (Tra
 	if vse, ok := stbl.Stsd.Children[0].(*mp4.VisualSampleEntryBox); ok {
 		t.Width, t.Height = int(vse.Width), int(vse.Height)
 	}
+	if t.Handler == "soun" && trak.Tkhd.Volume == 0 {
+		return t, 0, invalid("audio track %d has volume 0", t.ID)
+	}
+	if t.Handler == "vide" && (trak.Tkhd.Width == 0 || trak.Tkhd.Height == 0) {
+		return t, 0, invalid("video track %d has zero tkhd dimensions", t.ID)
+	}
+	if t.Handler == "soun" {
+		if ase, ok := stbl.Stsd.Children[0].(*mp4.AudioSampleEntryBox); ok && ase.Esds != nil {
+			if ase.Esds.EsID != 0 && uint32(ase.Esds.EsID) != t.ID {
+				return t, 0, invalid("audio track %d esds ES_ID %d does not match track ID", t.ID, ase.Esds.EsID)
+			}
+		}
+	}
 	t.Timescale = mdhd.Timescale
 	if mdhd.Timescale == 0 {
 		return t, 0, invalid("track %d mdhd timescale is 0", t.ID)
@@ -325,6 +338,9 @@ func checkTrak(trak *mp4.TrakBox, movieTS uint32, mdatStart, mdatEnd int64) (Tra
 	}
 	t.Duration = dur(tkhdDur, movieTS)
 	t.Start = start
+	if t.Handler == "vide" && t.SyncCount <= 1 && t.Duration > 5*time.Second && t.Samples > 30 {
+		return t, 0, invalid("video track %d has only %d sync sample(s) over %v", t.ID, t.SyncCount, t.Duration.Round(time.Millisecond))
+	}
 	return t, tkhdDur, nil
 }
 
