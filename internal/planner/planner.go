@@ -276,6 +276,11 @@ func better(a, b *Option) bool {
 	if ra, rb := videoRank(a.VideoCodec), videoRank(b.VideoCodec); ra != rb {
 		return ra > rb
 	}
+	// A stream whose file was read beats one known only from the source's
+	// word (owner, 2026-12-20: keep the valid alternative).
+	if ua, ub := unverified(a), unverified(b); ua != ub {
+		return !ua
+	}
 	if a.NoAudio != b.NoAudio {
 		return !a.NoAudio
 	}
@@ -286,6 +291,16 @@ func better(a, b *Option) bool {
 		return a.FPS > b.FPS
 	}
 	return a.Streams[0].Bitrate > b.Streams[0].Bitrate
+}
+
+// unverified reports an option with a stream whose probe failed.
+func unverified(o *Option) bool {
+	for _, s := range o.Streams {
+		if s.Unverified {
+			return true
+		}
+	}
+	return false
 }
 
 func hasAnyAudio(streams []platform.Stream) bool {
@@ -301,7 +316,7 @@ func hasAnyAudio(streams []platform.Stream) bool {
 // 1. original over neutral over dubbed/descriptive and higher language pref
 // 2. stereo/mono over multichannel surround (5.1 downmix attenuates dialogue)
 // 3. usable bitrate (>= 96 kbps) before DRC tie-break (48k 139 never beats 128k)
-// 4. DRC / Stable Volume (matches YouTube app loudness without re-encoding)
+// 4. the track as mixed over its DRC (Stable Volume) copy, DRC last
 // 5. higher bitrate.
 func bestAudio(streams []platform.Stream, ok func(*platform.Stream) bool) *platform.Stream {
 	var best *platform.Stream
@@ -349,6 +364,9 @@ func size(streams []platform.Stream, d time.Duration) (int64, bool) {
 	var total int64
 	estimated := false
 	for _, s := range streams {
+		if s.Unverified {
+			estimated = true // the source's word, not the file's
+		}
 		switch {
 		case s.Size > 0:
 			total += s.Size

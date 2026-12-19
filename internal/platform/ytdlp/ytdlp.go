@@ -537,7 +537,7 @@ func needsProbe(s platform.Stream) bool {
 }
 
 type probeReport struct {
-	ran, fragmented, failed, skippedKept, skippedDropped int
+	ran, fragmented, failed, retried, skippedKept, skippedDropped int
 }
 
 // hasSufficientMeta reports whether yt-dlp already gave enough metadata
@@ -690,17 +690,36 @@ func (c *Client) probeAll(ctx context.Context, m *platform.Media, idx []int) pro
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			s := &m.Streams[i]
-			pctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-			defer cancel()
-			info, err := mp4probe.Probe(pctx, c.reader(s))
+			probe := func() (*mp4probe.Info, error) {
+				pctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+				defer cancel()
+				return mp4probe.Probe(pctx, c.reader(s))
+			}
+			info, err := probe()
+			// A passing failure (a timeout, a reset, 408, 429, 5xx) is tried
+			// once more; a definite one is not (owner, 2026-12-20).
+			if err != nil && !definite(err) && ctx.Err() == nil {
+				select {
+				case <-time.After(probeRetryWait):
+					mu.Lock()
+					rep.retried++
+					mu.Unlock()
+					info, err = probe()
+				case <-ctx.Done():
+				}
+			}
 			if err != nil {
 				mu.Lock()
 				rep.failed++
 				mu.Unlock()
-				// Keep streams that already had complete yt-dlp metadata (codec +
-				// dimensions) when a size-only probe fails, instead of dropping HD.
-				if !hasSufficientMeta(*s) {
+				// Kept, marked unverified, only when the failure may pass and
+				// yt-dlp's metadata is complete (codec and dimensions); a file
+				// refused, gone or not an MP4 goes, so a valid alternative is
+				// chosen instead.
+				if definite(err) || !hasSufficientMeta(*s) {
 					s.VideoCodec = unknown
+				} else {
+					s.Unverified = true
 				}
 				return
 			}
@@ -773,8 +792,27 @@ func (c *Client) reader(s *platform.Stream) mp4probe.ReadRange {
 		case http.StatusRequestedRangeNotSatisfiable:
 			return nil, -1, nil
 		}
-		return nil, 0, fmt.Errorf("probe answered %d", res.StatusCode)
+		return nil, 0, &statusError{res.StatusCode}
 	}
+}
+
+// statusError is an HTTP status a probe got instead of the file's bytes.
+type statusError struct{ code int }
+
+func (e *statusError) Error() string { return fmt.Sprintf("probe answered %d", e.code) }
+
+// probeRetryWait is the pause before a probe is tried once more.
+var probeRetryWait = 500 * time.Millisecond
+
+// definite reports a probe failure that another try cannot change: the
+// server refused or lost the file (4xx other than 408 and 429), or it is
+// not an MP4 Keepin can read.
+func definite(err error) bool {
+	var se *statusError
+	if errors.As(err, &se) {
+		return se.code >= 400 && se.code < 500 && se.code != http.StatusRequestTimeout && se.code != http.StatusTooManyRequests
+	}
+	return errors.Is(err, mp4probe.ErrNotMP4)
 }
 
 // header builds a format's request headers, with only the cookies yt-dlp

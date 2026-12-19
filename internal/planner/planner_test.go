@@ -359,3 +359,18 @@ func TestBestAudioPriorityOrder(t *testing.T) {
 		t.Fatalf("bestAudio(noDrcOnly) = %+v, want 140", got)
 	}
 }
+
+// At the same class a stream whose file was read beats one known only from
+// the source's word (owner, 2026-12-20).
+func TestVerifiedBeatsUnverifiedAtTheSameClass(t *testing.T) {
+	m := &platform.Media{Duration: time.Minute, Streams: []platform.Stream{
+		{ID: "u", Container: "mp4", VideoCodec: "avc1.4D401F", Width: 1280, Height: 720, Bitrate: 3_000_000, Size: 9_000_000, Unverified: true},
+		{ID: "v", Container: "mp4", VideoCodec: "avc1.4D401F", Width: 1280, Height: 720, Bitrate: 2_000_000, Size: 8_000_000},
+		{ID: "a", Container: "mp4", AudioCodec: "mp4a.40.2", Bitrate: 128_000, Size: 1_000_000},
+	}}
+	for _, o := range Options(m) {
+		if o.Class == 720 && o.Streams[0].ID != "v" {
+			t.Fatalf("720p uses %s, want the verified stream", o.Streams[0].ID)
+		}
+	}
+}

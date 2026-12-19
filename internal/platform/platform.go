@@ -89,6 +89,12 @@ type Stream struct {
 	Identity string
 	// Fragmented tells that the source is a fragmented MP4 (DASH).
 	Fragmented bool
+	// Unverified marks a stream whose own probe failed for a passing
+	// reason while its source's metadata was complete: its codec, size and
+	// dimensions are the source's word, not read from the file. A verified
+	// stream of the same class is preferred, and the result is checked
+	// after the download as always.
+	Unverified bool
 	// Fetcher is who transfers the stream: "" for Keepin's own transfer,
 	// "yt-dlp" where only yt-dlp's client is served (TikTok's media
 	// servers refuse other clients' connections).

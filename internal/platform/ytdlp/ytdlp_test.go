@@ -10,12 +10,14 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"keepin.my.id/desktop/internal/apperr"
 	"keepin.my.id/desktop/internal/components"
 	"keepin.my.id/desktop/internal/link"
 	"keepin.my.id/desktop/internal/media/mp4test"
 	"keepin.my.id/desktop/internal/planner"
+	"keepin.my.id/desktop/internal/platform"
 	"keepin.my.id/desktop/internal/tool"
 )
 
@@ -56,6 +58,8 @@ type cdn struct {
 	srv     *httptest.Server
 	mu      sync.Mutex
 	cookies []string
+	// probes counts the requests per file.
+	probes map[string]int
 }
 
 func newCDN(t *testing.T) *cdn {
@@ -73,11 +77,17 @@ func newCDN(t *testing.T) *cdn {
 	if err := mp4test.WriteFragmented(filepath.Join(dir, "frag.mp4"), fv); err != nil {
 		t.Fatal(err)
 	}
-	c := &cdn{}
+	c := &cdn{probes: map[string]int{}}
 	c.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c.mu.Lock()
 		c.cookies = append(c.cookies, r.Header.Get("Cookie"))
+		c.probes[filepath.Base(r.URL.Path)]++
 		c.mu.Unlock()
+		switch filepath.Base(r.URL.Path) {
+		case "busy.mp4": // a passing failure: the server is busy
+			http.Error(w, "busy", http.StatusServiceUnavailable)
+			return
+		}
 		http.ServeFile(w, r, filepath.Join(dir, filepath.Base(r.URL.Path)))
 	}))
 	t.Cleanup(c.srv.Close)
@@ -525,11 +535,12 @@ func TestFailedSizeProbeKeepsStreamWithSufficientMeta(t *testing.T) {
 	c := newCDN(t)
 	page := "https://www.youtube.com/watch?v=V3BwDnShUCk"
 	// 136 has complete codec + dimensions + filesize_approx, but missing exact filesize.
-	// Its probe URL returns 404 (simulating range refusal/timeout during probe):
-	// it MUST be kept (not dropped to 360p), while a format with missing codec MUST be dropped.
+	// Its probe URL answers 503, a passing failure, twice (tried once more):
+	// it MUST be kept, marked unverified (not dropped to 360p), while a format
+	// with missing codec MUST be dropped.
 	js := fmt.Sprintf(`{"_type":"video","id":"V3BwDnShUCk","webpage_url":"%s","duration":80,
 "formats":[
- {"format_id":"136","url":"%s/missing.mp4","protocol":"https","ext":"mp4","vcodec":"avc1.4D401F","acodec":"none","width":1280,"height":720,"filesize_approx":10000000},
+ {"format_id":"136","url":"%s/busy.mp4","protocol":"https","ext":"mp4","vcodec":"avc1.4D401F","acodec":"none","width":1280,"height":720,"filesize_approx":10000000},
  {"format_id":"bad","url":"%s/missing.mp4","protocol":"https","ext":"mp4","vcodec":"","acodec":"","width":1280,"height":720},
  {"format_id":"18","url":"https://rr1.googlevideo.com/18","protocol":"https","ext":"mp4","vcodec":"avc1.42001E","acodec":"mp4a.40.2","width":640,"height":360,"filesize":3000000},
  {"format_id":"140","url":"https://rr1.googlevideo.com/140","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","abr":128,"filesize":1280000}
@@ -542,7 +553,7 @@ func TestFailedSizeProbeKeepsStreamWithSufficientMeta(t *testing.T) {
 	for _, s := range m.Streams {
 		if s.ID == "136" {
 			got136 = true
-			if s.Size != 0 || s.Bitrate != 1_000_000 {
+			if s.Size != 0 || s.Bitrate != 1_000_000 || !s.Unverified {
 				t.Errorf("136 after failed size probe = %+v (want Size=0, Bitrate=1000000 from filesize_approx)", s)
 			}
 		}
@@ -559,5 +570,51 @@ func TestFailedSizeProbeKeepsStreamWithSufficientMeta(t *testing.T) {
 	got, err := planner.Choose(planner.Options(m), planner.Up720)
 	if err != nil || got.ID != "v720-h264" {
 		t.Fatalf("Choose(Up720) = %+v, %v; want v720-h264", got, err)
+	}
+}
+
+// A probe failing for good (the file is gone, 404) is not tried again and
+// its stream goes, so a valid alternative is chosen; a passing failure
+// (503) is tried once more (owner, 2026-12-20).
+func TestProbeFailuresDefiniteOrPassing(t *testing.T) {
+	old := probeRetryWait
+	probeRetryWait = 10 * time.Millisecond
+	defer func() { probeRetryWait = old }()
+	c := newCDN(t)
+	page := "https://www.youtube.com/watch?v=V3BwDnShUCk"
+	js := fmt.Sprintf(`{"_type":"video","id":"V3BwDnShUCk","webpage_url":"%s","duration":80,
+"formats":[
+ {"format_id":"137","url":"%s/missing.mp4","protocol":"https","ext":"mp4","vcodec":"avc1.640028","acodec":"none","width":1920,"height":1080,"filesize_approx":20000000},
+ {"format_id":"136","url":"%s/busy.mp4","protocol":"https","ext":"mp4","vcodec":"avc1.4D401F","acodec":"none","width":1280,"height":720,"filesize_approx":10000000},
+ {"format_id":"140","url":"https://rr1.googlevideo.com/140","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","abr":128,"filesize":1280000}
+]}`, page, c.srv.URL, c.srv.URL)
+	m, err := client(&fakeRunner{json: map[string]string{page: js}}, c, components.YtDlp).Fetch(context.Background(), parse(t, page))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]platform.Stream{}
+	for _, s := range m.Streams {
+		ids[s.ID] = s
+	}
+	if _, ok := ids["137"]; ok {
+		t.Error("a stream whose file is gone (404) was kept")
+	}
+	if s, ok := ids["136"]; !ok || !s.Unverified {
+		t.Errorf("136 after a passing failure = %+v, %v; want kept, unverified", s, ok)
+	}
+	c.mu.Lock()
+	missing, busy := c.probes["missing.mp4"], c.probes["busy.mp4"]
+	c.mu.Unlock()
+	if busy < 2 {
+		t.Errorf("busy.mp4 probed %d times, want a second try", busy)
+	}
+	if missing != 1 {
+		t.Errorf("missing.mp4 probed %d times, want once", missing)
+	}
+	// The planner offers it with an estimated size, never as read.
+	for _, o := range planner.Options(m) {
+		if o.Class == 720 && !o.SizeEstimated {
+			t.Errorf("720p from an unverified stream is not marked estimated: %+v", o)
+		}
 	}
 }
