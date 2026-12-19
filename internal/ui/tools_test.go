@@ -31,6 +31,7 @@ type fakeComps struct {
 	laters   []components.Name
 	removes  []components.Name
 	cancels  []components.Name
+	problem  error
 }
 
 func newFakeComps(t *testing.T) *fakeComps {
@@ -107,6 +108,13 @@ func (f *fakeComps) Remove(n components.Name) error {
 		s.Phase, s.Installed, s.Decision = components.Absent, nil, components.Undecided
 	})
 	return nil
+}
+
+// Problem is the record's problem the test set.
+func (f *fakeComps) Problem() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.problem
 }
 
 func (f *fakeComps) count(list *[]components.Name) int {

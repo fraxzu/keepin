@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -53,6 +54,9 @@ type Components interface {
 	Later(name components.Name) error
 	Cancel(name components.Name)
 	Remove(name components.Name) error
+	// Problem is why the component record could not be used as it is
+	// (written by a newer Keepin, or damaged), nil when it could.
+	Problem() error
 }
 
 // Deps are what the host gives the interface.
@@ -163,6 +167,13 @@ type Model struct {
 	asked string
 	// known keeps the states announced, to announce each change once.
 	known map[int]jobs.State
+	// starting holds the components whose install the model asked for and
+	// whose status does not show it yet, so one need asks once.
+	starting map[components.Name]bool
+	// held holds the components whose install failed or was canceled this
+	// session: nothing installs them again by itself until the user acts
+	// (PRD 9.2.6; review P3-02).
+	held map[components.Name]bool
 }
 
 // newModel makes the model; it must run while the view is made.
@@ -195,6 +206,8 @@ func newModel(d Deps) *Model {
 		need:      ui.NewSignal[components.Name](""),
 		toolErr:   ui.NewSignal(""),
 		known:     map[int]jobs.State{},
+		starting:  map[components.Name]bool{},
+		held:      map[components.Name]bool{},
 	}
 	if d.LoadErr != nil {
 		m.loadErr.Set(d.LoadErr.Error())
@@ -228,10 +241,27 @@ func (m *Model) compChanged(st components.Status) {
 	prev := all[st.Name]
 	all[st.Name] = st
 	m.comps.Set(all)
+	switch {
+	case installing(st) || st.Phase == components.Ready:
+		delete(m.starting, st.Name)
+		if st.Phase == components.Ready {
+			delete(m.held, st.Name)
+		}
+	case installing(prev):
+		// The transaction failed or was canceled: whoever waits keeps
+		// waiting, and nothing starts again by itself.
+		delete(m.starting, st.Name)
+		m.held[st.Name] = true
+	}
 	if st.Phase == components.Ready && prev.Phase != components.Ready && m.state.Peek() == lkTool && m.need.Peek() == st.Name {
 		m.ctx.Announce(m.now("tool.announce.ready", toolName(m.lang.Peek(), st.Name)))
 		m.search()
 	}
+}
+
+// installing reports a component's install transaction running.
+func installing(st components.Status) bool {
+	return st.Phase == components.Fetching || st.Phase == components.Checking
 }
 
 // install is the user's Pasang (or Perbarui, Coba lagi) of a component.
@@ -239,7 +269,45 @@ func (m *Model) install(name components.Name) {
 	if m.d.Components == nil {
 		return
 	}
+	delete(m.held, name)
 	if err := m.d.Components.Install(name); err != nil {
+		m.toolErr.Set(i18n.Error(m.lang.Peek(), apperr.CodeOf(err)))
+		return
+	}
+	m.toolErr.Set("")
+}
+
+// autoInstall starts the install of a component a lookup or a job newly
+// needs, when the user already agreed to it (PRD 9.2.3): one transaction
+// for every task waiting, as the manager joins a running one and the
+// model asks once per need. It does nothing after Nanti or Hapus (no
+// consent), while the component is installed, installing, broken or
+// failed, or after a failure or Batal this session (held), so it never
+// retries by itself (PRD 9.2.6).
+func (m *Model) autoInstall(name components.Name) {
+	if m.d.Components == nil || name == "" {
+		return
+	}
+	st := m.comps.Peek()[name]
+	if st.Decision != components.Granted || st.Phase != components.Absent || st.Err != nil ||
+		m.starting[name] || m.held[name] {
+		return
+	}
+	m.starting[name] = true
+	if err := m.d.Components.Install(name); err != nil {
+		delete(m.starting, name)
+		m.held[name] = true
+		m.toolErr.Set(i18n.Error(m.lang.Peek(), apperr.CodeOf(err)))
+	}
+}
+
+// remove is the user's Hapus (or Coba lagi after a failed removal); a
+// failure stays visible on the component as its RemoveErr.
+func (m *Model) remove(name components.Name) {
+	if m.d.Components == nil {
+		return
+	}
+	if err := m.d.Components.Remove(name); err != nil {
 		m.toolErr.Set(i18n.Error(m.lang.Peek(), apperr.CodeOf(err)))
 		return
 	}
@@ -263,10 +331,7 @@ func (m *Model) needTool(name components.Name) {
 	m.need.Set(name)
 	m.state.Set(lkTool)
 	m.ctx.Announce(m.now("tool.announce.need", toolName(m.lang.Peek(), name)))
-	st := m.comps.Peek()[name]
-	if st.Decision == components.Granted && st.Phase != components.Fetching && st.Phase != components.Checking {
-		m.install(name)
-	}
+	m.autoInstall(name)
 }
 
 // t returns a binding of a catalog string in the current language.
@@ -619,6 +684,18 @@ func (m *Model) inQueue(opt planner.Option) bool {
 // arrival at done or failed once, never every byte (PRD 5.8).
 func (m *Model) jobsChanged(js []jobs.Job) {
 	m.jobs.Set(js)
+	// Jobs that start waiting for a component now are a new need: with
+	// consent given, it installs once for all of them (review P3-02).
+	var need []components.Name
+	for _, j := range js {
+		prev, seen := m.known[j.ID]
+		if j.State == jobs.WaitingTool && (!seen || prev != jobs.WaitingTool) && !slices.Contains(need, components.Name(j.Tool)) {
+			need = append(need, components.Name(j.Tool))
+		}
+	}
+	for _, name := range need {
+		m.autoInstall(name)
+	}
 	for _, j := range js {
 		prev, seen := m.known[j.ID]
 		m.known[j.ID] = j.State

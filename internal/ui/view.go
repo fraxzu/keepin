@@ -218,10 +218,11 @@ func queueSummary(m *Model, root ui.Element) {
 		focus := ui.NewMemo(func() int {
 			js := m.jobs.Get()
 			for _, j := range js {
-				// A job waiting for a component the user has not agreed to
-				// is a decision too; one being installed is not.
+				// A job waiting for a component is a decision too, unless
+				// the component is being installed right now: consent alone
+				// does not install it after a failure (review P3-02).
 				if j.State == jobs.NeedsAction || (j.State == jobs.WaitingTool && m.d.Components != nil &&
-					m.comps.Get()[components.Name(j.Tool)].Decision != components.Granted) {
+					!installing(m.comps.Get()[components.Name(j.Tool)])) {
 					return j.ID
 				}
 			}

@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"errors"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -31,8 +33,12 @@ func toolPhase(l i18n.Lang, st components.Status) (string, string) {
 		return i18n.F(l, "tool.fetching", i18n.Size(l, st.Done), i18n.Size(l, st.Total)), kindInfo
 	case st.Phase == components.Checking:
 		return i18n.T(l, "tool.checking"), kindInfo
+	case newer(st):
+		return i18n.T(l, "tool.newer"), kindWarning
 	case st.Phase == components.Broken:
 		return i18n.T(l, "tool.broken"), kindError
+	case st.RemoveErr != nil:
+		return i18n.T(l, "tool.remove.failed"), kindError
 	case st.Err != nil:
 		return i18n.T(l, "tool.failed"), kindError
 	case st.RemoveWhenIdle:
@@ -45,6 +51,27 @@ func toolPhase(l i18n.Lang, st components.Status) (string, string) {
 		return i18n.T(l, "tool.deferred"), kindNeutral
 	}
 	return i18n.T(l, "tool.absent"), kindNeutral
+}
+
+// newer reports components held because their record belongs to a newer
+// Keepin: nothing about them can be changed here (review P3-01).
+func newer(st components.Status) bool { return errors.Is(st.Err, components.ErrNewerState) }
+
+// toolErrText is the failure shown on a component, with its code: the
+// last install's or removal's, or why the record is held.
+func toolErrText(l i18n.Lang, st components.Status) string {
+	if newer(st) {
+		return i18n.T(l, "tool.newer.note")
+	}
+	err := st.RemoveErr
+	if err == nil {
+		err = st.Err
+	}
+	if err == nil {
+		return ""
+	}
+	code := apperr.CodeOf(err)
+	return i18n.Error(l, code) + " " + i18n.F(l, "error.code", code)
 }
 
 // toolPanel asks for one component, before anything of it is downloaded
@@ -97,12 +124,8 @@ func toolPanel(m *Model, name components.Name, why func() string) {
 			}).Label(func() string { return i18n.F(m.lang.Get(), "tool.progress", tn()) }).
 				Style(s.Width(s.Fill), s.Height(6), s.Radius(3), s.Background(trackColor))
 		})
-		ui.Show(func() bool { return get().Err != nil }, func() {
-			ui.Text(func() string {
-				l := m.lang.Get()
-				code := apperr.CodeOf(get().Err)
-				return i18n.Error(l, code) + " " + i18n.F(l, "error.code", code)
-			}).Style(s.FontSize(sizeMeta), s.TextColor(errorFg))
+		ui.Show(func() bool { return toolErrText(m.lang.Get(), get()) != "" }, func() {
+			ui.Text(func() string { return toolErrText(m.lang.Get(), get()) }).Style(s.FontSize(sizeMeta), s.TextColor(errorFg))
 		})
 		ui.Show(func() bool { return m.toolErr.Get() != "" }, func() {
 			ui.Text(func() string { return m.toolErr.Get() }).Style(s.FontSize(sizeMeta), s.TextColor(errorFg))
@@ -115,27 +138,36 @@ func toolPanel(m *Model, name components.Name, why func() string) {
 			return i18n.F(l, "tool.remember", tn())
 		}).Style(metaText)
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Justify(s.End), s.Wrap(true)).Children(func() {
-			ui.Show(func() bool { p := get().Phase; return p == components.Fetching || p == components.Checking }, func() {
+			ui.Show(func() bool { return installing(get()) }, func() {
 				button("secondary", nil, m.t("tool.cancel"), func() { m.d.Components.Cancel(name) }).Style(smallPill)
 			}, func() {
-				ui.Show(func() bool { return get().Phase == components.Broken }, func() {
-					button("ghost", nil, m.t("tool.remove"), func() { m.d.Components.Remove(name) }).Style(smallPill)
-					button("primary", iconRetry, m.t("tool.retry"), func() { m.install(name) }).Style(smallPill)
-				}, func() {
-					ui.Show(func() bool { return get().Phase != components.Ready }, func() {
-						ui.Show(func() bool { return get().Decision != components.Later }, func() {
-							button("ghost", nil, m.t("tool.later"), func() { m.later(name) }).Style(smallPill)
-						})
-						button("primary", iconDownload, func() string {
-							l := m.lang.Get()
-							if get().Err != nil {
-								return i18n.T(l, "tool.retry")
-							}
-							return i18n.F(l, "tool.install", tn())
-						}, func() { m.install(name) }).Style(smallPill)
-					})
+				ui.Show(func() bool { return newer(get()) }, func() {}, func() {
+					toolActions(m, name, get, tn)
 				})
 			})
+		})
+	})
+}
+
+// toolActions are a panel's actions while nothing installs: Coba lagi and
+// Hapus for a broken component, else Nanti and Pasang (Coba lagi after a
+// failure).
+func toolActions(m *Model, name components.Name, get func() components.Status, tn func() string) {
+	ui.Show(func() bool { return get().Phase == components.Broken }, func() {
+		button("ghost", nil, m.t("tool.remove"), func() { m.remove(name) }).Style(smallPill)
+		button("primary", iconRetry, m.t("tool.retry"), func() { m.install(name) }).Style(smallPill)
+	}, func() {
+		ui.Show(func() bool { return get().Phase != components.Ready }, func() {
+			ui.Show(func() bool { return get().Decision != components.Later }, func() {
+				button("ghost", nil, m.t("tool.later"), func() { m.later(name) }).Style(smallPill)
+			})
+			button("primary", iconDownload, func() string {
+				l := m.lang.Get()
+				if get().Err != nil {
+					return i18n.T(l, "tool.retry")
+				}
+				return i18n.F(l, "tool.install", tn())
+			}, func() { m.install(name) }).Style(smallPill)
 		})
 	})
 }
@@ -212,6 +244,22 @@ func componentsGroup(m *Model) {
 	if m.d.Components == nil {
 		return
 	}
+	// A record this Keepin could not use as it is: what that means and
+	// what to do (review P3-01). Read again whenever a component changes.
+	problem := func() string {
+		_ = m.comps.Get()
+		err := m.d.Components.Problem()
+		switch {
+		case errors.Is(err, components.ErrNewerState):
+			return i18n.T(m.lang.Get(), "tool.newer.note")
+		case errors.Is(err, components.ErrDamagedState):
+			return i18n.T(m.lang.Get(), "tool.damaged.note")
+		}
+		return ""
+	}
+	ui.Show(func() bool { return problem() != "" }, func() {
+		ui.Text(problem).Style(s.FontSize(sizeMeta), s.TextColor(errorFg))
+	})
 	ui.For(func() []components.Name {
 		return []components.Name{components.YtDlp, components.FFmpeg, components.Deno}
 	}, func(n components.Name) components.Name { return n }, func(name components.Name) {
@@ -254,33 +302,48 @@ func componentsGroup(m *Model) {
 					}).Label(func() string { return i18n.F(m.lang.Get(), "tool.progress", tn()) }).
 						Style(s.Width(s.Fill), s.Height(6), s.Radius(3), s.Background(trackColor))
 				})
+				// The last install's or removal's failure, with its code; a
+				// newer Keepin's record is explained once above the list.
+				ui.Show(func() bool { return !newer(get()) && toolErrText(m.lang.Get(), get()) != "" }, func() {
+					ui.Text(func() string { return toolErrText(m.lang.Get(), get()) }).Style(s.FontSize(sizeMeta), s.TextColor(errorFg))
+				})
 			})
 			ui.Row().Style(s.Gap(8), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 				st := func() components.Status { return get() }
-				busy := func() bool { p := st().Phase; return p == components.Fetching || p == components.Checking }
+				busy := func() bool { return installing(st()) }
+				// Nothing is offered for a record of a newer Keepin.
+				idle := func() bool { return !busy() && !newer(st()) }
 				ui.Show(busy, func() {
 					button("secondary", nil, m.t("tool.cancel"), func() { m.d.Components.Cancel(name) }).Style(smallPill).
 						Label(func() string { return m.now("tool.cancel") + " " + tn() })
 				})
-				ui.Show(func() bool { return !busy() && st().Installed == nil && st().Phase != components.Broken }, func() {
+				ui.Show(func() bool { return idle() && st().Installed == nil && st().Phase != components.Broken }, func() {
 					button("primary", iconDownload, m.t("tool.install.short"), func() { m.install(name) }).Style(smallPill).
 						Label(func() string { return i18n.F(m.lang.Get(), "tool.install", tn()) })
 				})
-				ui.Show(func() bool { return !busy() && st().UpdateAvailable() }, func() {
+				ui.Show(func() bool { return idle() && st().UpdateAvailable() }, func() {
 					button("primary", iconRetry, m.t("tool.update"), func() { m.install(name) }).Style(smallPill).
 						Label(func() string { return m.now("tool.update") + " " + tn() })
 				})
-				ui.Show(func() bool { return !busy() && st().Phase == components.Broken }, func() {
+				ui.Show(func() bool { return idle() && st().Phase == components.Broken }, func() {
 					button("primary", iconRetry, m.t("tool.retry"), func() { m.install(name) }).Style(smallPill).
 						Label(func() string { return m.now("tool.retry") + " " + tn() })
 				})
-				ui.Show(func() bool { return !busy() && st().Installed != nil && !st().RemoveWhenIdle }, func() {
+				// Hapus, Hapus setelah selesai, or Coba lagi after a removal
+				// that could not be saved (review P3-03).
+				ui.Show(func() bool {
+					return idle() && (st().Installed != nil || st().Phase == components.Broken) && !st().RemoveWhenIdle
+				}, func() {
 					button("ghost", nil, func() string {
-						if st().Users > 0 {
-							return i18n.T(m.lang.Get(), "tool.remove.after")
+						l := m.lang.Get()
+						switch {
+						case st().RemoveErr != nil:
+							return i18n.T(l, "tool.retry")
+						case st().Users > 0:
+							return i18n.T(l, "tool.remove.after")
 						}
-						return i18n.T(m.lang.Get(), "tool.remove")
-					}, func() { m.d.Components.Remove(name) }).Style(smallPill).
+						return i18n.T(l, "tool.remove")
+					}, func() { m.remove(name) }).Style(smallPill).
 						Label(func() string { return m.now("tool.remove") + " " + tn() })
 				})
 			})
