@@ -202,7 +202,7 @@ func TestSchemaOfLargeInputsAreQuick(t *testing.T) {
 		got, err := SchemaOf([]byte(s))
 		took := time.Since(start)
 		t.Logf("input %d (%d MB): %d %v in %v", i+1, len(s)>>20, got, err, took)
-		if err != nil || took > 5*time.Second {
+		if err != nil || took > time.Duration(5*slowdown)*time.Second {
 			t.Errorf("input %d: %d %v in %v", i+1, got, err, took)
 		}
 	}

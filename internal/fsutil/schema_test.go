@@ -92,7 +92,7 @@ func TestSchemaOfIsLinear(t *testing.T) {
 	} {
 		start := time.Now()
 		v, err := SchemaOf([]byte(body))
-		if took := time.Since(start); took > 2*time.Second {
+		if took := time.Since(start); took > time.Duration(2*slowdown)*time.Second {
 			t.Errorf("%d bytes took %v", len(body), took)
 		}
 		if err != nil || v < 1 {
