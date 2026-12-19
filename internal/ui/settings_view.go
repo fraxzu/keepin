@@ -138,7 +138,7 @@ func settingsScreen(m *Model) {
 				})
 			})
 			group(m.t("settings.updates"), func() {
-				ui.Text(m.t("settings.updates.note")).Style(mutedText)
+				updatesGroup(m)
 			})
 			group(m.t("settings.shortcuts"), func() {
 				ui.Text(m.t("settings.shortcuts.detail")).Style(mutedText)
@@ -170,4 +170,55 @@ func indexOf(list []string, v string) int {
 		}
 	}
 	return 0
+}
+
+// updatesGroup is Settings > Pembaruan (PRD 5.5, 9.4): whether Keepin
+// checks by itself, Periksa sekarang, and what the last check found. A
+// build without an update channel says so and checks nothing.
+func updatesGroup(m *Model) {
+	if m.d.Updates == nil || !m.d.Updates.On() {
+		ui.Text(m.t("settings.update.off")).Style(mutedText)
+		return
+	}
+	m.upd.Set(m.d.Updates.State())
+	on := ui.NewSignal(m.autoUpd.Peek())
+	ui.Effect(func() { on.Set(m.autoUpd.Get()) })
+	ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.Gap(2), s.Basis(0), s.MinWidth(200)).Children(func() {
+			ui.Text(m.t("settings.update.auto")).Style(bodyText, s.FontWeight(s.Medium))
+			ui.Text(m.t("settings.update.auto.note")).Style(metaText)
+		})
+		ui.Switch(on, "").Label(m.t("settings.update.auto")).OnChange(func() {
+			if on.Peek() != m.autoUpd.Peek() {
+				m.setAutoUpdate(on.Peek())
+			}
+		})
+	})
+	ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+		ui.Text(func() string {
+			l := m.lang.Get()
+			if b := m.updBusy.Get(); b != "" {
+				return i18n.T(l, b)
+			}
+			st := m.upd.Get()
+			switch {
+			case st.Available != nil && st.Ready != "":
+				return i18n.F(l, "settings.update.ready", st.Available.Version)
+			case st.Available != nil:
+				return i18n.F(l, "settings.update.available", st.Available.Version, i18n.Size(l, st.Available.Size))
+			case !st.CheckedAt.IsZero():
+				return i18n.F(l, "settings.update.current", st.CheckedAt.Local().Format("2006-01-02 15:04"))
+			}
+			return i18n.T(l, "settings.update.never")
+		}).Style(metaText, s.Grow(1), s.Basis(0), s.MinWidth(200)).Role(ui.RoleStatus)
+		ui.Show(func() bool { st := m.upd.Get(); return st.Available != nil && st.Ready == "" && m.updBusy.Get() == "" }, func() {
+			button("primary", iconDownload, m.t("settings.update.download"), m.downloadUpdate).Style(smallPill)
+		})
+		ui.Show(func() bool { return m.updBusy.Get() == "" }, func() {
+			button("secondary", iconRetry, m.t("settings.update.check"), func() { m.checkUpdate(false) }).Style(smallPill)
+		})
+	})
+	ui.Show(func() bool { return m.updErr.Get() != "" }, func() {
+		ui.Text(func() string { return i18n.T(m.lang.Get(), m.updErr.Get()) }).Style(metaText)
+	})
 }

@@ -23,6 +23,7 @@ import (
 	"keepin.my.id/desktop/internal/planner"
 	"keepin.my.id/desktop/internal/platform"
 	"keepin.my.id/desktop/internal/settings"
+	"keepin.my.id/desktop/internal/update"
 )
 
 // Looker reads a link's media and its thumbnail: the engine.
@@ -118,6 +119,16 @@ type Deps struct {
 	// asks where to save a copy, from any goroutine; "" when canceled.
 	Diag     Diag
 	SaveFile func(name string) (string, error)
+	// Updates is nil where none are checked (tests of other parts).
+	Updates Updates
+}
+
+// Updates checks for and downloads new versions: update.Checker.
+type Updates interface {
+	On() bool
+	State() update.State
+	Check(ctx context.Context) (*update.Artifact, error)
+	Download(ctx context.Context) (string, error)
 }
 
 // Diag is the local diagnostics log: diag.Log.
@@ -219,6 +230,12 @@ type Model struct {
 	dirErr  *ui.Signal[string]
 	// diagEvents are the diagnostics shown in Settings, diagOpen whether
 	// their preview is open, diagNote the result of the last action.
+	// upd is the update state shown, updBusy a check or download under
+	// way, updErr why the last failed, autoUpd the setting.
+	upd        *ui.Signal[update.State]
+	updBusy    *ui.Signal[string]
+	updErr     *ui.Signal[string]
+	autoUpd    *ui.Signal[bool]
 	diagEvents *ui.Signal[[]diag.Event]
 	diagOpen   *ui.Signal[bool]
 	diagNote   *ui.Signal[string]
@@ -282,6 +299,10 @@ func newModel(d Deps) *Model {
 		pendingSeen: ui.NewSignal(false),
 		detail:      ui.NewSignal(0),
 		missing:     ui.NewSignalFunc(map[string]bool{}, nil),
+		upd:         ui.NewSignalFunc(update.State{}, nil),
+		updBusy:     ui.NewSignal(""),
+		updErr:      ui.NewSignal(""),
+		autoUpd:     ui.NewSignal(st.AutoUpdates()),
 		diagEvents:  ui.NewSignalFunc([]diag.Event(nil), nil),
 		diagOpen:    ui.NewSignal(false),
 		diagNote:    ui.NewSignal(""),
@@ -1262,4 +1283,79 @@ func diagLine(e diag.Event) string {
 		}
 	}
 	return strings.Join(parts, " · ")
+}
+
+// checkUpdate checks for a newer Keepin now (Periksa sekarang), off the
+// window's thread; with auto, a newer one is downloaded and verified too.
+func (m *Model) checkUpdate(download bool) {
+	if m.d.Updates == nil || !m.d.Updates.On() || m.updBusy.Peek() != "" {
+		return
+	}
+	m.updBusy.Set("settings.update.checking")
+	m.updErr.Set("")
+	c := m.ctx
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		a, err := m.d.Updates.Check(ctx)
+		if err == nil && a != nil && download {
+			c.Post(func() { m.updBusy.Set("settings.update.downloading") })
+			dctx, dcancel := context.WithTimeout(context.Background(), 30*time.Minute)
+			_, err = m.d.Updates.Download(dctx)
+			dcancel()
+		}
+		c.Post(func() {
+			m.updBusy.Set("")
+			m.upd.Set(m.d.Updates.State())
+			if err != nil {
+				m.updErr.Set("settings.update.failed")
+			}
+		})
+	}()
+}
+
+// downloadUpdate downloads the newer Keepin found, off the window's thread.
+func (m *Model) downloadUpdate() {
+	if m.d.Updates == nil || m.updBusy.Peek() != "" {
+		return
+	}
+	m.updBusy.Set("settings.update.downloading")
+	m.updErr.Set("")
+	c := m.ctx
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+		defer cancel()
+		_, err := m.d.Updates.Download(ctx)
+		c.Post(func() {
+			m.updBusy.Set("")
+			m.upd.Set(m.d.Updates.State())
+			if err != nil {
+				m.updErr.Set("settings.update.failed")
+			}
+		})
+	}()
+}
+
+// setAutoUpdate saves whether Keepin checks for updates by itself.
+func (m *Model) setAutoUpdate(on bool) {
+	m.autoUpd.Set(on)
+	if m.d.Settings == nil {
+		return
+	}
+	st, err := m.d.Settings.Update(func(s *settings.Settings) { s.AutoUpdate = &on })
+	if err != nil {
+		m.saveErr.Set(m.now("settings.savefailed"))
+		m.autoUpd.Set(st.AutoUpdates())
+		return
+	}
+	m.saveErr.Set("")
+}
+
+// AutoCheck runs the day's update check when it is due and the user
+// lets Keepin check by itself; the host calls it once the window shows,
+// so it never holds up the start (PRD 9.4).
+func (a *App) AutoCheck(due bool) {
+	if a.m.autoUpd.Peek() && due {
+		a.m.checkUpdate(true)
+	}
 }

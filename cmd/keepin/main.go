@@ -7,11 +7,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"encoding/base64"
 	"fmt"
 	"image/png"
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -32,10 +35,21 @@ import (
 	"keepin.my.id/desktop/internal/platform/ytdlp"
 	"keepin.my.id/desktop/internal/settings"
 	kui "keepin.my.id/desktop/internal/ui"
+	"keepin.my.id/desktop/internal/update"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "0.5.0-phase5-dev"
+
+// The update channel, set at build time once the owner decided where
+// releases live and which keys sign them (PRD 9.4, 15):
+//
+//	-X main.updateURL=https://…/stable/manifest.json
+//	-X main.updateKeys=<base64 Ed25519 public key>[,…]
+//	-X main.updateThreshold=1
+//
+// Empty, the build checks nothing and fetches nothing for updates.
+var updateURL, updateKeys, updateThreshold string
 
 func main() {
 	// One instance controls the queue of a profile (PRD 10.2): a second
@@ -196,6 +210,12 @@ func main() {
 	if diagLog != nil {
 		deps.Diag = diagLog
 	}
+	var updates *update.Checker
+	if dataDir != "" {
+		updates = update.New(update.Config{URL: updateURL, Keys: updateKeySet(), Channel: "stable", Running: version,
+			Dir: filepath.Join(dataDir, "updates"), Replace: hostfs.Replace})
+		deps.Updates = updates
+	}
 	appearance(initial.Theme) // the first frame already in it
 
 	mygo.App.WhenReady(func() {
@@ -218,6 +238,16 @@ func main() {
 				win.Update(app.AskClose)
 			}
 		})
+		// The day's update check, once the window shows: it never holds
+		// up the start (PRD 9.4).
+		if updates != nil && updates.On() {
+			due := updates.Due()
+			win.Update(func() {
+				if app != nil {
+					app.AutoCheck(due)
+				}
+			})
+		}
 		mygo.App.OnSecondInstance(func(args []string, workingDir string) {
 			win.Update(func() {
 				win.Show()
@@ -316,4 +346,22 @@ func uiComponents(c *components.Manager) kui.Components {
 		return nil
 	}
 	return c
+}
+
+// updateKeySet reads the build's update keys; malformed ones count for
+// nothing, so a bad build checks nothing rather than trusting a wrong key.
+func updateKeySet() update.Keys {
+	k := update.Keys{Public: map[string]ed25519.PublicKey{}, Threshold: 1}
+	if n, err := strconv.Atoi(updateThreshold); err == nil && n > 0 {
+		k.Threshold = n
+	}
+	for _, raw := range strings.Split(updateKeys, ",") {
+		b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(raw))
+		if err != nil || len(b) != ed25519.PublicKeySize {
+			continue
+		}
+		pub := ed25519.PublicKey(b)
+		k.Public[update.KeyID(pub)] = pub
+	}
+	return k
 }

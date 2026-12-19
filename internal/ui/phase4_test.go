@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	"keepin.my.id/desktop/internal/planner"
 	"keepin.my.id/desktop/internal/platform"
 	"keepin.my.id/desktop/internal/settings"
+	"keepin.my.id/desktop/internal/update"
 )
 
 // Phase 4: the queue kept between runs, pause and recovery, and the
@@ -400,4 +402,119 @@ func TestDiagnosticsInSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	hs.until("cleared", func() bool { return hs.tt.HasText("Catatan: 0") })
+}
+
+type fakeUpdates struct {
+	mu        sync.Mutex
+	on        bool
+	st        update.State
+	offer     *update.Artifact
+	err       error
+	checks    int
+	downloads int
+}
+
+func (f *fakeUpdates) On() bool { return f.on }
+func (f *fakeUpdates) State() update.State {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.st
+}
+func (f *fakeUpdates) Check(ctx context.Context) (*update.Artifact, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.checks++
+	f.st.CheckedAt = p4Now
+	if f.err != nil {
+		return nil, f.err
+	}
+	f.st.Available = f.offer
+	return f.offer, nil
+}
+func (f *fakeUpdates) Download(ctx context.Context) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.downloads++
+	if f.err != nil {
+		return "", f.err
+	}
+	f.st.Ready = "Keepin-x.exe"
+	return `C:\x\Keepin-x.exe`, nil
+}
+
+func newUpdHarness(t *testing.T, up *fakeUpdates) *harness {
+	t.Helper()
+	if err := RegisterFonts(); err != nil {
+		t.Fatal(err)
+	}
+	hs := &harness{t: t, looker: &fakeLooker{}, jobs: &fakeJobs{}}
+	d := Deps{Looker: hs.looker, Jobs: hs.jobs, Settings: &settings.Store{Path: filepath.Join(t.TempDir(), "settings.json")},
+		Initial: settings.Defaults(), DefaultDir: `C:\x`, Version: "0.5.0-test", Clock: func() time.Time { return p4Now }, Updates: up}
+	hs.tt = ui.NewTesterWith(View(d, func(a *App) { hs.app = a }, nil), 960, 2400, ui.TesterOptions{Now: p4Now})
+	t.Cleanup(hs.tt.Close)
+	hs.tt.Key(ui.Cmd, ui.KeyComma)
+	hs.until("settings", func() bool { return hs.tt.HasText("Pembaruan") })
+	return hs
+}
+
+// A build without an update channel says so and offers nothing to press.
+func TestUpdatesOffWithoutAChannel(t *testing.T) {
+	h := newUpdHarness(t, &fakeUpdates{})
+	h.hasAll("Versi ini tidak memeriksa pembaruan")
+	if _, ok := h.tt.AccessNamed("Periksa sekarang"); ok {
+		t.Error("Periksa sekarang offered without a channel")
+	}
+}
+
+// Periksa sekarang finds a newer Keepin, Unduh downloads and verifies it;
+// a failure says the running version stays (PRD 9.4, U18 in part).
+func TestCheckNowAndDownload(t *testing.T) {
+	up := &fakeUpdates{on: true, offer: &update.Artifact{Version: "0.6.0", Size: 21e6}}
+	h := newUpdHarness(t, up)
+	h.hasAll("Belum pernah diperiksa.", "Periksa pembaruan otomatis")
+	if err := h.tt.Click("Periksa sekarang"); err != nil {
+		t.Fatal(err)
+	}
+	h.until("available", func() bool { return h.tt.HasText("Versi 0.6.0 tersedia (21,0 MB).") })
+	if up.downloads != 0 {
+		t.Error("Periksa sekarang downloaded by itself")
+	}
+	if err := h.tt.Click("Unduh pembaruan"); err != nil { // not the navigation's Unduh
+		t.Fatal(err)
+	}
+	h.until("ready", func() bool { return h.tt.HasText("Versi 0.6.0 sudah diunduh dan diverifikasi.") })
+	up.mu.Lock()
+	up.err = errors.New("offline")
+	up.mu.Unlock()
+	h.tt.Click("Periksa sekarang")
+	h.until("failed", func() bool { return h.tt.HasText("Versi ini tetap dipakai.") })
+}
+
+// The day's check runs by itself only when due and allowed, and then
+// downloads too; the switch is saved.
+func TestAutoCheck(t *testing.T) {
+	up := &fakeUpdates{on: true, offer: &update.Artifact{Version: "0.6.0", Size: 21e6}}
+	h := newUpdHarness(t, up)
+	h.app.AutoCheck(false)
+	h.tt.Frame()
+	if up.checks != 0 {
+		t.Fatal("checked when not due")
+	}
+	h.app.AutoCheck(true)
+	h.until("downloaded", func() bool { up.mu.Lock(); defer up.mu.Unlock(); return up.downloads == 1 })
+	sw, ok := h.tt.AccessByRole(ui.RoleSwitch, "Periksa pembaruan otomatis")
+	if !ok || !sw.Checked {
+		t.Fatalf("switch: %+v", sw)
+	}
+	h.tt.ClickAt(ui.Point{X: sw.Bounds.X + sw.Bounds.W/2, Y: sw.Bounds.Y + sw.Bounds.H/2})
+	h.tt.Frame()
+	st, _ := (&settings.Store{Path: h.app.m.d.Settings.Path}).Load()
+	if st.AutoUpdates() {
+		t.Fatal("the switch was not saved")
+	}
+	h.app.AutoCheck(true)
+	h.tt.Frame()
+	if up.checks != 1 {
+		t.Errorf("checked by itself while turned off: %d checks", up.checks)
+	}
 }

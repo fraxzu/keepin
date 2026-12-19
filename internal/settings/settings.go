@@ -51,7 +51,13 @@ type Settings struct {
 	// missing means on. A newer member of schema 1: an older Keepin
 	// ignores it.
 	History *bool `json:"history,omitempty"`
+	// AutoUpdate is whether Keepin checks for updates by itself while open
+	// (PRD 9.4); missing means on.
+	AutoUpdate *bool `json:"autoUpdate,omitempty"`
 }
+
+// AutoUpdates reports whether Keepin checks for updates by itself.
+func (s Settings) AutoUpdates() bool { return s.AutoUpdate == nil || *s.AutoUpdate }
 
 // KeepHistory reports whether finished downloads are recorded.
 func (s Settings) KeepHistory() bool { return s.History == nil || *s.History }
@@ -214,6 +220,10 @@ func clone(s Settings) Settings {
 	if s.History != nil {
 		h := *s.History
 		s.History = &h
+	}
+	if s.AutoUpdate != nil {
+		a := *s.AutoUpdate
+		s.AutoUpdate = &a
 	}
 	if s.Components != nil {
 		c := make(map[string]Choice, len(s.Components))
