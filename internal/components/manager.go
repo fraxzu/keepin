@@ -92,6 +92,15 @@ type Status struct {
 	// RemoveErr is why the last removal failed: the component stays as it
 	// was, and Remove may be tried again.
 	RemoveErr error
+	// Verifying: the installed files are being checked against their
+	// recorded hashes (Verify); not usable until that ends.
+	Verifying bool
+}
+
+// Usable reports a component installed, checked as far as asked, and not
+// on its way out: what may run.
+func (s Status) Usable() bool {
+	return s.Phase == Ready && s.Installed != nil && !s.RemoveWhenIdle && !s.Verifying
 }
 
 // UpdateAvailable reports an installation other than the approved
@@ -165,6 +174,7 @@ type item struct {
 	// removeErr is why the last removal failed.
 	removeErr error
 	checked   bool // the installed files' hashes were checked this session
+	verifying bool // Verify is checking them now
 	// prev is the phase before the running transaction, restored when it
 	// fails or is canceled.
 	prev   Phase
@@ -530,7 +540,8 @@ func (m *Manager) All() []Status {
 }
 
 func (m *Manager) statusLocked(name Name, it *item) Status {
-	s := Status{Name: name, Release: it.rel, Phase: it.phase, Err: it.err, Users: it.users, RemoveWhenIdle: it.remove, RemoveErr: it.removeErr}
+	s := Status{Name: name, Release: it.rel, Phase: it.phase, Err: it.err, Users: it.users, RemoveWhenIdle: it.remove, RemoveErr: it.removeErr,
+		Verifying: it.verifying && it.phase == Ready}
 	if it.inst != nil {
 		c := *it.inst
 		s.Installed = &c
@@ -763,6 +774,35 @@ func (m *Manager) Acquire(name Name) (*Lease, error) {
 // another record has replaced it meanwhile, even one of the same folder. A transaction running now
 // decides the phase; should it fail, the component falls back to Broken
 // rather than to the Ready it started from (second review of Revision 2).
+// Verify checks an installed component's files against their recorded
+// hashes off the caller's goroutine, running no process (PRD 4.3: before
+// search and downloads are opened at start). Meanwhile the status says
+// Verifying; then the component is usable, or Broken with why.
+func (m *Manager) Verify(name Name) {
+	m.mu.Lock()
+	it, ok := m.items[name]
+	if !ok || m.held || it.phase != Ready || it.inst == nil || it.checked || it.verifying {
+		m.mu.Unlock()
+		return
+	}
+	inst, rec := *it.inst, it.inst
+	it.verifying = true
+	m.mu.Unlock()
+	m.notify(name)
+	go func() {
+		err := m.checkFiles(&inst, it.rel)
+		m.mu.Lock()
+		it.verifying = false
+		if err != nil {
+			it.failCheck(rec, err)
+		} else if it.inst == rec {
+			it.checked = true
+		}
+		m.mu.Unlock()
+		m.notify(name)
+	}()
+}
+
 func (it *item) failCheck(rec *Installed, err error) {
 	if it.inst != rec {
 		return

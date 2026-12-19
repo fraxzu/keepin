@@ -206,9 +206,8 @@ func TestToolPromptThenLookupContinues(t *testing.T) {
 		if _, ok := h.tt.AccessNamed(c.install); !ok {
 			t.Fatalf("%s: no %q button", c.lang, c.install)
 		}
-		// yt-dlp is required (owner, 2026-12-19): never put off.
-		if _, ok := h.tt.AccessNamed(c.later); ok {
-			t.Errorf("%s: %q offered for yt-dlp", c.lang, c.later)
+		if _, ok := h.tt.AccessNamed(c.later); !ok {
+			t.Errorf("%s: no %q button", c.lang, c.later)
 		}
 		if comps.count(&comps.installs) != 0 {
 			t.Fatal("installed before consent")
@@ -232,28 +231,26 @@ func TestToolPromptThenLookupContinues(t *testing.T) {
 			s.Installed = &components.Installed{Version: s.Release.Version, Publisher: s.Release.Publisher, Asset: s.Release.Asset}
 		})
 		h.until("the lookup goes on", func() bool { return h.tt.HasText("Klip TikTok") })
-		if h.looker.calls != 2 {
-			t.Errorf("lookups = %d, want 2 (one before, one after)", h.looker.calls)
+		// Nothing is looked up before yt-dlp is ready (PRD 4.3), and the
+		// same lookup goes on exactly once after.
+		if h.looker.calls != 1 {
+			t.Errorf("lookups = %d, want 1 (after yt-dlp is ready)", h.looker.calls)
 		}
 	}
 }
 
 func TestToolLaterAndGivenConsent(t *testing.T) {
-	// yt-dlp, which Keepin needs, is asked for without Nanti, also after
-	// Nanti given by an earlier Keepin (owner, 2026-12-19); nothing is
-	// installed without Pasang.
 	h, comps := newToolHarness(t, 960, 680, false, settings.Defaults())
-	comps.set(components.YtDlp, func(s *components.Status) { s.Decision = components.Later })
 	h.search(tiktokURL)
 	h.until("the request", func() bool { return h.tt.HasText("Komponen untuk yt-dlp") })
-	h.hasAll("yt-dlp diperlukan Keepin, jadi tidak ditunda atau dihapus.")
+	if err := h.tt.Click("Nanti"); err != nil {
+		t.Fatal(err)
+	}
+	h.until("postponed", func() bool { return h.tt.HasText("yt-dlp ditunda. Pasang kapan saja di sini atau di Pengaturan.") })
 	if _, ok := h.tt.AccessNamed("Nanti"); ok {
-		t.Error("Nanti offered for yt-dlp")
+		t.Error("Nanti offered again after Nanti")
 	}
-	if _, ok := h.tt.AccessNamed("Pasang yt-dlp"); !ok {
-		t.Error("no Pasang yt-dlp")
-	}
-	if comps.count(&comps.laters) != 0 || comps.count(&comps.installs) != 0 {
+	if comps.count(&comps.laters) != 1 || comps.count(&comps.installs) != 0 {
 		t.Errorf("laters %v installs %v", comps.laters, comps.installs)
 	}
 	// Consent given before (Pasang, then a failed download): the next need
@@ -284,8 +281,7 @@ func TestToolFailureKeepsItsRecovery(t *testing.T) {
 	}
 }
 
-// PRD 9.3: each component's state and actions in Settings. yt-dlp, which
-// Keepin needs (owner, 2026-12-19), is never offered for removal.
+// PRD 9.3: each component's state and actions in Settings.
 func TestSettingsComponents(t *testing.T) {
 	h, comps := newToolHarness(t, 960, 1200, false, settings.Defaults())
 	comps.set(components.YtDlp, func(s *components.Status) {
@@ -293,7 +289,7 @@ func TestSettingsComponents(t *testing.T) {
 		s.Installed = &components.Installed{Version: s.Release.Version, Publisher: s.Release.Publisher, Asset: s.Release.Asset}
 	})
 	comps.set(components.Deno, func(s *components.Status) {
-		s.Phase, s.Decision, s.Users = components.Ready, components.Granted, 1
+		s.Phase, s.Decision = components.Ready, components.Granted
 		s.Installed = &components.Installed{Version: "2.9.8"}
 	})
 	h.tt.Key(ui.Cmd, ui.KeyComma)
@@ -301,25 +297,19 @@ func TestSettingsComponents(t *testing.T) {
 	h.hasAll("Membaca TikTok, Instagram, Facebook dan X, serta cadangan YouTube.", "Hanya untuk mengonversi audio ke MP3.",
 		"Hanya bila cadangan YouTube memerlukan runtime JavaScript.", "Siap", "Belum dipasang", "Versi 2.9.9 tersedia",
 		"Sedang dipakai 1 pekerjaan", "FFmpeg-Builds/FFmpeg-Builds")
-	for _, name := range []string{"Pasang FFmpeg", "Perbarui Deno", "Hapus Deno"} {
+	for _, name := range []string{"Pasang FFmpeg", "Perbarui Deno", "Hapus yt-dlp"} {
 		if _, ok := h.tt.AccessNamed(name); !ok {
 			t.Errorf("no %q", name)
 		}
-	}
-	if _, ok := h.tt.AccessNamed("Hapus yt-dlp"); ok {
-		t.Error("yt-dlp is offered for removal")
 	}
 	if !h.tt.HasText("Hapus setelah selesai") {
 		t.Error("removing a component in use does not say it waits")
 	}
 	h.shot("54-pengaturan-komponen-terang")
-	// Deno is offered both Perbarui (shown above) and Hapus setelah selesai;
-	// it goes first, as FFmpeg's row above grows once it installs.
-	if err := h.tt.Click("Hapus Deno"); err != nil {
-		t.Fatal(err)
-	}
 	h.tt.Click("Pasang FFmpeg")
-	if !slices.Equal(comps.installs, []components.Name{components.FFmpeg}) || !slices.Equal(comps.removes, []components.Name{components.Deno}) {
+	h.tt.Click("Hapus yt-dlp")
+	h.tt.Click("Perbarui Deno")
+	if !slices.Equal(comps.installs, []components.Name{components.FFmpeg, components.Deno}) || !slices.Equal(comps.removes, []components.Name{components.YtDlp}) {
 		t.Errorf("installs %v removes %v", comps.installs, comps.removes)
 	}
 	h.until("cancel shows", func() bool { _, ok := h.tt.AccessNamed("Batal FFmpeg"); return ok })
@@ -364,6 +354,7 @@ func TestQueueAsksOncePerComponent(t *testing.T) {
 
 func TestMP3SaysItNeedsFFmpeg(t *testing.T) {
 	h, comps := newToolHarness(t, 960, 680, false, settings.Defaults())
+	comps.set(components.YtDlp, readyStatus)
 	h.looker.videos = map[string]fakeVideo{"aqz-KE-bpKQ": {"Klip", planner.Options(&platform.Media{Duration: 10 * time.Second, Streams: []platform.Stream{
 		{ID: "18", Container: "mp4", VideoCodec: "avc1.42001E", AudioCodec: "mp4a.40.2", Width: 640, Height: 360, Size: 1000},
 	}})}}

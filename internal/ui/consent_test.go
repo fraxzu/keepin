@@ -116,7 +116,7 @@ func TestNoConsentNoInstall(t *testing.T) {
 
 // A removal that could not be saved says so in Settings, with Coba lagi.
 func TestSettingsShowFailedRemoval(t *testing.T) {
-	h, c := newToolHarness(t, 960, 900, false, settings.Defaults())
+	h, c := newToolHarness(t, 960, 1200, false, settings.Defaults())
 	c.set(components.FFmpeg, func(s *components.Status) {
 		s.Phase = components.Ready
 		s.Installed = &components.Installed{Version: s.Release.Version, Publisher: s.Release.Publisher, Asset: s.Release.Asset}

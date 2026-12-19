@@ -29,6 +29,8 @@ func toolName(l i18n.Lang, n components.Name) string {
 // toolPhase says where a component is, in words, with its status kind.
 func toolPhase(l i18n.Lang, st components.Status) (string, string) {
 	switch {
+	case st.Verifying:
+		return i18n.T(l, "tool.verifying"), kindInfo
 	case st.Phase == components.Fetching:
 		return i18n.F(l, "tool.fetching", i18n.Size(l, st.Done), i18n.Size(l, st.Total)), kindInfo
 	case st.Phase == components.Checking:
@@ -77,26 +79,47 @@ func toolErrText(l i18n.Lang, st components.Status) string {
 	return i18n.Error(l, code) + " " + i18n.F(l, "error.code", code)
 }
 
+// panelKind is where a component request shows: a plain request, the
+// request for yt-dlp, which search and downloads need (Wajib), or the
+// first start's set-up, which is that request in full.
+type panelKind int
+
+const (
+	panelPlain panelKind = iota
+	panelRequired
+	panelSetUp
+)
+
 // toolPanel asks for one component, before anything of it is downloaded
 // (PRD 4.3, 5.6; Astryx Banner, which stays until the user acts, and
 // ProgressBar). It shows why, the publisher, the version, the download and
 // installed sizes, that the choice is remembered, and then the transfer
-// and the check in the same place; a failure keeps its recovery there.
-// required marks a component Keepin needs (yt-dlp, at onboarding): it is
-// asked for without Nanti and never offered for removal.
-func toolPanel(m *Model, name components.Name, why func() string, required bool) {
+// with its percentage and the check in the same place; a failure keeps its
+// recovery there (Coba lagi and Nanti; Perbaiki and Hapus once broken).
+func toolPanel(m *Model, name components.Name, why func() string, kind panelKind) {
 	get := func() components.Status { return m.comps.Get()[name] }
 	tn := func() string { return toolName(m.lang.Get(), name) }
+	heading := func() string {
+		if kind == panelSetUp {
+			return i18n.T(m.lang.Get(), "onboard.title")
+		}
+		return i18n.F(m.lang.Get(), "tool.title", tn())
+	}
 	title := func() string {
-		l := m.lang.Get()
-		phase, _ := toolPhase(l, get())
-		return i18n.F(l, "tool.title", tn()) + " · " + phase
+		phase, _ := toolPhase(m.lang.Get(), get())
+		return heading() + " · " + phase
 	}
 	ui.Column().Style(card, s.Gap(12)).Role(ui.RoleGroup).Label(title).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center), s.Wrap(true)).Children(func() {
 			ui.Icon(iconDownload).Style(s.Width(22), s.Height(22), s.TextColor(s.Palette.Text), s.NoShrink(true))
-			ui.Text(func() string { return i18n.F(m.lang.Get(), "tool.title", tn()) }).
-				Style(subText, s.Grow(1)).Role(ui.RoleHeading).Level(2)
+			level := 2
+			if kind == panelSetUp {
+				level = 1 // the screen's own heading
+			}
+			ui.Text(heading).Style(subText, s.Grow(1)).Role(ui.RoleHeading).Level(level)
+			if kind != panelPlain {
+				badge(kindInfo, i18n.T(m.lang.Get(), "tool.required"))
+			}
 			ui.Dynamic(func() {
 				phase, kind := toolPhase(m.lang.Get(), get())
 				badge(kind, phase)
@@ -118,16 +141,26 @@ func toolPanel(m *Model, name components.Name, why func() string, required bool)
 			})
 			detail("tool.installed.size", func() string { return i18n.Size(m.lang.Get(), get().Release.InstalledSize) })
 		})
-		// The transfer and the check, in place (PRD 5.6).
-		ui.Show(func() bool { p := get().Phase; return p == components.Fetching || p == components.Checking }, func() {
-			ui.ProgressBar(func() float64 {
-				st := get()
-				if st.Phase != components.Fetching || st.Total <= 0 {
-					return -1
-				}
-				return float64(st.Done) / float64(st.Total)
-			}).Label(func() string { return i18n.F(m.lang.Get(), "tool.progress", tn()) }).
-				Style(s.Width(s.Fill), s.Height(6), s.Radius(3), s.Background(trackColor))
+		// The transfer, with its percentage once the total is known, and
+		// the check, in place (PRD 5.6).
+		ui.Show(func() bool { return installing(get()) || get().Verifying }, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
+				ui.ProgressBar(func() float64 {
+					st := get()
+					if st.Phase != components.Fetching || st.Total <= 0 {
+						return -1
+					}
+					return float64(st.Done) / float64(st.Total)
+				}).Label(func() string { return i18n.F(m.lang.Get(), "tool.progress", tn()) }).
+					Style(s.Grow(1), s.Height(6), s.Radius(3), s.Background(trackColor))
+				ui.Text(func() string {
+					st := get()
+					if st.Phase != components.Fetching || st.Total <= 0 {
+						return ""
+					}
+					return i18n.Percent(st.Done, st.Total)
+				}).Style(numText, s.NoWrap(true))
+			})
 		})
 		ui.Show(func() bool { return toolErrText(m.lang.Get(), get()) != "" }, func() {
 			ui.Text(func() string { return toolErrText(m.lang.Get(), get()) }).Style(s.FontSize(sizeMeta), s.TextColor(errorFg))
@@ -137,56 +170,67 @@ func toolPanel(m *Model, name components.Name, why func() string, required bool)
 		})
 		ui.Text(func() string {
 			l := m.lang.Get()
-			if required {
-				return i18n.F(l, "tool.required.note", tn())
-			}
-			if get().Decision == components.Later {
+			switch {
+			case kind == panelSetUp:
+				return i18n.T(l, "onboard.note")
+			case get().Decision == components.Later:
 				return i18n.F(l, "tool.deferred.note", tn())
+			case kind == panelRequired:
+				return i18n.F(l, "tool.required.note", tn())
 			}
 			return i18n.F(l, "tool.remember", tn())
 		}).Style(metaText)
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Justify(s.End), s.Wrap(true)).Children(func() {
 			ui.Show(func() bool { return installing(get()) }, func() {
 				b := button("secondary", nil, m.t("tool.cancel"), func() { m.d.Components.Cancel(name) }).Style(smallPill)
-				if required && m.onboardOn.Peek() {
+				if kind == panelSetUp {
 					b.AutoFocus() // the button it replaces had the focus
 				}
 			}, func() {
-				ui.Show(func() bool { return newer(get()) }, func() {}, func() {
-					toolActions(m, name, get, tn, required)
+				ui.Show(func() bool { return newer(get()) || get().Verifying }, func() {}, func() {
+					toolActions(m, name, get, tn, kind)
 				})
 			})
 		})
 	})
 }
 
-// toolActions are a panel's actions while nothing installs: Coba lagi and
+// toolActions are a panel's actions while nothing installs: Perbaiki and
 // Hapus for a broken component, else Nanti and Pasang (Coba lagi after a
-// failure).
-func toolActions(m *Model, name components.Name, get func() components.Status, tn func() string, required bool) {
-	ui.Show(func() bool { return get().Phase == components.Broken }, func() {
-		if !required {
-			button("ghost", nil, m.t("tool.remove"), func() { m.remove(name) }).Style(smallPill)
-		}
-		b := button("primary", iconRetry, m.t("tool.retry"), func() { m.install(name) }).Style(smallPill)
-		if required && m.onboardOn.Peek() {
+// failure). The set-up's Nanti always shows: it is how Keepin opens
+// without yt-dlp (PRD 4.3); its Pasang is Pasang & Lanjutkan.
+func toolActions(m *Model, name components.Name, get func() components.Status, tn func() string, kind panelKind) {
+	focus := func(b ui.Element) {
+		if kind == panelSetUp {
 			b.AutoFocus()
 		}
+	}
+	ui.Show(func() bool { return get().Phase == components.Broken }, func() {
+		if kind == panelSetUp {
+			button("ghost", nil, m.t("tool.later"), m.setUpLater).Style(smallPill)
+		} else {
+			button("ghost", nil, m.t("tool.remove"), func() { m.remove(name) }).Style(smallPill)
+		}
+		focus(button("primary", iconRetry, m.t("tool.repair"), func() { m.install(name) }).Style(smallPill))
 	}, func() {
 		ui.Show(func() bool { return get().Phase != components.Ready }, func() {
-			ui.Show(func() bool { return !required && get().Decision != components.Later }, func() {
-				button("ghost", nil, m.t("tool.later"), func() { m.later(name) }).Style(smallPill)
+			ui.Show(func() bool { return kind == panelSetUp || get().Decision != components.Later }, func() {
+				later := func() { m.later(name) }
+				if kind == panelSetUp {
+					later = m.setUpLater
+				}
+				button("ghost", nil, m.t("tool.later"), later).Style(smallPill)
 			})
-			b := button("primary", iconDownload, func() string {
+			focus(button("primary", iconDownload, func() string {
 				l := m.lang.Get()
-				if get().Err != nil {
+				switch {
+				case get().Err != nil:
 					return i18n.T(l, "tool.retry")
+				case kind == panelSetUp:
+					return i18n.T(l, "onboard.install")
 				}
 				return i18n.F(l, "tool.install", tn())
-			}, func() { m.install(name) }).Style(smallPill)
-			if required && m.onboardOn.Peek() {
-				b.AutoFocus() // the set-up's one action, and after Batal
-			}
+			}, func() { m.install(name) }).Style(smallPill))
 		})
 	})
 }
@@ -207,7 +251,7 @@ func toolState(m *Model) {
 				return i18n.F(l, "tool.why.ytdlp", i18n.T(l, "tool.for.fallback"))
 			}
 			return i18n.F(l, "tool.why.ytdlp", p.Name())
-		}, name == components.YtDlp)
+		}, panelFor(name))
 	})
 }
 
@@ -249,7 +293,7 @@ func queueToolPanels(m *Model) {
 				l := m.lang.Get()
 				_, n := waitingFor(m.jobs.Get())
 				return i18n.F(l, "tool.why.waiting", n[name], toolName(l, name))
-			}, name == components.YtDlp)
+			}, panelFor(name))
 		}
 	})
 }
@@ -292,12 +336,19 @@ func componentsGroup(m *Model) {
 			ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(240), s.Gap(4)).Children(func() {
 				ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Wrap(true)).Children(func() {
 					ui.Text(tn).Style(bodyText, s.FontWeight(s.Semibold))
+					if name == components.YtDlp {
+						badge(kindInfo, i18n.T(m.lang.Get(), "tool.required"))
+					}
 					ui.Dynamic(func() {
 						phase, kind := toolPhase(m.lang.Get(), get())
 						badge(kind, phase)
 					})
 				})
 				ui.Text(m.t("tool.purpose." + map[components.Name]string{components.YtDlp: "ytdlp", components.FFmpeg: "ffmpeg", components.Deno: "deno"}[name])).Style(metaText)
+				if name == components.YtDlp {
+					// What removing it does, and how it comes back (PRD 9.3).
+					ui.Text(m.t("tool.required.impact")).Style(metaText)
+				}
 				ui.Text(func() string {
 					l := m.lang.Get()
 					st := get()
@@ -345,14 +396,14 @@ func componentsGroup(m *Model) {
 						Label(func() string { return m.now("tool.update") + " " + tn() })
 				})
 				ui.Show(func() bool { return idle() && st().Phase == components.Broken }, func() {
-					button("primary", iconRetry, m.t("tool.retry"), func() { m.install(name) }).Style(smallPill).
-						Label(func() string { return m.now("tool.retry") + " " + tn() })
+					button("primary", iconRetry, m.t("tool.repair"), func() { m.install(name) }).Style(smallPill).
+						Label(func() string { return m.now("tool.repair") + " " + tn() })
 				})
 				// Hapus, Hapus setelah selesai, or Coba lagi after a removal
-				// that could not be saved (review P3-03). yt-dlp, which Keepin
-				// needs (owner, 2026-12-19), is never offered for removal.
+				// that could not be saved (review P3-03). Removing yt-dlp
+				// withdraws its consent and holds search and downloads.
 				ui.Show(func() bool {
-					return name != components.YtDlp && idle() && (st().Installed != nil || st().Phase == components.Broken) && !st().RemoveWhenIdle
+					return idle() && (st().Installed != nil || st().Phase == components.Broken) && !st().RemoveWhenIdle
 				}, func() {
 					button("ghost", nil, func() string {
 						l := m.lang.Get()
@@ -371,31 +422,49 @@ func componentsGroup(m *Model) {
 	})
 }
 
-// needsSetUp reports whether yt-dlp, which Keepin needs, is not in place:
-// never installed, or broken.
+// panelFor is the request kind of a component: yt-dlp is Wajib.
+func panelFor(name components.Name) panelKind {
+	if name == components.YtDlp {
+		return panelRequired
+	}
+	return panelPlain
+}
+
+// needsSetUp reports a profile that has never decided about yt-dlp and
+// has none: a new one, or one whose yt-dlp was removed (PRD 4.3, 5.6).
 func needsSetUp(st components.Status) bool {
-	return !newer(st) && (st.Installed == nil || st.Phase == components.Broken)
+	return !newer(st) && st.Installed == nil && st.Decision == components.Undecided
+}
+
+// ytReady reports whether search and downloads are open: yt-dlp installed,
+// checked and not on its way out (PRD 4.3). Without a component manager
+// (tests of other parts) nothing is held.
+func (m *Model) ytReady() bool {
+	if m.d.Components == nil {
+		return true
+	}
+	return m.comps.Get()[components.YtDlp].Usable()
 }
 
 // onboarding reports whether the set-up shows. Whether it does is decided
-// when Keepin opens (yt-dlp not in place, owner 2026-12-19), and it stays
-// until yt-dlp is ready, a repair included; a component breaking later
-// goes through the usual requests and banners, not over the whole window
-// (review of the set-up). Pakai YouTube dulu ends it until the next start.
-func (m *Model) onboarding() bool {
-	return m.onboardOn.Get() && !m.onboardLater.Get()
+// when Keepin opens, and it stays until yt-dlp is ready (Pasang &
+// Lanjutkan) or the user picks Nanti, which is remembered; a component
+// breaking later goes through the usual requests and the banner.
+func (m *Model) onboarding() bool { return m.onboardOn.Get() }
+
+// setUpLater is the set-up's Nanti: remembered, and Keepin opens with
+// search and downloads held until yt-dlp is ready (PRD 4.3.2).
+func (m *Model) setUpLater() {
+	m.later(components.YtDlp)
+	m.onboardOn.Set(false)
+	m.toolErr.Set("")
 }
 
-// onboardingScreen is the first start's set-up, in place of the screens:
-// what Keepin needs and why, the language, then the same request as any
-// component's, without Nanti (PRD 5.6; K02: the size and publisher before
-// anything is downloaded, one consent). After an attempt that did not end
-// in place (a failure, Batal), YouTube can be used meanwhile.
+// onboardingScreen is the first start's set-up, in place of the screens
+// (PRD 4.3, 5.6): the language, then what yt-dlp is for, its publisher,
+// version and sizes, Wajib, Nanti and Pasang & Lanjutkan. Nothing is
+// downloaded before Pasang & Lanjutkan.
 func onboardingScreen(m *Model) {
-	stopped := func() bool {
-		st := m.comps.Get()[components.YtDlp]
-		return !installing(st) && (m.onboardTried.Get() || st.Err != nil || st.Phase == components.Broken || m.toolErr.Get() != "")
-	}
 	problem := func() string {
 		_ = m.comps.Get()
 		if errors.Is(m.d.Components.Problem(), components.ErrDamagedState) {
@@ -404,11 +473,11 @@ func onboardingScreen(m *Model) {
 		return ""
 	}
 	ui.ScrollView().Style(fill).Children(func() {
-		ui.Column().Style(s.Width(s.Fill), s.MaxWidth(640), s.Padding(contentPad), s.Gap(20)).Role(ui.RoleMain).
+		ui.Column().Style(s.Width(s.Fill), s.MaxWidth(680), s.Padding(contentPad), s.Gap(20)).Role(ui.RoleMain).
 			Label(m.t("onboard.title")).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center), s.Wrap(true)).Children(func() {
-				LogoMark(s.Palette.Text, 32)
-				ui.Text(m.t("onboard.title")).Style(titleText, s.Grow(1)).Role(ui.RoleHeading).Level(1)
+				LogoMark(s.Palette.Text, 28)
+				ui.Text("Keepin").Style(subText, s.Grow(1))
 				// The language, before the one consent is asked (each named
 				// in itself, as in Settings).
 				idx := ui.NewSignal(0)
@@ -424,23 +493,81 @@ func onboardingScreen(m *Model) {
 					m.save()
 				})
 			})
-			ui.Text(m.t("onboard.body")).Style(bodyText)
 			ui.Show(func() bool { return problem() != "" }, func() {
 				ui.Text(problem).Style(s.FontSize(sizeMeta), s.TextColor(errorFg))
 			})
-			toolPanel(m, components.YtDlp, m.t("onboard.why"), true)
-			ui.Show(stopped, func() {
-				ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center), s.Wrap(true)).Children(func() {
-					ui.Text(m.t("onboard.later.note")).Style(metaText, s.Grow(1), s.Basis(0), s.MinWidth(200))
-					button("ghost", nil, m.t("onboard.later"), m.onboardDone).Style(smallPill)
-				})
-			})
+			toolPanel(m, components.YtDlp, m.t("onboard.body"), panelSetUp)
 		})
 	})
 }
 
-// onboardDone ends the set-up for this run: Pakai YouTube dulu.
-func (m *Model) onboardDone() {
-	m.onboardLater.Set(true)
-	m.toolErr.Set("")
+// ytBanner says, on every screen, that search and downloads wait for
+// yt-dlp and what to do: checking it, its transfer, Pasang, Perbaiki or
+// Coba lagi (PRD 4.3, 9.3). It is left out where the link's own request
+// for yt-dlp already shows.
+func ytBanner(m *Model) {
+	if m.d.Components == nil {
+		return
+	}
+	get := func() components.Status { return m.comps.Get()[components.YtDlp] }
+	show := func() bool {
+		if m.ytReady() || m.onboarding() || newer(get()) {
+			return false
+		}
+		return !(m.screen.Get() == scrDownload && m.state.Get() == lkTool && m.need.Get() == components.YtDlp)
+	}
+	ui.Show(show, func() {
+		ui.Column().Style(s.Width(s.Fill), s.PaddingX(contentPad), s.PaddingTop(16)).Children(func() {
+			kind := func() string {
+				st := get()
+				switch {
+				case st.Verifying, installing(st):
+					return kindInfo
+				case st.Phase == components.Broken || st.Err != nil:
+					return kindError
+				}
+				return kindWarning
+			}
+			ui.Dynamic(func() {
+				banner(kind(), func() string {
+					l := m.lang.Get()
+					st := get()
+					switch {
+					case st.Verifying:
+						return i18n.T(l, "yt.banner.verifying")
+					case installing(st):
+						phase, _ := toolPhase(l, st)
+						return phase
+					case st.Phase == components.Broken:
+						return i18n.T(l, "yt.banner.broken")
+					case st.RemoveWhenIdle:
+						return i18n.T(l, "yt.banner.removing")
+					}
+					return i18n.T(l, "yt.banner.absent")
+				}, func() string {
+					if st := get(); st.Err != nil {
+						return toolErrText(m.lang.Get(), st)
+					}
+					return i18n.T(m.lang.Get(), "yt.banner.body")
+				}, func() {
+					ui.Show(func() bool { st := get(); return !installing(st) && !st.Verifying && !st.RemoveWhenIdle }, func() {
+						button("primary", iconDownload, func() string {
+							l := m.lang.Get()
+							st := get()
+							switch {
+							case st.Phase == components.Broken:
+								return i18n.T(l, "tool.repair")
+							case st.Err != nil:
+								return i18n.T(l, "tool.retry")
+							}
+							return i18n.F(l, "tool.install", toolName(l, components.YtDlp))
+						}, func() { m.install(components.YtDlp) }).Style(smallPill)
+					})
+					ui.Show(func() bool { return installing(get()) }, func() {
+						button("secondary", nil, m.t("tool.cancel"), func() { m.d.Components.Cancel(components.YtDlp) }).Style(smallPill)
+					})
+				})
+			})
+		})
+	})
 }

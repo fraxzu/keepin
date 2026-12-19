@@ -235,12 +235,10 @@ type Model struct {
 	keepHist   *ui.Signal[bool]
 	queueErr   *ui.Signal[string]
 	rolledBack *ui.Signal[[2]string]
-	// onboardOn is the set-up showing (decided at start), onboardLater
-	// Pakai YouTube dulu (until the next start), onboardTried an install
-	// started from it.
-	onboardOn, onboardLater, onboardTried *ui.Signal[bool]
-	pendingSeen                           *ui.Signal[bool]
-	detail                                *ui.Signal[int]
+	// onboardOn is the set-up showing (decided at start).
+	onboardOn   *ui.Signal[bool]
+	pendingSeen *ui.Signal[bool]
+	detail      *ui.Signal[int]
 	// missing holds the history's files not found, checked off the
 	// window's thread (a network drive may be slow); dirErr is a folder
 	// chosen for a job that takes no files.
@@ -282,57 +280,55 @@ type Model struct {
 func newModel(d Deps) *Model {
 	st := d.Initial.Normalize()
 	m := &Model{
-		d:            d,
-		ctx:          ui.Current(),
-		lang:         ui.NewSignal(i18n.Parse(st.Language)),
-		theme:        ui.NewSignal(st.Theme),
-		folder:       ui.NewSignal(st.Folder),
-		quality:      ui.NewSignal(st.Quality),
-		maxActive:    ui.NewSignal(st.MaxActive),
-		saveErr:      ui.NewSignal(""),
-		loadErr:      ui.NewSignal(""),
-		screen:       ui.NewSignal(scrDownload),
-		input:        ui.NewSignal(""),
-		state:        ui.NewSignal(lkIdle),
-		result:       ui.NewSignal[*engine.Lookup](nil),
-		fail:         ui.NewSignal(failure{}),
-		thumb:        ui.NewSignal[*ui.Bitmap](nil),
-		thumbErr:     ui.NewSignal(false),
-		pick:         ui.NewSignal(""),
-		tab:          ui.NewSignal(0),
-		bulk:         ui.NewSignal[*jobs.Summary](nil),
-		jobs:         ui.NewSignalFunc([]jobs.Job(nil), nil),
-		filter:       ui.NewSignal(0),
-		askClose:     ui.NewSignal(false),
-		comps:        ui.NewSignalFunc(map[components.Name]components.Status{}, nil),
-		need:         ui.NewSignal[components.Name](""),
-		toolErr:      ui.NewSignal(""),
-		known:        map[int]jobs.State{},
-		hist:         ui.NewSignalFunc([]history.Entry(nil), nil),
-		histQuery:    ui.NewSignal(""),
-		histPlat:     ui.NewSignal(""),
-		histErr:      ui.NewSignal(""),
-		askClear:     ui.NewSignal(false),
-		keepHist:     ui.NewSignal(st.KeepHistory()),
-		queueErr:     ui.NewSignal(""),
-		rolledBack:   ui.NewSignal(d.RolledBack),
-		onboardOn:    ui.NewSignal(false),
-		onboardLater: ui.NewSignal(false),
-		onboardTried: ui.NewSignal(false),
-		pendingSeen:  ui.NewSignal(false),
-		detail:       ui.NewSignal(0),
-		missing:      ui.NewSignalFunc(map[string]bool{}, nil),
-		upd:          ui.NewSignalFunc(update.State{}, nil),
-		updDone:      ui.NewSignal(-1.0),
-		updBusy:      ui.NewSignal(""),
-		updErr:       ui.NewSignal(""),
-		autoUpd:      ui.NewSignal(st.AutoUpdates()),
-		diagEvents:   ui.NewSignalFunc([]diag.Event(nil), nil),
-		diagOpen:     ui.NewSignal(false),
-		diagNote:     ui.NewSignal(""),
-		dirErr:       ui.NewSignal(""),
-		starting:     map[components.Name]bool{},
-		held:         map[components.Name]bool{},
+		d:           d,
+		ctx:         ui.Current(),
+		lang:        ui.NewSignal(i18n.Parse(st.Language)),
+		theme:       ui.NewSignal(st.Theme),
+		folder:      ui.NewSignal(st.Folder),
+		quality:     ui.NewSignal(st.Quality),
+		maxActive:   ui.NewSignal(st.MaxActive),
+		saveErr:     ui.NewSignal(""),
+		loadErr:     ui.NewSignal(""),
+		screen:      ui.NewSignal(scrDownload),
+		input:       ui.NewSignal(""),
+		state:       ui.NewSignal(lkIdle),
+		result:      ui.NewSignal[*engine.Lookup](nil),
+		fail:        ui.NewSignal(failure{}),
+		thumb:       ui.NewSignal[*ui.Bitmap](nil),
+		thumbErr:    ui.NewSignal(false),
+		pick:        ui.NewSignal(""),
+		tab:         ui.NewSignal(0),
+		bulk:        ui.NewSignal[*jobs.Summary](nil),
+		jobs:        ui.NewSignalFunc([]jobs.Job(nil), nil),
+		filter:      ui.NewSignal(0),
+		askClose:    ui.NewSignal(false),
+		comps:       ui.NewSignalFunc(map[components.Name]components.Status{}, nil),
+		need:        ui.NewSignal[components.Name](""),
+		toolErr:     ui.NewSignal(""),
+		known:       map[int]jobs.State{},
+		hist:        ui.NewSignalFunc([]history.Entry(nil), nil),
+		histQuery:   ui.NewSignal(""),
+		histPlat:    ui.NewSignal(""),
+		histErr:     ui.NewSignal(""),
+		askClear:    ui.NewSignal(false),
+		keepHist:    ui.NewSignal(st.KeepHistory()),
+		queueErr:    ui.NewSignal(""),
+		rolledBack:  ui.NewSignal(d.RolledBack),
+		onboardOn:   ui.NewSignal(false),
+		pendingSeen: ui.NewSignal(false),
+		detail:      ui.NewSignal(0),
+		missing:     ui.NewSignalFunc(map[string]bool{}, nil),
+		upd:         ui.NewSignalFunc(update.State{}, nil),
+		updDone:     ui.NewSignal(-1.0),
+		updBusy:     ui.NewSignal(""),
+		updErr:      ui.NewSignal(""),
+		autoUpd:     ui.NewSignal(st.AutoUpdates()),
+		diagEvents:  ui.NewSignalFunc([]diag.Event(nil), nil),
+		diagOpen:    ui.NewSignal(false),
+		diagNote:    ui.NewSignal(""),
+		dirErr:      ui.NewSignal(""),
+		starting:    map[components.Name]bool{},
+		held:        map[components.Name]bool{},
 	}
 	if d.LoadErr != nil {
 		m.loadErr.Set(d.LoadErr.Error())
@@ -392,20 +388,30 @@ func (m *Model) compChanged(st components.Status) {
 		delete(m.starting, st.Name)
 		m.held[st.Name] = true
 	}
-	// The set-up ends once yt-dlp is in place, and says how each attempt
-	// ended (PRD 5.8: the stages are announced, not only drawn).
-	if st.Name == components.YtDlp && m.onboardOn.Peek() {
+	// yt-dlp's stages are announced, not only drawn (PRD 5.6, 5.8): the
+	// transfer starting, the check, ready, and a failure; ready ends the
+	// set-up (Pasang & Lanjutkan).
+	if st.Name == components.YtDlp && m.d.Components != nil {
+		l := m.lang.Peek()
 		switch {
-		case st.Phase == components.Ready && st.Installed != nil:
+		case st.Usable() && !prev.Usable():
 			m.onboardOn.Set(false)
 			m.toolErr.Set("")
-			m.ctx.Announce(m.now("tool.announce.ready", toolName(m.lang.Peek(), st.Name)))
+			m.ctx.Announce(m.now("tool.announce.ready", toolName(l, st.Name)))
+		case st.Phase == components.Checking && prev.Phase != components.Checking:
+			m.ctx.Announce(i18n.T(l, "tool.checking"))
+		case st.Phase == components.Fetching && prev.Phase != components.Fetching:
+			m.ctx.Announce(i18n.F(l, "tool.announce.fetching", toolName(l, st.Name)))
 		case installing(prev) && !installing(st) && (st.Err != nil || st.Phase == components.Broken):
-			m.ctx.Announce(toolErrText(m.lang.Peek(), st))
+			m.ctx.Announce(toolErrText(l, st))
 		}
 	}
-	if st.Phase == components.Ready && prev.Phase != components.Ready && m.state.Peek() == lkTool && m.need.Peek() == st.Name {
-		m.ctx.Announce(m.now("tool.announce.ready", toolName(m.lang.Peek(), st.Name)))
+	// The request that waited for the component goes on, exactly once, as
+	// soon as the component can be used (PRD 4.3.4).
+	if st.Usable() && !prev.Usable() && m.state.Peek() == lkTool && m.need.Peek() == st.Name {
+		if st.Name != components.YtDlp {
+			m.ctx.Announce(m.now("tool.announce.ready", toolName(m.lang.Peek(), st.Name)))
+		}
 		m.search()
 	}
 }
@@ -421,9 +427,6 @@ func (m *Model) install(name components.Name) {
 		return
 	}
 	delete(m.held, name)
-	if name == components.YtDlp && m.onboardOn.Peek() {
-		m.onboardTried.Set(true)
-	}
 	if err := m.d.Components.Install(name); err != nil {
 		m.toolErr.Set(i18n.Error(m.lang.Peek(), apperr.CodeOf(err)))
 		return
@@ -573,7 +576,19 @@ func (m *Model) search() {
 	}
 	lines := link.Lines(text)
 	if link.IsBulk(lines) {
-		m.queueBulk(lines)
+		m.queueBulk(lines) // the jobs wait for yt-dlp in the queue
+		return
+	}
+	// No platform is contacted, YouTube included, while yt-dlp is not
+	// ready: the link stays, with Menunggu yt-dlp and Pasang, and the
+	// search goes on once it is (PRD 4.1.2, 4.3).
+	if !m.ytReady() {
+		m.gen++
+		m.result.Set(nil)
+		m.thumb.Set(nil)
+		m.pick.Set("")
+		m.asked = text
+		m.needTool(components.YtDlp)
 		return
 	}
 	m.gen++

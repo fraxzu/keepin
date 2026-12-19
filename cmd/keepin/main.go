@@ -166,9 +166,11 @@ func main() {
 			eng.YtDlp = &ytdlp.Client{Runner: runner, Tools: comps, HTTP: eng.HTTP,
 				CacheDir: filepath.Join(dataDir, "cache")}
 			mgr.Missing = func(tool string) bool {
-				st := comps.Status(components.Name(tool))
-				return st.Phase != components.Ready || st.RemoveWhenIdle
+				return !comps.Status(components.Name(tool)).Usable()
 			}
+			// yt-dlp is required for every search and download, YouTube's
+			// included (PRD 4.3, owner 2026-12-19): the queue waits for it.
+			mgr.Required = string(components.YtDlp)
 			comps.OnChange(func(st components.Status) {
 				if diagLog != nil {
 					// Each failure once, not at every notice it stays in.
@@ -184,10 +186,14 @@ func main() {
 						_ = diagLog.Record(diag.Event{Kind: "component", Code: string(apperr.CodeOf(st.Err)), Platform: string(st.Name), Stage: string(st.Phase), Version: version})
 					}
 				}
-				if st.Phase == components.Ready && !st.RemoveWhenIdle {
+				if st.Usable() {
 					mgr.ToolReady(string(st.Name))
 				}
 			})
+			// yt-dlp's files are checked against their hashes before search
+			// opens, off the window's thread and running no process
+			// (PRD 4.3, U26).
+			comps.Verify(components.YtDlp)
 		}
 	}
 

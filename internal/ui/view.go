@@ -406,6 +406,7 @@ func jobActions(m *Model, id int, get func() jobs.Job) {
 // (PRD 4.4), and a queue that could not be saved or read. After Astryx's
 // Banner: they stay until acted on.
 func stateBanners(m *Model) {
+	ytBanner(m)
 	ui.Show(func() bool { return m.pending() > 0 && !m.pendingSeen.Get() }, func() {
 		ui.Column().Style(s.Width(s.Fill), s.PaddingX(contentPad), s.PaddingTop(16)).Children(func() {
 			banner(kindInfo, func() string { return i18n.F(m.lang.Get(), "pending.title", m.pending()) },

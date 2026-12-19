@@ -194,6 +194,10 @@ type Manager struct {
 	// it before the step that needs it, lookups included (PRD 7.1, 8.1),
 	// and takes no transfer slot meanwhile.
 	Missing func(tool string) bool
+	// Required is the component every lookup and transfer waits for, on
+	// every platform and for restored jobs too ("yt-dlp", PRD 4.3); ""
+	// for none. The engine itself does not know it.
+	Required string
 	// Store keeps the unfinished jobs between runs; nil keeps them in
 	// memory only.
 	Store Store
@@ -590,6 +594,8 @@ func (m *Manager) waitToolLocked(e *entry) {
 	}
 	need := ""
 	switch {
+	case m.Required != "" && m.Missing(m.Required):
+		need = m.Required
 	case e.media == nil && e.job.Platform != "" && e.job.Platform != string(link.YouTube):
 		need = "yt-dlp"
 	case e.job.HasOption && e.job.Option.Tool != "":
@@ -758,8 +764,15 @@ func (m *Manager) schedule() {
 			transfers++
 		}
 	}
+	// Nothing starts while the required component is not ready: what was
+	// waiting waits for it, and goes on once when it is (PRD 4.3).
+	gated := m.Required != "" && m.Missing != nil && m.Missing(m.Required)
 	for _, e := range m.entries {
 		if e.busy || e.job.State != Waiting {
+			continue
+		}
+		if gated {
+			e.job.State, e.job.Err, e.job.Tool = WaitingTool, apperr.ToolRequired, m.Required
 			continue
 		}
 		if e.media == nil {
