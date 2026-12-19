@@ -1,32 +1,254 @@
 # Laporan serah terima Phase 3 — Keepin Desktop (lima platform)
 
 ```text
-Keepin Desktop · Phase 3 · Revisi 0 · 0.3.0-phase3 · 18–19 Desember 2026 · acuan PRD v1.3
-Keputusan        Diajukan untuk review independen GPT Codex. PR Phase 3 belum di-merge.
+Keepin Desktop · Phase 3 · Revisi 1 · 0.3.0-phase3 · 19 Desember 2026 · acuan PRD v1.3
+Keputusan        Revisi 1 atas review independen GPT Codex (PR #5, head 43ccda7): P3-01 sampai
+                 P3-04 diperbaiki (§R1). Diajukan untuk re-review. PR #5 belum di-merge.
                  Phase 4 belum dimulai.
 Repositori       github.com/fraxzu/keepin (PRIVATE), branch feature/phase3-platforms
-Artefak          Keepin.exe · 19.539.456 byte (19,54 MB) · build bersih commit 758cc52
-                 (scripts\build.ps1 tanpa argumen, versi 0.3.0-phase3)
-                 SHA-256 a9f667b1081d743aa0b9fbf017431e3ca10fcd14e10ccf5770dfa707b87ac93d
-                 (Phase 2 final 17.972.224 byte; selisih +1,57 MB: verifikasi OpenPGP dan kode Phase 3)
-Build terukur    Benchmark dan uji jendela nyata memakai build 9549c0c bertanda versi
-                 0.2.0-phase2 (SHA-256 e49d7f1b…2a43, ukuran sama); hanya string versi dan
-                 commit yang berbeda (§V)
+Artefak          Keepin.exe · 19.565.056 byte (19,57 MB) · build bersih commit b3286f7
+                 (scripts\build.ps1 tanpa argumen, versi 0.3.0-phase3, dapat direproduksi)
+                 SHA-256 ac26191518a7e44eeec05c07408da661010c2950466296cd157be46d4972db86
+                 (Revisi 0, 758cc52: 19.539.456 byte, a9f667b1…; Phase 2 final 17.972.224 byte)
+Build terukur    Semua angka di bawah diukur pada artefak ini (§R1.5). MB desimal (PRD 12.1).
 Metrik           Target   Hasil                                                          Status
-EXE              < 25 MB  19,54 MB                                                       Lulus
-Startup          < 1 dtk  sistem tenang (beban median 14%, maks 23%): peluncuran pertama
-                          385 ms; 21 berikutnya median 225 ms, P95 332 ms, maks 397 ms     Lulus
-RAM privat idle  < 70 MB  47,02 / 47,43 / 47,13 MB (P95, tiga putaran, putaran 1 =
-                          peluncuran pertama build ini dari jalur dist yang sudah dipakai)  Lulus
-                          peluncuran pertama dari folder baru: tidak diukur ulang;         Pengecualian
-                          Phase 2 79–86 MB, pengecualian sementara sampai WPR Phase 5      pemilik
-                          setelah beban (yt-dlp, unduhan, MP3): Keepin 68,6 MB            Di bawah target, tipis
-                          saat bekerja, putaran yang tidak dipakai: Keepin 71,7–76,3 MB   Di atas 70 MB (§9.4)
-CPU idle         < 1%     0,000%                                                         Lulus
+EXE              < 25 MB  19,57 MB                                                       Lulus
+Startup          < 1 dtk  beban median 13%, maks 25%: peluncuran pertama 256 ms;
+                          21 berikutnya median 188 ms, P95 229 ms, maks 235 ms             Lulus
+RAM privat idle  < 70 MB  peluncuran berikutnya: 50,03 / 49,91 MB (P95)                   Lulus
+                          peluncuran PERTAMA dari folder baru: 83,24 MB (83,91 MB pada    MELAMPAUI,
+                          putaran lain); pengecualian sementara sampai WPR Phase 5         pengecualian pemilik
+                          setelah beban (yt-dlp, MP3): Keepin 66,8 MB                      Di bawah target, tipis
+CPU idle         < 1%     0–0,0085%                                                      Lulus
 Installer        < 15 MB  —                                                              Belum terukur (Phase 5)
+Koreksi          Angka idle Revisi 0 (dan Phase 2) dari skrip yang sama dalam MiB, bukan MB
+                 desimal: 47,02 / 47,43 / 47,13 "MB" = 49,30 / 49,73 / 49,42 MB (§R1.6)
 Belum diuji      Narrator didengar langsung, Windows 10, cold start setelah reboot, profil 500
-                 riwayat (Phase 4), Deno yang benar-benar dipicu cadangan YouTube (§10)
+                 riwayat (Phase 4), Deno yang benar-benar dipicu cadangan YouTube (§10),
+                 race detector (tanpa cgo di mesin ini), fase TikTok uji beban (§R1.5)
 ```
+
+## R1. Revisi 1 — tanggapan atas review Codex (PR #5)
+
+Review independen Codex atas `43ccda7` (build `758cc52`, `a9f667b1…`, hash
+identik di kedua mesin) memutuskan **perlu perbaikan**: dua temuan tinggi
+dan dua sedang. Keempatnya direproduksi dulu dengan tes Codex, diperbaiki
+pada akar masalahnya, dan tes Codex disimpan permanen. Tidak ada perubahan
+pada `PRD.md`, Keepin Web, backend atau VPS.
+
+### R1.1 Reproduksi sebelum perbaikan
+
+Tes Codex dari paket review, dijalankan `-count=3` pada `43ccda7` di salinan
+kerja ini sebelum kode diubah:
+
+| Temuan | Tes Codex | Hasil sebelum (3 dari 3) |
+| --- | --- | --- |
+| P3-01 | `TestReviewNewerStatePreserved` | Gagal: berkas komponen versi skema lebih baru terhapus saat dibuka |
+| P3-01 | `TestReviewIncompleteState/null` | Gagal: panic `nil pointer dereference` saat startup |
+| P3-01 | `TestReviewIncompleteState/{}` | Gagal: entri kosong dinyatakan Ready |
+| P3-02 | `TestReviewRememberedComponent/yt-dlp`, `/ffmpeg` | Gagal: 0 pemasangan untuk dua pekerjaan dengan izin Granted |
+| P3-03 | `TestReviewRemovalWriteFailure` | Gagal: UI Absent, setelah restart Ready, izin kosong |
+| P3-04 | `TestReviewStalledMetadata//v1/SUMS`, `/SUMS.sig` | Gagal: masih Fetching setelah enam kali ambang diam |
+| (kontrol) | `TestReviewRetryAfterCut` | Lulus: koneksi putus mempertahankan versi lama |
+
+### R1.2 Akar masalah dan perbaikan
+
+**P3-01 (`aeb651d`).** `readState` menganggap skema asing sama dengan profil
+kosong, lalu `sweep` menghapus setiap folder versi yang tidak tercatat.
+Entri tidak divalidasi: `null` di-dereference, `{}` menjadi Ready tanpa
+berkas untuk diperiksa, dan `Dir` kosong membuat Hapus menunjuk akar profil
+(`m.abs("")`). Perbaikannya:
+
+- Setiap entri divalidasi sebelum dipakai: versi berupa satu nama folder
+  biasa, folder tepat `bin/<komponen>/<versi>`, daftar berkas dengan nama
+  relatif aman dan SHA-256 heksadesimal, termasuk executable rilis.
+  Entri yang tidak lolos menjadi Rusak, tidak pernah Ready atau dijalankan.
+- Empat keadaan dibedakan. Tanpa berkas berarti profil baru. Berkas valid
+  dipakai seperti biasa. Skema lebih baru **ditahan**: tidak dipakai, tidak
+  ditulis, tanpa pembersihan, sementara Pasang dan Hapus ditolak sebelum ada
+  unduhan (Nanti tetap bisa, karena hanya menyentuh `settings.json`). Berkas
+  rusak (bukan JSON, tanpa skema atau komponen, atau ada entri tidak valid)
+  dibiarkan apa adanya tanpa pembersihan. Perubahan pertama oleh pengguna
+  menyimpan salinannya sebagai `components.json.damaged`, lalu komponen
+  yang entrinya tak terbaca menjadi Belum dipasang, sama seperti setelah
+  restart.
+- Semua penghapusan folder komponen (sweep, Hapus, ganti versi, rollback)
+  lewat satu penjaga yang hanya menerima `bin/<komponen dikenal>/<versi aman>`.
+- Entri komponen yang tidak dikenal Keepin ini ditulis kembali utuh.
+- Pengaturan dan antrean menjelaskan keadaannya: "Data dari Keepin lebih
+  baru" tanpa tombol, atau catatan rusak beserta cara memulihkannya. Fungsi
+  native (YouTube) tetap berjalan.
+
+**P3-02 (`b3286f7`).** Pemasangan otomatis dengan izin tersimpan hanya ada
+pada jalur satu tautan (`needTool`). Pekerjaan antrean yang masuk
+`WaitingTool` hanya menampilkan panel, dan ringkasan layar utama
+melewatinya karena menganggap izin berarti sedang dipasang. Perbaikannya:
+
+- Pekerjaan yang **baru** menunggu sebuah komponen memicu satu pemasangan
+  untuk semua yang menunggu, baik dari satu tautan, tempel banyak tautan,
+  maupun MP3 dari tombol Unduh. Manager tetap satu transaksi per komponen;
+  model hanya meminta sekali per kebutuhan.
+- Tidak ada pemasangan otomatis setelah Nanti atau Hapus (izin tidak ada),
+  saat komponen terpasang, sedang dipasang atau rusak, atau setelah
+  kegagalan atau Batal pada sesi yang sama. Setelah gagal atau Batal,
+  pekerjaan baru pun tidak memicu ulang sampai pengguna menekan Coba lagi
+  atau Pasang. Ini mencegah percobaan berulang otomatis.
+- Ringkasan menampilkan pekerjaan yang menunggu kecuali komponennya sedang
+  dipasang.
+
+**P3-03 (`aeb651d`, UI `b3286f7`).** `deleteLocked` mengosongkan catatan dan
+menyatakan Absent sebelum `components.json` ditulis, tanpa mengembalikannya
+saat gagal. Kini catatan baru ditulis lebih dulu. Bila gagal, komponen tetap
+terpasang dan bisa dipakai, berkasnya utuh, dan `RemoveErr` diisi. Izin
+tetap dicabut (tidak dipulihkan diam-diam), sama dengan keadaan setelah
+restart. Pengaturan menampilkan "Gagal dihapus", pesan `state_write_failed`
+dan Coba lagi. Jalur Hapus setelah selesai mengikuti aturan yang sama dan
+mengizinkan pemakaian lagi.
+
+**P3-04 (`aeb651d`).** Penjaga macet hanya ada di unduhan paket, sedangkan
+batas waktu header transport berakhir begitu header tiba. Daftar checksum
+dan tanda tangan kini memakai penjaga yang sama, yang direset di setiap
+pembacaan. Hasilnya `offline`, staging dibersihkan, versi lama tetap
+dipakai, dan Batal tetap berakhir tanpa galat.
+
+### R1.3 Tes regresi permanen
+
+- Tes Codex disimpan dengan namanya:
+  `internal/components/review_p3_state_test.go`,
+  `review_p3_network_test.go`, `internal/ui/review_p3_consent_test.go`.
+- Tes tambahan di `internal/components/state_test.go`:
+  - `TestNewerRecordIsHeld`: catatan, folder versi lain dan staging utuh
+    byte demi byte; Pasang tanpa unduhan; Hapus ditolak; Nanti tetap bisa.
+  - `TestDamagedRecordKeepsFilesUntilRepaired`: empat bentuk kerusakan;
+    salinan `.damaged`; perbaikan bertahan setelah restart.
+  - `TestRecordOutsideItsFolderIsNeverUsed`: sepuluh entri, dari `null`
+    sampai `bin/yt-dlp/../..`, `bin/ffmpeg/1` dan nama berkas `../../`.
+    Tidak ada yang Ready, dan Hapus tidak menyentuh berkas penjaga di akar
+    profil, `bin/ffmpeg` maupun `bin/yt-dlp`.
+  - `TestRepairSettlesTheUnreadableEntry` dan
+    `TestUnknownComponentRecordIsKept`.
+  - `TestFailedRemovalKeepsTheComponent` dan
+    `TestFailedRemovalAfterTheRunShows` (Hapus setelah selesai).
+  - `TestStalledMetadataKeepsTheOldVersion`: macet dan Batal, untuk daftar
+    checksum dan tanda tangan.
+- Tes tambahan di `internal/ui/consent_test.go`:
+  - `TestConsentInstallsOncePerNeed`: tempel banyak tautan dalam dua
+    snapshot saat pemasangan berjalan, lalu satu MP3.
+  - `TestConsentNeverRetriesByItself`: gagal dan Batal, termasuk ringkasan.
+  - `TestNoConsentNoInstall`: Nanti dan Hapus.
+  - `TestSettingsShowFailedRemoval` dan `TestSettingsExplainTheRecord`.
+
+**Uji mutasi.** Setiap pertahanan dimatikan satu per satu pada salinan
+kerja terpisah; setiap mutasi ditangkap tes bernama:
+
+| Pertahanan yang dimatikan | Tes yang gagal |
+| --- | --- |
+| Tanpa sweep untuk catatan ditahan atau rusak | `TestReviewNewerStatePreserved`, `TestNewerRecordIsHeld`, `TestDamagedRecordKeepsFilesUntilRepaired` |
+| Validasi entri | `TestReviewIncompleteState`, `TestRecordOutsideItsFolderIsNeverUsed` |
+| Pemeriksaan folder milik versi | `TestRecordOutsideItsFolderIsNeverUsed` |
+| Skema lebih baru ditahan | `TestNewerRecordIsHeld` |
+| Status berubah hanya setelah catatan tertulis | `TestReviewRemovalWriteFailure`, `TestFailedRemovalKeepsTheComponent`, `TestFailedRemovalAfterTheRunShows` |
+| Salinan catatan rusak | `TestDamagedRecordKeepsFilesUntilRepaired` |
+| Entri tak dikenal dipertahankan | `TestUnknownComponentRecordIsKept` |
+| Entri tak terbaca menjadi Belum dipasang setelah perbaikan | `TestRepairSettlesTheUnreadableEntry` |
+| Penjaga macet untuk metadata | `TestReviewStalledMetadata`, `TestStalledMetadataKeepsTheOldVersion` |
+| Pekerjaan antrean memicu pemasangan | `TestConsentInstallsOncePerNeed`, `TestReviewRememberedComponent` |
+| Tanpa percobaan ulang setelah gagal atau Batal | `TestConsentNeverRetriesByItself` |
+| Ringkasan menampilkan pekerjaan yang menunggu | `TestConsentNeverRetriesByItself` |
+| Tanpa tombol untuk catatan lebih baru | `TestSettingsExplainTheRecord` |
+| Kegagalan Hapus ditampilkan | `TestSettingsShowFailedRemoval` |
+
+### R1.4 Hasil sesudah perbaikan
+
+- Keenam fungsi uji Codex lulus 3 dari 3 (`-count=3`, termasuk kontrol
+  `TestReviewRetryAfterCut`).
+- gofmt, `go mod verify`, `go vet ./...` bersih. `go test -count=1 ./...`:
+  225 fungsi uji, 221 lulus, 4 dilewati, 0 gagal (Revisi 0: 206, 202
+  lulus). Tambahan: 6 tes Codex dan 13 tes baru. Suite penuh juga diulang
+  dua kali berturut-turut tanpa kegagalan.
+- Android ARM64 (sama dengan CI): 23 paket shared core build dan vet,
+  17 biner uji tertaut.
+- Commit `aeb651d` dibangun dan diuji tersendiri.
+- Race detector tidak dijalankan: memerlukan cgo, dan mesin ini tidak
+  punya kompilator C.
+
+### R1.5 Benchmark pada build final `b3286f7`
+
+Mesin yang sama dengan Revisi 0. Aplikasi lain milik pengguna (Spotify,
+VS Code, ChatGPT, Discord dan lain-lain) tetap berjalan dan bebannya
+dicatat. MB desimal.
+
+| Metrik | Revisi 0 (Opus, dikoreksi ke MB) | Codex atas `758cc52` | Revisi 1 `b3286f7` | Target |
+| --- | --- | --- | --- | --- |
+| EXE | 19.539.456 B | 19.539.456 B | 19.565.056 B | < 25 MB |
+| Startup P95 | 332 ms | 520 ms | 229 ms (median 188, maks 235; pertama 256) | < 1.000 ms |
+| RAM peluncuran pertama, folder baru | tidak diukur | 91,67 MB | **83,24 MB** dan 83,91 MB | < 70 MB (pengecualian) |
+| RAM pembukaan ulang (P95) | 49,30–49,73 MB | 49,73–49,96 MB | 49,70–50,03 MB | < 70 MB |
+| CPU idle | 0% | 0–0,013% | 0–0,0085% | < 1% |
+
+- **Startup:** 22 peluncuran berturut-turut dari satu salinan, metode UI
+  Automation (`abinput.ps1`), beban sebelum tiap pasang median 13%, maks
+  25%. A/B berselang 10 pasang, build Revisi 0 `758cc52` (dibangun ulang,
+  hash `a9f667b1…` sama dengan Codex) lawan Revisi 1: median 192 lawan
+  198 ms. P95 602 lawan 465 ms berasal dari pasangan pertama, yaitu
+  peluncuran pertama tiap biner dari folder baru. Tanpa regresi.
+- **Idle:** dua seri, masing-masing tiga putaran dari folder baru. Putaran
+  pertama adalah peluncuran pertama build itu dari jalur tersebut: 83,24 MB
+  (seri MB desimal) dan 83,91 MB (seri pertama, dikonversi dari MiB).
+  Putaran berikutnya 49,70–50,03 MB. WS total P95 sekitar 93,8 MB, Private
+  Bytes sekitar 124 MB. Peluncuran pertama tetap di atas target dan berada
+  di bawah pengecualian pemilik sampai investigasi WPR Phase 5, tanpa
+  trimming dan tanpa perubahan kriptografi Go.
+- **Beban** (pohon proses Keepin per 250 ms, profil dengan yt-dlp dan
+  FFmpeg terpasang dari Revisi 0, yang lolos validasi baru tanpa perubahan):
+
+| Fase | Durasi | Puncak WS privat pohon | Rincian puncak | CPU rata-rata (8 CPU) |
+| --- | --- | --- | --- | --- |
+| Diam sebelum | 20 dtk | 59,1 MB | Keepin 59,1 | 0,1% |
+| Pencarian TikTok (yt-dlp), ditolak platform | 120 dtk | 114,2 MB | Keepin 62,2, yt-dlp 53,0 | 0,3% |
+| Pencarian Facebook (yt-dlp + probe) | 6,8 dtk | 115,8 MB | Keepin 64,0, yt-dlp 51,4 | 1,9% |
+| MP3 2 mnt 16 dtk (unduh, pisah audio, FFmpeg, cek) | 22,5 dtk | 73,1 MB | Keepin 66,8, FFmpeg ≥ 6,5 | 0,3% |
+| Diam sesudah | 40 dtk | 66,8 MB | Keepin 66,8 | 0,0% |
+
+  Tidak ada proses anak tersisa; hasil MP3 (1.842.931 B) dihapus.
+  **Fase unduhan TikTok tidak terukur.** Pencarian TikTok berakhir
+  `source_refused`. Pada menit yang sama sampel itu ditolak juga di build
+  Revisi 0 (`offline`, 76 detik) lewat uji nyata. yt-dlp yang sama dengan
+  argumen persis Keepin berhasil sekali lalu gagal sembilan detik kemudian
+  (`Could not resolve host: www.tiktok.com`). Jadi ini kegagalan
+  platform dan jaringan yang berselang, bukan regresi; sampel yang sama
+  lulus pukul 08.18 (§V).
+- **Harness yang diperbaiki** (bukan bug aplikasi):
+  - Pengambil sampel pohon proses mencocokkan anak hanya lewat
+    `ParentProcessId`, sehingga karena PID dipakai ulang Windows, proses
+    Discord ikut terhitung pada satu putaran (dibuang). Kini anak harus
+    dibuat setelah induknya.
+  - Putaran beban Revisi 0 hanya memuat Keepin, yt-dlp, conhost dan
+    FFmpeg, sehingga angkanya tidak terpengaruh.
+
+### R1.6 Koreksi satuan RAM idle
+
+Skrip idle (`finalbench.ps1`, juga dipakai untuk benchmark final Phase 2)
+membagi dengan `1MB` PowerShell (1.048.576 byte) tetapi menuliskannya
+"MB". PRD 12.1 menetapkan MB desimal. Angka idle Revisi 0 dalam MiB:
+
+- WS privat P95 47,02 / 47,43 / 47,13 = **49,30 / 49,73 / 49,42 MB**.
+- WS total 88,88–89,37 = 93,20–93,71 MB.
+- Private Bytes 116,84–117,83 = 122,52–123,55 MB.
+
+Angka idle Phase 2 (`PHASE2_REPORT.md`, misalnya 46,84 / 46,99) juga MiB;
+laporan Phase 2 yang sudah diterima tidak diubah. Kesimpulan lulus tidak
+berubah. Skrip kini menulis MB desimal dan byte mentah. Angka beban
+(`treesample.ps1`) dan angka Codex sudah desimal.
+
+### R1.7 Keputusan pemilik pada revisi ini
+
+- Melanjutkan unduhan komponen disetujui untuk **Phase 4**: validasi
+  `Range`, `Content-Range`, ukuran, identitas paket dan SHA-256 seluruh
+  paket. Dicatat sebagai pekerjaan Phase 4 (§11), belum diterapkan.
+- Pengecualian RAM peluncuran pertama tetap sampai WPR Phase 5; tanpa
+  trimming, tanpa perubahan kriptografi Go.
+- Repo tetap PRIVATE. PR #5 tidak di-merge. Phase 4 belum dimulai.
 
 ## V. Verifikasi final (19 Desember 2026)
 
@@ -433,7 +655,9 @@ regresi: A/B yang sah di atas menunjukkan kedua build setara.
 ### 9.3 Idle
 
 Tiga putaran, masing-masing 30 detik stabil lalu 60 sampel per detik,
-profil baru, jendela terlihat, tanpa transfer.
+profil baru, jendela terlihat, tanpa transfer. **Angka tabel ini dalam MiB**
+walau tertulis MB (§R1.6); dalam MB desimal WS privat P95 adalah 49,30 /
+49,73 / 49,42 MB. Angka Revisi 1 ada di §R1.5.
 
 | Putaran | WS privat P95 | WS total P95 | Private Bytes P95 | CPU | Beban saat mulai |
 | --- | --- | --- | --- | --- | --- |
@@ -504,9 +728,11 @@ keluar di tengah fase tetap terhitung.
 - Unduhan komponen tidak dilanjutkan setelah koneksi putus; Coba lagi
   memulai dari nol. Di jaringan sekitar 40 kB/s, FFmpeg (82,8 MB) butuh
   sekitar 35 menit dan pernah diputus server GitHub di sekitar 73 MB (§V).
-  Usul untuk keputusan pemilik dan Codex: lanjutkan dengan permintaan
-  rentang ke berkas staging yang sama, dengan ukuran dan SHA-256 tetap
-  diperiksa atas seluruh paket sebelum apa pun diekstrak.
+  **Keputusan pemilik (Revisi 1): dikerjakan di Phase 4**, dengan validasi
+  `Range`, `Content-Range`, ukuran, identitas paket dan SHA-256 seluruh
+  paket sebelum apa pun diekstrak. Codex mengusulkan juga mengaitkan berkas
+  sementara ke versi, ukuran, hash dan validator sumber, memulai ulang
+  dengan aman bila tidak cocok, dan membuang bagian parsial saat Batal.
 - SHA-256 FFmpeg dan Deno hanya membuktikan kesesuaian dengan daftar
   checksum penerbit di tag yang sama. Hanya yt-dlp yang menandatangani
   daftarnya; keaslian penerbit lain bergantung pada HTTPS ke GitHub.
@@ -558,6 +784,14 @@ a302b06 fix(ui): give the link field's buttons even room from its edge
 23ace62 fix(ui): name the MP3 option by its local conversion
 9549c0c fix(ui): stop the Search button looking stuck to the link field's edge
 758cc52 fix(build): stamp Phase 3 builds as 0.3.0-phase3
+43ccda7 docs: report Phase 3 with its screenshots and final verification
+```
+
+Revisi 1 (review Codex atas PR #5):
+
+```text
+aeb651d fix(components): validate the record, save removals first and bound metadata downloads
+b3286f7 fix(ui): install a consented component once for the jobs waiting for it
 ```
 
 Ditambah commit dokumen laporan dan tangkapan layar ini. Build dari commit
