@@ -117,7 +117,7 @@ func TestNoConsentNoInstall(t *testing.T) {
 // A removal that could not be saved says so in Settings, with Coba lagi.
 func TestSettingsShowFailedRemoval(t *testing.T) {
 	h, c := newToolHarness(t, 960, 900, false, settings.Defaults())
-	c.set(components.YtDlp, func(s *components.Status) {
+	c.set(components.FFmpeg, func(s *components.Status) {
 		s.Phase = components.Ready
 		s.Installed = &components.Installed{Version: s.Release.Version, Publisher: s.Release.Publisher, Asset: s.Release.Asset}
 		s.RemoveErr = apperr.New(apperr.StateWriteFailed, "writing components.json")
@@ -125,7 +125,7 @@ func TestSettingsShowFailedRemoval(t *testing.T) {
 	h.tt.Key(ui.Cmd, ui.KeyComma)
 	h.until("settings", func() bool { return h.tt.HasText("Komponen") && h.tt.HasText("FFmpeg") })
 	h.hasAll("Gagal dihapus", "Perubahan belum tersimpan.", "state_write_failed", "Coba lagi")
-	if err := h.tt.Click("Hapus yt-dlp"); err != nil {
+	if err := h.tt.Click("Hapus FFmpeg"); err != nil {
 		t.Fatal(err)
 	}
 	if c.count(&c.removes) != 1 {

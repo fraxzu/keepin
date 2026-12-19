@@ -82,7 +82,9 @@ func toolErrText(l i18n.Lang, st components.Status) string {
 // ProgressBar). It shows why, the publisher, the version, the download and
 // installed sizes, that the choice is remembered, and then the transfer
 // and the check in the same place; a failure keeps its recovery there.
-func toolPanel(m *Model, name components.Name, why func() string) {
+// required marks a component Keepin needs (yt-dlp, at onboarding): it is
+// asked for without Nanti and never offered for removal.
+func toolPanel(m *Model, name components.Name, why func() string, required bool) {
 	get := func() components.Status { return m.comps.Get()[name] }
 	tn := func() string { return toolName(m.lang.Get(), name) }
 	title := func() string {
@@ -135,6 +137,9 @@ func toolPanel(m *Model, name components.Name, why func() string) {
 		})
 		ui.Text(func() string {
 			l := m.lang.Get()
+			if required {
+				return i18n.F(l, "tool.required.note", tn())
+			}
 			if get().Decision == components.Later {
 				return i18n.F(l, "tool.deferred.note", tn())
 			}
@@ -145,7 +150,7 @@ func toolPanel(m *Model, name components.Name, why func() string) {
 				button("secondary", nil, m.t("tool.cancel"), func() { m.d.Components.Cancel(name) }).Style(smallPill)
 			}, func() {
 				ui.Show(func() bool { return newer(get()) }, func() {}, func() {
-					toolActions(m, name, get, tn)
+					toolActions(m, name, get, tn, required)
 				})
 			})
 		})
@@ -155,13 +160,15 @@ func toolPanel(m *Model, name components.Name, why func() string) {
 // toolActions are a panel's actions while nothing installs: Coba lagi and
 // Hapus for a broken component, else Nanti and Pasang (Coba lagi after a
 // failure).
-func toolActions(m *Model, name components.Name, get func() components.Status, tn func() string) {
+func toolActions(m *Model, name components.Name, get func() components.Status, tn func() string, required bool) {
 	ui.Show(func() bool { return get().Phase == components.Broken }, func() {
-		button("ghost", nil, m.t("tool.remove"), func() { m.remove(name) }).Style(smallPill)
+		if !required {
+			button("ghost", nil, m.t("tool.remove"), func() { m.remove(name) }).Style(smallPill)
+		}
 		button("primary", iconRetry, m.t("tool.retry"), func() { m.install(name) }).Style(smallPill)
 	}, func() {
 		ui.Show(func() bool { return get().Phase != components.Ready }, func() {
-			ui.Show(func() bool { return get().Decision != components.Later }, func() {
+			ui.Show(func() bool { return !required && get().Decision != components.Later }, func() {
 				button("ghost", nil, m.t("tool.later"), func() { m.later(name) }).Style(smallPill)
 			})
 			button("primary", iconDownload, func() string {
@@ -191,7 +198,7 @@ func toolState(m *Model) {
 				return i18n.F(l, "tool.why.ytdlp", i18n.T(l, "tool.for.fallback"))
 			}
 			return i18n.F(l, "tool.why.ytdlp", p.Name())
-		})
+		}, false)
 	})
 }
 
@@ -233,7 +240,7 @@ func queueToolPanels(m *Model) {
 				l := m.lang.Get()
 				_, n := waitingFor(m.jobs.Get())
 				return i18n.F(l, "tool.why.waiting", n[name], toolName(l, name))
-			})
+			}, false)
 		}
 	})
 }
@@ -333,9 +340,10 @@ func componentsGroup(m *Model) {
 						Label(func() string { return m.now("tool.retry") + " " + tn() })
 				})
 				// Hapus, Hapus setelah selesai, or Coba lagi after a removal
-				// that could not be saved (review P3-03).
+				// that could not be saved (review P3-03). yt-dlp, which Keepin
+				// needs (owner, 2026-12-19), is never offered for removal.
 				ui.Show(func() bool {
-					return idle() && (st().Installed != nil || st().Phase == components.Broken) && !st().RemoveWhenIdle
+					return name != components.YtDlp && idle() && (st().Installed != nil || st().Phase == components.Broken) && !st().RemoveWhenIdle
 				}, func() {
 					button("ghost", nil, func() string {
 						l := m.lang.Get()
@@ -348,6 +356,46 @@ func componentsGroup(m *Model) {
 						return i18n.T(l, "tool.remove")
 					}, func() { m.remove(name) }).Style(smallPill).
 						Label(func() string { return m.now("tool.remove") + " " + tn() })
+				})
+			})
+		})
+	})
+}
+
+// onboarding reports whether the first start's set-up shows: yt-dlp, which
+// Keepin needs for four platforms and the YouTube fallback, is not in
+// place yet (owner, 2026-12-19). Pakai YouTube dulu, offered after a
+// failed install, puts it off until the next start.
+func (m *Model) onboarding() bool {
+	if m.d.Components == nil || m.d.NoOnboarding || m.onboardLater.Get() {
+		return false
+	}
+	st, ok := m.comps.Get()[components.YtDlp]
+	return ok && !newer(st) && (st.Installed == nil || st.Phase == components.Broken)
+}
+
+// onboardingScreen is the first start's set-up, in place of the screens:
+// what Keepin needs and why, then the same request as any component's,
+// without Nanti (PRD 5.6; K02: the size and publisher before anything is
+// downloaded, one consent). Offline, YouTube can be used meanwhile.
+func onboardingScreen(m *Model) {
+	failed := func() bool {
+		st := m.comps.Get()[components.YtDlp]
+		return !installing(st) && (st.Err != nil || st.Phase == components.Broken || m.toolErr.Get() != "")
+	}
+	ui.ScrollView().Style(fill).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.MaxWidth(640), s.Padding(contentPad), s.Gap(20)).Role(ui.RoleMain).
+			Label(m.t("onboard.title")).Children(func() {
+			ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
+				LogoMark(s.Palette.Text, 32)
+				ui.Text(m.t("onboard.title")).Style(titleText).Role(ui.RoleHeading).Level(1)
+			})
+			ui.Text(m.t("onboard.body")).Style(bodyText)
+			toolPanel(m, components.YtDlp, m.t("onboard.why"), true)
+			ui.Show(failed, func() {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center), s.Wrap(true)).Children(func() {
+					ui.Text(m.t("onboard.later.note")).Style(metaText, s.Grow(1), s.Basis(0), s.MinWidth(200))
+					button("ghost", nil, m.t("onboard.later"), func() { m.onboardLater.Set(true) }).Style(smallPill)
 				})
 			})
 		})

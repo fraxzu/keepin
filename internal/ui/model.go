@@ -128,6 +128,9 @@ type Deps struct {
 	// not start (PRD 9.4), to tell once: the failed version and the one
 	// running again.
 	RolledBack [2]string
+	// NoOnboarding leaves out the first start's yt-dlp set-up (tests of
+	// other parts).
+	NoOnboarding bool
 	// ApplyFailed is why the last update could not be put in place
 	// ("write", "start", "other") and its version, to show in Settings.
 	ApplyFailed [2]string
@@ -224,16 +227,19 @@ type Model struct {
 	// Phase 4: the history shown and its filters, whether it is kept, why
 	// the queue or the history could not be saved, and whether the banner
 	// of jobs put back after a restart was put aside.
-	hist        *ui.Signal[[]history.Entry]
-	histQuery   *ui.Signal[string]
-	histPlat    *ui.Signal[string]
-	histErr     *ui.Signal[string]
-	askClear    *ui.Signal[bool]
-	keepHist    *ui.Signal[bool]
-	queueErr    *ui.Signal[string]
-	rolledBack  *ui.Signal[[2]string]
-	pendingSeen *ui.Signal[bool]
-	detail      *ui.Signal[int]
+	hist       *ui.Signal[[]history.Entry]
+	histQuery  *ui.Signal[string]
+	histPlat   *ui.Signal[string]
+	histErr    *ui.Signal[string]
+	askClear   *ui.Signal[bool]
+	keepHist   *ui.Signal[bool]
+	queueErr   *ui.Signal[string]
+	rolledBack *ui.Signal[[2]string]
+	// onboardLater is Pakai YouTube dulu: the set-up waits for the next
+	// start.
+	onboardLater *ui.Signal[bool]
+	pendingSeen  *ui.Signal[bool]
+	detail       *ui.Signal[int]
 	// missing holds the history's files not found, checked off the
 	// window's thread (a network drive may be slow); dirErr is a folder
 	// chosen for a job that takes no files.
@@ -275,54 +281,55 @@ type Model struct {
 func newModel(d Deps) *Model {
 	st := d.Initial.Normalize()
 	m := &Model{
-		d:           d,
-		ctx:         ui.Current(),
-		lang:        ui.NewSignal(i18n.Parse(st.Language)),
-		theme:       ui.NewSignal(st.Theme),
-		folder:      ui.NewSignal(st.Folder),
-		quality:     ui.NewSignal(st.Quality),
-		maxActive:   ui.NewSignal(st.MaxActive),
-		saveErr:     ui.NewSignal(""),
-		loadErr:     ui.NewSignal(""),
-		screen:      ui.NewSignal(scrDownload),
-		input:       ui.NewSignal(""),
-		state:       ui.NewSignal(lkIdle),
-		result:      ui.NewSignal[*engine.Lookup](nil),
-		fail:        ui.NewSignal(failure{}),
-		thumb:       ui.NewSignal[*ui.Bitmap](nil),
-		thumbErr:    ui.NewSignal(false),
-		pick:        ui.NewSignal(""),
-		tab:         ui.NewSignal(0),
-		bulk:        ui.NewSignal[*jobs.Summary](nil),
-		jobs:        ui.NewSignalFunc([]jobs.Job(nil), nil),
-		filter:      ui.NewSignal(0),
-		askClose:    ui.NewSignal(false),
-		comps:       ui.NewSignalFunc(map[components.Name]components.Status{}, nil),
-		need:        ui.NewSignal[components.Name](""),
-		toolErr:     ui.NewSignal(""),
-		known:       map[int]jobs.State{},
-		hist:        ui.NewSignalFunc([]history.Entry(nil), nil),
-		histQuery:   ui.NewSignal(""),
-		histPlat:    ui.NewSignal(""),
-		histErr:     ui.NewSignal(""),
-		askClear:    ui.NewSignal(false),
-		keepHist:    ui.NewSignal(st.KeepHistory()),
-		queueErr:    ui.NewSignal(""),
-		rolledBack:  ui.NewSignal(d.RolledBack),
-		pendingSeen: ui.NewSignal(false),
-		detail:      ui.NewSignal(0),
-		missing:     ui.NewSignalFunc(map[string]bool{}, nil),
-		upd:         ui.NewSignalFunc(update.State{}, nil),
-		updDone:     ui.NewSignal(-1.0),
-		updBusy:     ui.NewSignal(""),
-		updErr:      ui.NewSignal(""),
-		autoUpd:     ui.NewSignal(st.AutoUpdates()),
-		diagEvents:  ui.NewSignalFunc([]diag.Event(nil), nil),
-		diagOpen:    ui.NewSignal(false),
-		diagNote:    ui.NewSignal(""),
-		dirErr:      ui.NewSignal(""),
-		starting:    map[components.Name]bool{},
-		held:        map[components.Name]bool{},
+		d:            d,
+		ctx:          ui.Current(),
+		lang:         ui.NewSignal(i18n.Parse(st.Language)),
+		theme:        ui.NewSignal(st.Theme),
+		folder:       ui.NewSignal(st.Folder),
+		quality:      ui.NewSignal(st.Quality),
+		maxActive:    ui.NewSignal(st.MaxActive),
+		saveErr:      ui.NewSignal(""),
+		loadErr:      ui.NewSignal(""),
+		screen:       ui.NewSignal(scrDownload),
+		input:        ui.NewSignal(""),
+		state:        ui.NewSignal(lkIdle),
+		result:       ui.NewSignal[*engine.Lookup](nil),
+		fail:         ui.NewSignal(failure{}),
+		thumb:        ui.NewSignal[*ui.Bitmap](nil),
+		thumbErr:     ui.NewSignal(false),
+		pick:         ui.NewSignal(""),
+		tab:          ui.NewSignal(0),
+		bulk:         ui.NewSignal[*jobs.Summary](nil),
+		jobs:         ui.NewSignalFunc([]jobs.Job(nil), nil),
+		filter:       ui.NewSignal(0),
+		askClose:     ui.NewSignal(false),
+		comps:        ui.NewSignalFunc(map[components.Name]components.Status{}, nil),
+		need:         ui.NewSignal[components.Name](""),
+		toolErr:      ui.NewSignal(""),
+		known:        map[int]jobs.State{},
+		hist:         ui.NewSignalFunc([]history.Entry(nil), nil),
+		histQuery:    ui.NewSignal(""),
+		histPlat:     ui.NewSignal(""),
+		histErr:      ui.NewSignal(""),
+		askClear:     ui.NewSignal(false),
+		keepHist:     ui.NewSignal(st.KeepHistory()),
+		queueErr:     ui.NewSignal(""),
+		rolledBack:   ui.NewSignal(d.RolledBack),
+		onboardLater: ui.NewSignal(false),
+		pendingSeen:  ui.NewSignal(false),
+		detail:       ui.NewSignal(0),
+		missing:      ui.NewSignalFunc(map[string]bool{}, nil),
+		upd:          ui.NewSignalFunc(update.State{}, nil),
+		updDone:      ui.NewSignal(-1.0),
+		updBusy:      ui.NewSignal(""),
+		updErr:       ui.NewSignal(""),
+		autoUpd:      ui.NewSignal(st.AutoUpdates()),
+		diagEvents:   ui.NewSignalFunc([]diag.Event(nil), nil),
+		diagOpen:     ui.NewSignal(false),
+		diagNote:     ui.NewSignal(""),
+		dirErr:       ui.NewSignal(""),
+		starting:     map[components.Name]bool{},
+		held:         map[components.Name]bool{},
 	}
 	if d.LoadErr != nil {
 		m.loadErr.Set(d.LoadErr.Error())

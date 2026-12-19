@@ -154,7 +154,8 @@ func newToolHarness(t *testing.T, w, h float32, dark bool, st settings.Settings)
 	hs := &harness{t: t, looker: &fakeLooker{}, jobs: &fakeJobs{}}
 	store := &settings.Store{Path: filepath.Join(t.TempDir(), "settings.json")}
 	d := Deps{Looker: &toolLooker{hs.looker, comps}, Jobs: hs.jobs, Settings: store, Initial: st, Components: comps,
-		DefaultDir: `C:\Users\Anda\Downloads\Keepin`, Version: "0.3.0-test", Reveal: func(string) error { return nil }}
+		DefaultDir: `C:\Users\Anda\Downloads\Keepin`, Version: "0.3.0-test", Reveal: func(string) error { return nil },
+		NoOnboarding: true}
 	hs.tt = ui.NewTesterWith(View(d, func(a *App) { hs.app = a }, func() { hs.quit = true }), w, h,
 		ui.TesterOptions{Dark: dark, Now: time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)})
 	t.Cleanup(hs.tt.Close)
@@ -278,15 +279,16 @@ func TestToolFailureKeepsItsRecovery(t *testing.T) {
 	}
 }
 
-// PRD 9.3: each component's state and actions in Settings.
+// PRD 9.3: each component's state and actions in Settings. yt-dlp, which
+// Keepin needs (owner, 2026-12-19), is never offered for removal.
 func TestSettingsComponents(t *testing.T) {
-	h, comps := newToolHarness(t, 960, 900, false, settings.Defaults())
+	h, comps := newToolHarness(t, 960, 1200, false, settings.Defaults())
 	comps.set(components.YtDlp, func(s *components.Status) {
 		s.Phase, s.Decision, s.Users = components.Ready, components.Granted, 1
 		s.Installed = &components.Installed{Version: s.Release.Version, Publisher: s.Release.Publisher, Asset: s.Release.Asset}
 	})
 	comps.set(components.Deno, func(s *components.Status) {
-		s.Phase, s.Decision = components.Ready, components.Granted
+		s.Phase, s.Decision, s.Users = components.Ready, components.Granted, 1
 		s.Installed = &components.Installed{Version: "2.9.8"}
 	})
 	h.tt.Key(ui.Cmd, ui.KeyComma)
@@ -294,19 +296,25 @@ func TestSettingsComponents(t *testing.T) {
 	h.hasAll("Membaca TikTok, Instagram, Facebook dan X, serta cadangan YouTube.", "Hanya untuk mengonversi audio ke MP3.",
 		"Hanya bila cadangan YouTube memerlukan runtime JavaScript.", "Siap", "Belum dipasang", "Versi 2.9.9 tersedia",
 		"Sedang dipakai 1 pekerjaan", "FFmpeg-Builds/FFmpeg-Builds")
-	for _, name := range []string{"Pasang FFmpeg", "Perbarui Deno", "Hapus yt-dlp"} {
+	for _, name := range []string{"Pasang FFmpeg", "Perbarui Deno", "Hapus Deno"} {
 		if _, ok := h.tt.AccessNamed(name); !ok {
 			t.Errorf("no %q", name)
 		}
+	}
+	if _, ok := h.tt.AccessNamed("Hapus yt-dlp"); ok {
+		t.Error("yt-dlp is offered for removal")
 	}
 	if !h.tt.HasText("Hapus setelah selesai") {
 		t.Error("removing a component in use does not say it waits")
 	}
 	h.shot("54-pengaturan-komponen-terang")
+	// Deno is offered both Perbarui (shown above) and Hapus setelah selesai;
+	// it goes first, as FFmpeg's row above grows once it installs.
+	if err := h.tt.Click("Hapus Deno"); err != nil {
+		t.Fatal(err)
+	}
 	h.tt.Click("Pasang FFmpeg")
-	h.tt.Click("Hapus yt-dlp")
-	h.tt.Click("Perbarui Deno")
-	if !slices.Equal(comps.installs, []components.Name{components.FFmpeg, components.Deno}) || !slices.Equal(comps.removes, []components.Name{components.YtDlp}) {
+	if !slices.Equal(comps.installs, []components.Name{components.FFmpeg}) || !slices.Equal(comps.removes, []components.Name{components.Deno}) {
 		t.Errorf("installs %v removes %v", comps.installs, comps.removes)
 	}
 	h.until("cancel shows", func() bool { _, ok := h.tt.AccessNamed("Batal FFmpeg"); return ok })
