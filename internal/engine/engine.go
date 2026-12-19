@@ -155,10 +155,16 @@ func (e *Engine) Lookup(ctx context.Context, text string) (*Lookup, error) {
 		return nil, err
 	}
 	var m *platform.Media
+	// native is what the native route could read when it still asks for
+	// the fallback for a better format (HD, AAC): kept, should the
+	// fallback fail or offer nothing better.
+	var native *Lookup
 	if l.Platform == link.YouTube {
 		m, err = e.YouTube.Fetch(ctx, l.ID)
-		if err == nil {
+		if m != nil {
 			m.PageURL = l.URL
+		}
+		if err == nil {
 			if opts := planner.Options(m); len(opts) > 0 {
 				return &Lookup{Link: l, Media: m, Options: opts}, nil
 			}
@@ -168,16 +174,41 @@ func (e *Engine) Lookup(ctx context.Context, text string) (*Lookup, error) {
 		if !errors.As(err, &ae) || !ae.Fallback {
 			return nil, err
 		}
+		if m != nil {
+			if opts := planner.Options(m); len(opts) > 0 {
+				native = &Lookup{Link: l, Media: m, Options: opts}
+			}
+		}
 	}
 	m, err = e.viaYtDlp(ctx, l)
 	if err != nil {
+		// A component still to install is asked for (the user can say
+		// Nanti); any other failure of the fallback keeps what the native
+		// route read.
+		if native != nil && ctx.Err() == nil && apperr.CodeOf(err) != apperr.ToolRequired {
+			return native, nil
+		}
 		return nil, err
 	}
 	opts := planner.Options(m)
+	if native != nil && (len(opts) == 0 || topClass(opts) < topClass(native.Options)) {
+		return native, nil // the fallback offers less
+	}
 	if len(opts) == 0 {
 		return nil, apperr.New(apperr.NoFormat, "no format Keepin can save")
 	}
 	return &Lookup{Link: l, Media: m, Options: opts}, nil
+}
+
+// topClass is the highest video class of options, 0 without video.
+func topClass(opts []planner.Option) int {
+	best := 0
+	for _, o := range opts {
+		if o.Kind == planner.Video && o.Class > best {
+			best = o.Class
+		}
+	}
+	return best
 }
 
 func (e *Engine) viaYtDlp(ctx context.Context, l link.Link) (*platform.Media, error) {
@@ -842,9 +873,11 @@ func (e *Engine) refresher(m *platform.Media, s platform.Stream) transfer.Refres
 	}
 	return func(ctx context.Context) (transfer.Source, error) {
 		fresh, err := e.YouTube.Fetch(ctx, m.ID)
-		if err != nil {
+		if err != nil && fresh == nil {
 			return transfer.Source{}, err
 		}
+		// A fallback asked for a better format does not matter here: the
+		// stream being saved is looked for in what was read.
 		for _, f := range fresh.Streams {
 			if f.ID == s.ID && f.AudioTrack == s.AudioTrack {
 				return transfer.Source{URL: f.URL, Header: f.Header, Size: f.Size, Identity: f.Identity}, nil

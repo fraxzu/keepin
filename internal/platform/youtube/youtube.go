@@ -99,6 +99,10 @@ func (c *Client) mediaAllowed(u *url.URL) bool {
 }
 
 // Fetch reads the metadata and streams of the video with the given ID.
+// When adaptive HD or every separate AAC stream had to be left out, it
+// returns the media it could read together with a fallback error: the
+// caller tries the fallback route, and keeps this media should that route
+// fail or offer nothing better.
 func (c *Client) Fetch(ctx context.Context, videoID string) (*platform.Media, error) {
 	if !link.ValidVideoID(videoID) {
 		return nil, apperr.New(apperr.InvalidLink, "malformed video ID")
@@ -325,10 +329,10 @@ func (c *Client) media(videoID string, ans *playerAnswer) (*platform.Media, erro
 		return nil, &apperr.Error{Code: apperr.NoFormat, Detail: "YouTube listed no streams for this client", Fallback: true}
 	}
 	if !hasKeptAdaptiveHD && droppedHD > 0 {
-		return nil, (&apperr.Error{Code: apperr.NoFormat, Detail: "adaptive HD streams need the fallback"}).WithFallback()
+		return m, (&apperr.Error{Code: apperr.NoFormat, Detail: "adaptive HD streams need the fallback"}).WithFallback()
 	}
 	if hasKeptAdaptiveHD && !hasKeptAAC && droppedAAC > 0 {
-		return nil, (&apperr.Error{Code: apperr.NoFormat, Detail: "standalone AAC audio streams need the fallback"}).WithFallback()
+		return m, (&apperr.Error{Code: apperr.NoFormat, Detail: "standalone AAC audio streams need the fallback"}).WithFallback()
 	}
 	return m, nil
 }
