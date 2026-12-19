@@ -83,6 +83,59 @@ func settingsScreen(m *Model) {
 						}
 					})
 				})
+				// Local diagnostics: what they hold, their preview, a copy
+				// saved only by the user's action, and their removal
+				// (PRD 10.3).
+				ui.Show(func() bool { return m.d.Diag != nil }, func() {
+					m.reloadDiag()
+					ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.PaddingTop(8)).Children(func() {
+						ui.Text(m.t("settings.diag")).Style(bodyText, s.FontWeight(s.Medium))
+						ui.Text(m.t("settings.diag.note")).Style(metaText)
+						ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+							ui.Text(func() string { return i18n.F(m.lang.Get(), "settings.diag.count", len(m.diagEvents.Get())) }).Style(metaText, s.Grow(1))
+							button("ghost", nil, func() string {
+								if m.diagOpen.Get() {
+									return i18n.T(m.lang.Get(), "settings.diag.hide")
+								}
+								return i18n.T(m.lang.Get(), "settings.diag.show")
+							}, func() { m.reloadDiag(); m.diagOpen.Set(!m.diagOpen.Peek()) }).Style(smallPill).
+								Expanded(func() bool { return m.diagOpen.Get() })
+							ui.Show(func() bool { return len(m.diagEvents.Get()) > 0 && m.d.SaveFile != nil }, func() {
+								button("secondary", nil, m.t("settings.diag.save"), m.saveDiag).Style(smallPill)
+							})
+							ui.Show(func() bool { return len(m.diagEvents.Get()) > 0 }, func() {
+								button("ghost", iconClose, m.t("settings.diag.clear"), m.clearDiag).Style(smallPill)
+							})
+						})
+						ui.Show(func() bool { return m.diagNote.Get() != "" }, func() {
+							ui.Text(func() string { return i18n.T(m.lang.Get(), m.diagNote.Get()) }).Style(metaText)
+						})
+						ui.Show(func() bool { return m.diagOpen.Get() }, func() {
+							ui.Column().Style(s.Width(s.Fill), s.Gap(2), s.Padding(12), s.Radius(12), s.Background(neutralBg)).
+								Label(m.t("settings.diag")).Children(func() {
+								ui.Show(func() bool { return len(m.diagEvents.Get()) == 0 }, func() {
+									ui.Text(m.t("settings.diag.empty")).Style(metaText)
+								})
+								ui.For(func() []int {
+									n := len(m.diagEvents.Get())
+									ids := make([]int, 0, min(n, 50))
+									for i := max(0, n-50); i < n; i++ { // the latest fifty
+										ids = append(ids, i)
+									}
+									return ids
+								}, func(i int) int { return i }, func(i int) {
+									ui.Text(func() string {
+										ev := m.diagEvents.Get()
+										if i < len(ev) {
+											return diagLine(ev[i])
+										}
+										return ""
+									}).Style(numText)
+								})
+							})
+						})
+					})
+				})
 			})
 			group(m.t("settings.updates"), func() {
 				ui.Text(m.t("settings.updates.note")).Style(mutedText)

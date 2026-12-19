@@ -13,13 +13,16 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"keepin.my.id/desktop/internal/apperr"
 	"keepin.my.id/desktop/internal/components"
+	"keepin.my.id/desktop/internal/diag"
 	"keepin.my.id/desktop/internal/engine"
 	"keepin.my.id/desktop/internal/history"
 	"keepin.my.id/desktop/internal/hostexec"
@@ -32,7 +35,7 @@ import (
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
-var version = "0.4.0-phase4-dev"
+var version = "0.5.0-phase5-dev"
 
 func main() {
 	// One instance controls the queue of a profile (PRD 10.2): a second
@@ -67,6 +70,14 @@ func main() {
 	eng := engine.New(hostfs.Local{})
 	mgr := jobs.New(eng, initial.MaxActive)
 
+	// Local diagnostics: codes, platforms, stages and versions only
+	// (PRD 10.1, 10.3).
+	var diagLog *diag.Log
+	if dataDir != "" {
+		diagLog = &diag.Log{Dir: filepath.Join(dataDir, "logs")}
+		_ = diagLog.Record(diag.Event{Kind: "start", Version: version})
+	}
+
 	// The queue and the history kept between runs (PRD 10.1). A newer
 	// Keepin's file is never written; a damaged one is kept beside the
 	// first save.
@@ -94,6 +105,8 @@ func main() {
 	// The optional components live in the data folder; nothing of them is
 	// installed or fetched at start (PRD 9.1).
 	var comps *components.Manager
+	var compMu sync.Mutex
+	lastComp := map[components.Name]string{}
 	if dataDir != "" {
 		runner := hostexec.Runner{}
 		c, err := components.New(components.Config{Dir: dataDir, Runner: runner,
@@ -110,6 +123,20 @@ func main() {
 				return st.Phase != components.Ready || st.RemoveWhenIdle
 			}
 			comps.OnChange(func(st components.Status) {
+				if diagLog != nil {
+					// Each failure once, not at every notice it stays in.
+					seen := ""
+					if st.Err != nil {
+						seen = string(apperr.CodeOf(st.Err)) + "/" + string(st.Phase)
+					}
+					compMu.Lock()
+					fresh := seen != "" && lastComp[st.Name] != seen
+					lastComp[st.Name] = seen
+					compMu.Unlock()
+					if fresh {
+						_ = diagLog.Record(diag.Event{Kind: "component", Code: string(apperr.CodeOf(st.Err)), Platform: string(st.Name), Stage: string(st.Phase), Version: version})
+					}
+				}
 				if st.Phase == components.Ready && !st.RemoveWhenIdle {
 					mgr.ToolReady(string(st.Name))
 				}
@@ -155,6 +182,9 @@ func main() {
 		Version:    version,
 		HistoryErr: histErr,
 		QueueErr:   queueErr,
+		SaveFile: func(name string) (string, error) {
+			return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, DefaultPath: name})
+		},
 		Exists: func(path string) bool {
 			_, err := os.Stat(path)
 			return err == nil
@@ -162,6 +192,9 @@ func main() {
 	}
 	if hist != nil {
 		deps.History = hist
+	}
+	if diagLog != nil {
+		deps.Diag = diagLog
 	}
 	appearance(initial.Theme) // the first frame already in it
 

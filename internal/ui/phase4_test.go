@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"keepin.my.id/desktop/internal/apperr"
+	"keepin.my.id/desktop/internal/diag"
 	"keepin.my.id/desktop/internal/fsutil"
 	"keepin.my.id/desktop/internal/history"
 	"keepin.my.id/desktop/internal/jobs"
@@ -318,4 +319,85 @@ func TestFullHistoryMakesOnlyRowsInView(t *testing.T) {
 		t.Errorf("%d rows made for %d entries", rows, history.Limit)
 	}
 	h.shot("68-riwayat-500-terang")
+}
+
+type fakeDiag struct {
+	mu      sync.Mutex
+	events  []diag.Event
+	export  string
+	cleared bool
+}
+
+func (f *fakeDiag) Record(e diag.Event) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if e.At.IsZero() {
+		e.At = p4Now
+	}
+	f.events = append(f.events, e)
+	return nil
+}
+func (f *fakeDiag) Events() ([]diag.Event, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]diag.Event(nil), f.events...), nil
+}
+func (f *fakeDiag) Export(path string) error { f.mu.Lock(); f.export = path; f.mu.Unlock(); return nil }
+func (f *fakeDiag) Clear() error {
+	f.mu.Lock()
+	f.events, f.cleared = nil, true
+	f.mu.Unlock()
+	return nil
+}
+
+// A job that fails leaves a diagnostic of its code, platform and step,
+// never its title or link; Settings shows them, saves a copy only on the
+// user's action and clears them (PRD 10.3).
+func TestDiagnosticsInSettings(t *testing.T) {
+	if err := RegisterFonts(); err != nil {
+		t.Fatal(err)
+	}
+	dg := &fakeDiag{}
+	hs := &harness{t: t, looker: &fakeLooker{}, jobs: &fakeJobs{}}
+	var saved []string
+	d := Deps{Looker: hs.looker, Jobs: hs.jobs, Settings: &settings.Store{Path: filepath.Join(t.TempDir(), "settings.json")},
+		Initial: settings.Defaults(), DefaultDir: `C:\x`, Version: "0.5.0-test", Clock: func() time.Time { return p4Now }, Diag: dg,
+		SaveFile: func(name string) (string, error) { saved = append(saved, name); return `D:\salinan.txt`, nil }}
+	hs.tt = ui.NewTesterWith(View(d, func(a *App) { hs.app = a }, nil), 960, 2400, ui.TesterOptions{Now: p4Now})
+	t.Cleanup(hs.tt.Close)
+	run := p4Job(1, "Judul rahasia", jobs.Downloading)
+	run.PageURL = "https://youtu.be/rahasia0001"
+	hs.jobs.set([]jobs.Job{run})
+	failed := run
+	failed.State, failed.Err = jobs.Failed, apperr.MediaInvalid
+	hs.jobs.set([]jobs.Job{failed})
+	hs.until("recorded", func() bool { ev, _ := dg.Events(); return len(ev) == 1 })
+	ev, _ := dg.Events()
+	if e := ev[0]; e.Kind != "job" || e.Code != "media_invalid" || e.Platform != "youtube" || e.Stage != "download" || e.Version != "0.5.0-test" {
+		t.Errorf("event = %+v", e)
+	}
+	hs.tt.Key(ui.Cmd, ui.KeyComma)
+	hs.until("settings", func() bool { return hs.tt.HasText("Data diagnostik") })
+	hs.hasAll("Catatan: 1", "tanpa tautan, judul atau jalur")
+	if err := hs.tt.Click("Lihat isi"); err != nil {
+		t.Fatal(err)
+	}
+	hs.until("preview", func() bool { return hs.tt.HasText("job · media_invalid · youtube · download · 0.5.0-test") })
+	if hs.tt.HasText("Judul rahasia") && strings.Contains(strings.Join(hs.tt.Texts(), "\n"), "rahasia0001") {
+		t.Error("the preview shows the job's title or link")
+	}
+	if err := hs.tt.Click("Simpan salinan"); err != nil {
+		t.Fatal(err)
+	}
+	hs.until("saved", func() bool { return hs.tt.HasText("Salinan disimpan.") })
+	dg.mu.Lock()
+	exported := dg.export
+	dg.mu.Unlock()
+	if exported != `D:\salinan.txt` || len(saved) != 1 {
+		t.Errorf("export to %q after %v", exported, saved)
+	}
+	if err := hs.tt.Click("Hapus"); err != nil {
+		t.Fatal(err)
+	}
+	hs.until("cleared", func() bool { return hs.tt.HasText("Catatan: 0") })
 }

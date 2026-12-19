@@ -13,6 +13,7 @@ import (
 
 	"keepin.my.id/desktop/internal/apperr"
 	"keepin.my.id/desktop/internal/components"
+	"keepin.my.id/desktop/internal/diag"
 	"keepin.my.id/desktop/internal/engine"
 	"keepin.my.id/desktop/internal/fsutil"
 	"keepin.my.id/desktop/internal/history"
@@ -113,6 +114,18 @@ type Deps struct {
 	Exists func(path string) bool
 	// Clock reads the time for the history's days; nil is time.Now.
 	Clock func() time.Time
+	// Diag keeps local diagnostics (PRD 10.3); nil keeps none. SaveFile
+	// asks where to save a copy, from any goroutine; "" when canceled.
+	Diag     Diag
+	SaveFile func(name string) (string, error)
+}
+
+// Diag is the local diagnostics log: diag.Log.
+type Diag interface {
+	Record(e diag.Event) error
+	Events() ([]diag.Event, error)
+	Export(path string) error
+	Clear() error
 }
 
 // Screens.
@@ -204,7 +217,12 @@ type Model struct {
 	// chosen for a job that takes no files.
 	missing *ui.Signal[map[string]bool]
 	dirErr  *ui.Signal[string]
-	checks  int // the missing-file checks started, on the window's thread
+	// diagEvents are the diagnostics shown in Settings, diagOpen whether
+	// their preview is open, diagNote the result of the last action.
+	diagEvents *ui.Signal[[]diag.Event]
+	diagOpen   *ui.Signal[bool]
+	diagNote   *ui.Signal[string]
+	checks     int // the missing-file checks started, on the window's thread
 
 	inputEl  ui.Element
 	hasInput bool
@@ -264,6 +282,9 @@ func newModel(d Deps) *Model {
 		pendingSeen: ui.NewSignal(false),
 		detail:      ui.NewSignal(0),
 		missing:     ui.NewSignalFunc(map[string]bool{}, nil),
+		diagEvents:  ui.NewSignalFunc([]diag.Event(nil), nil),
+		diagOpen:    ui.NewSignal(false),
+		diagNote:    ui.NewSignal(""),
 		dirErr:      ui.NewSignal(""),
 		starting:    map[components.Name]bool{},
 		held:        map[components.Name]bool{},
@@ -784,6 +805,7 @@ func (m *Model) jobsChanged(js []jobs.Job) {
 		if seen && prev == j.State {
 			continue
 		}
+		m.recordJob(j, prev)
 		switch j.State {
 		case jobs.Done:
 			m.ctx.Announce(m.now("announce.done", j.Title))
@@ -1169,4 +1191,75 @@ func (m *Model) changeJobDir(id int) {
 			m.d.Jobs.ChangeDir(id, dir)
 		})
 	}()
+}
+
+// recordJob keeps a diagnostic of a job that failed, waits for the
+// network or needs a decision: its code, platform and the step it was in,
+// nothing else (PRD 10.3).
+func (m *Model) recordJob(j jobs.Job, prev jobs.State) {
+	if m.d.Diag == nil || j.Err == "" {
+		return
+	}
+	switch j.State {
+	case jobs.Failed, jobs.WaitingNetwork, jobs.NeedsAction:
+	default:
+		return
+	}
+	_ = m.d.Diag.Record(diag.Event{Kind: "job", Code: string(j.Err), Platform: j.Platform, Stage: string(prev), Version: m.d.Version})
+}
+
+// reloadDiag reads the diagnostics kept.
+func (m *Model) reloadDiag() {
+	if m.d.Diag == nil {
+		return
+	}
+	ev, _ := m.d.Diag.Events()
+	m.diagEvents.Set(ev)
+}
+
+// saveDiag saves a copy of the diagnostics where the user chooses, after
+// they saw them (PRD 10.3).
+func (m *Model) saveDiag() {
+	if m.d.Diag == nil || m.d.SaveFile == nil {
+		return
+	}
+	c := m.ctx
+	go func() {
+		path, err := m.d.SaveFile("keepin-diagnostik.txt")
+		if err != nil || path == "" {
+			return
+		}
+		err = m.d.Diag.Export(path)
+		c.Post(func() {
+			if err != nil {
+				m.diagNote.Set("settings.diag.savefailed")
+				return
+			}
+			m.diagNote.Set("settings.diag.saved")
+		})
+	}()
+}
+
+// clearDiag removes the diagnostics.
+func (m *Model) clearDiag() {
+	if m.d.Diag == nil {
+		return
+	}
+	if err := m.d.Diag.Clear(); err != nil {
+		m.diagNote.Set("settings.diag.clearfailed")
+	} else {
+		m.diagNote.Set("")
+	}
+	m.reloadDiag()
+}
+
+// diagLine is one diagnostic as the preview shows it.
+func diagLine(e diag.Event) string {
+	parts := []string{e.At.Local().Format("2006-01-02 15:04"), e.Kind}
+	for _, f := range []string{e.Code, e.Platform, e.Stage, e.Version} {
+		if f != "" {
+			parts = append(parts, f)
+		}
+	}
+	return strings.Join(parts, " · ")
 }
