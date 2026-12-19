@@ -364,10 +364,10 @@ func TestAudioOriginalStrictlyBeatsDefaultAndLoudnessParsed(t *testing.T) {
 	if !origDrc.AudioOriginal || !origDrc.IsDrc {
 		t.Errorf("orig DRC track = %+v", origDrc)
 	}
-	// Planner must choose the DRC original track (matching YouTube Stable Volume).
+	// The planner chooses the original track as mixed, not its DRC copy.
 	a, ok := planner.Find(planner.Options(m), "a-m4a")
-	if !ok || a.Streams[0].AudioTrack != "en-US.7" || !a.Streams[0].IsDrc {
-		t.Fatalf("planner picked %+v, want en-US.7 DRC", a)
+	if !ok || a.Streams[0].AudioTrack != "en-US.7" || a.Streams[0].IsDrc {
+		t.Fatalf("planner picked %+v, want en-US.7 without DRC", a)
 	}
 }
 

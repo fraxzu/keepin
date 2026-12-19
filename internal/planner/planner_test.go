@@ -316,8 +316,24 @@ func TestBestAudioPriorityOrder(t *testing.T) {
 		{ID: "orig-nodrc", Container: "mp4", AudioCodec: "mp4a.40.2", Bitrate: 130_000, AudioChannels: 2, AudioOriginal: true, AudioLanguagePref: 10, IsDrc: false},
 		{ID: "orig-drc", Container: "mp4", AudioCodec: "mp4a.40.2", Bitrate: 128_000, AudioChannels: 2, AudioOriginal: true, AudioLanguagePref: 10, IsDrc: true},
 	}
-	if got := bestAudio(streams, isAAC); got == nil || got.ID != "orig-drc" {
-		t.Fatalf("bestAudio = %+v, want orig-drc", got)
+	if got := bestAudio(streams, isAAC); got == nil || got.ID != "orig-nodrc" {
+		t.Fatalf("bestAudio = %+v, want orig-nodrc", got)
+	}
+	// DRC is the last fallback: the same track at a higher bitrate in DRC
+	// still loses to the track as mixed.
+	drcHigher := []platform.Stream{
+		{ID: "140-7-drc", Container: "mp4", AudioCodec: "mp4a.40.2", Bitrate: 140_000, AudioChannels: 2, AudioOriginal: true, IsDrc: true},
+		{ID: "140-7", Container: "mp4", AudioCodec: "mp4a.40.2", Bitrate: 128_000, AudioChannels: 2, AudioOriginal: true},
+	}
+	if got := bestAudio(drcHigher, isAAC); got == nil || got.ID != "140-7" {
+		t.Fatalf("bestAudio(drcHigher) = %+v, want 140-7", got)
+	}
+	// Only DRC left: it is taken.
+	drcOnly := []platform.Stream{
+		{ID: "140-7-drc", Container: "mp4", AudioCodec: "mp4a.40.2", Bitrate: 128_000, AudioChannels: 2, AudioOriginal: true, IsDrc: true},
+	}
+	if got := bestAudio(drcOnly, isAAC); got == nil || got.ID != "140-7-drc" {
+		t.Fatalf("bestAudio(drcOnly) = %+v, want 140-7-drc", got)
 	}
 	// 48k DRC (139) must NOT beat 128k non-DRC (140).
 	lowVsNormal := []platform.Stream{

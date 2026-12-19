@@ -454,9 +454,9 @@ func TestDoesNotDropOverflowFormatsWithSufficientMeta(t *testing.T) {
 	}
 }
 
-// Regression test for Bug 2: prefer original stereo DRC over auto-dubbed,
-// 5.1 surround (258), and non-DRC tracks.
-func TestAudioSelectionPrefersOriginalStereoAndDrc(t *testing.T) {
+// Regression test for Bug 2: prefer the original stereo track over
+// auto-dubbed, 5.1 surround (258), and its DRC copy.
+func TestAudioSelectionPrefersOriginalStereoNotDrc(t *testing.T) {
 	page := "https://www.youtube.com/watch?v=V3BwDnShUCk"
 	js := fmt.Sprintf(`{"_type":"video","id":"V3BwDnShUCk","webpage_url":"%s","duration":87.58,
 "formats":[
@@ -492,8 +492,8 @@ func TestAudioSelectionPrefersOriginalStereoAndDrc(t *testing.T) {
 		t.Errorf("140-7 orig = %+v (want abr=129600, orig=true, drc=false, langPref=10)", orig)
 	}
 	a, ok := planner.Find(planner.Options(m), "a-m4a")
-	if !ok || a.Streams[0].ID != "140-7-drc" {
-		t.Fatalf("planner chose %+v, want 140-7-drc (original stereo DRC over 5.1/dub/non-DRC)", a)
+	if !ok || a.Streams[0].ID != "140-7" {
+		t.Fatalf("planner chose %+v, want 140-7 (original stereo over 5.1/dub/DRC)", a)
 	}
 
 	// When no track is labeled "original", neutral must still beat auto-dubbed

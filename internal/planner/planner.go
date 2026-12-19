@@ -335,8 +335,10 @@ func betterAudio(a, b *platform.Stream) bool {
 	if ua, ub := a.Bitrate >= usableAudioBitrate, b.Bitrate >= usableAudioBitrate; ua != ub {
 		return ua
 	}
+	// The track as mixed, not YouTube's dynamic-range-compressed (Stable
+	// Volume) copy: DRC only when nothing else is left (owner, 2026-12-19).
 	if a.IsDrc != b.IsDrc {
-		return a.IsDrc
+		return !a.IsDrc
 	}
 	return a.Bitrate > b.Bitrate
 }

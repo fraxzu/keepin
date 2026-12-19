@@ -596,7 +596,7 @@ func prioritizeProbes(streams []platform.Stream, idx []int) []int {
 			return 1
 		}
 		if sa.IsDrc != sb.IsDrc {
-			if sa.IsDrc {
+			if !sa.IsDrc {
 				return -1
 			}
 			return 1
