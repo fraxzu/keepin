@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -67,9 +68,13 @@ type Storage interface {
 	// HideWorkDir marks a job's temporary folder as hidden, where the
 	// system has such a mark.
 	HideWorkDir(path string)
-	// Publish moves the verified file src into dir under a new name made
-	// of base and ext, never replacing a file, and returns its path.
-	Publish(src, dir, base, ext string) (string, error)
+	// Claim reserves a new name in dir made of base and ext, never one
+	// taken ("base (2)ext" and so on), as an empty file, and returns its
+	// path.
+	Claim(dir, base, ext string) (string, error)
+	// Move puts the verified file src in place of the claimed file dst in
+	// one step. src is on dst's volume.
+	Move(src, dst string) error
 }
 
 // Engine runs lookups and jobs. It is safe for concurrent use. It has no
@@ -87,6 +92,12 @@ type Engine struct {
 	ProgressEvery time.Duration
 	// Margin is free space kept beyond the job's needs.
 	Margin int64
+	// Now stamps the joined files' creation times; nil is the clock.
+	// Tests pin it to compare results byte for byte.
+	Now func() time.Time
+	// MaxChunk caps the size of one range request; 0 keeps the sizes of
+	// chunkFor. Tests set it to save small sources in several ranges.
+	MaxChunk int64
 	// YtDlp reads TikTok, Instagram, Facebook and X, and YouTube when its
 	// native route cannot read an answer. Nil: those need yt-dlp.
 	YtDlp *ytdlp.Client
@@ -219,6 +230,79 @@ type Job struct {
 	Dir string
 	// AllowNoAudio confirms saving a video whose source has no sound.
 	AllowNoAudio bool
+	// Key names the job's folder of temporary files in Dir,
+	// ".keepin-<Key>", the same in every run of the job, so that a run
+	// stopped to continue later leaves what it saved for the next
+	// (PRD 8.2, 10.1). Empty: a folder for this run alone.
+	Key string
+	// Resume is where an earlier run of the job stopped; nil starts anew.
+	Resume *Checkpoint
+	// Saved receives each new resume point as it becomes true on disk.
+	Saved func(Checkpoint)
+}
+
+// Checkpoint is where a job stands, enough to go on after Keepin stopped
+// (PRD 8.2.1): for each track, the representation and the bytes stored,
+// and once finalizing began, the name claimed for the result. It holds no
+// URL or header, which live in memory only (PRD 10.3).
+type Checkpoint struct {
+	OptionID string  `json:"option"`
+	Tracks   []Track `json:"tracks"`
+	// Out is the verified result's file in the job folder, Final the name
+	// claimed for it and Size its size; set once finalizing began.
+	Out   string `json:"out,omitempty"`
+	Final string `json:"final,omitempty"`
+	Size  int64  `json:"size,omitempty"`
+}
+
+// Track is one source's resume point.
+type Track struct {
+	// File is the source's file in the job folder.
+	File string `json:"file"`
+	// Identity, Size and the validators identify the representation the
+	// stored bytes belong to; Stored counts them.
+	Identity     string `json:"identity,omitempty"`
+	Size         int64  `json:"size,omitempty"`
+	ETag         string `json:"etag,omitempty"`
+	LastModified string `json:"lastModified,omitempty"`
+	Stored       int64  `json:"stored"`
+}
+
+// ErrStopped is the cause of a run stopped to go on later, because the
+// user paused it or Keepin is closing: its saved bytes stay (PRD 8.2).
+var ErrStopped = errors.New("engine: stopped to continue later")
+
+// keeps reports whether a failed run's saved bytes stay for a later run:
+// stopped to go on later, cut off, out of space, rate limited, or a
+// source that changed, which the user decides on before anything goes
+// (PRD 8.2.4).
+func keeps(ctx context.Context, err error) bool {
+	if errors.Is(context.Cause(ctx), ErrStopped) {
+		return true
+	}
+	switch apperr.CodeOf(err) {
+	case apperr.Offline, apperr.DiskFull, apperr.RateLimited, apperr.RestartNeeded:
+		return true
+	}
+	return false
+}
+
+// WorkDir returns the folder of temporary files of the job with key in
+// dir, "" for a key that is not a plain one.
+func WorkDir(dir, key string) string {
+	if key == "" || strings.Trim(key, "0123456789abcdef") != "" || len(key) > 32 {
+		return ""
+	}
+	return filepath.Join(dir, ".keepin-"+key)
+}
+
+// Discard removes the temporary files of the job with key in dir: what a
+// canceled or removed job leaves, or a resume point given up for a new
+// start.
+func Discard(dir, key string) {
+	if w := WorkDir(dir, key); w != "" {
+		os.RemoveAll(w)
+	}
 }
 
 // Result is a finished, verified file.
@@ -238,6 +322,9 @@ type Result struct {
 	// refused them.
 	Refreshes int
 }
+
+// NewKey returns a key for a new job.
+func NewKey() string { return newID() }
 
 func newID() string {
 	var b [6]byte
@@ -273,21 +360,41 @@ func (e *Engine) Run(ctx context.Context, job Job, progress func(Progress)) (res
 	if err := os.MkdirAll(job.Dir, 0o755); err != nil {
 		return nil, apperr.Wrap(apperr.FolderDenied, err, "creating the destination")
 	}
-	work := filepath.Join(job.Dir, ".keepin-"+newID())
-	if err := os.Mkdir(work, 0o755); err != nil {
-		return nil, apperr.Wrap(apperr.FolderDenied, err, "creating the job folder")
+	key := job.Key
+	if key == "" {
+		key = newID()
+	}
+	work := WorkDir(job.Dir, key)
+	if work == "" {
+		return nil, apperr.New(apperr.Internal, "job key %q", key)
+	}
+	resume := job.Resume
+	if resume != nil {
+		if st, err := os.Stat(work); err != nil || !st.IsDir() {
+			resume = nil // nothing saved is left: a new start
+		}
+	}
+	if resume == nil {
+		os.RemoveAll(work)
+		if err := os.Mkdir(work, 0o755); err != nil {
+			return nil, apperr.Wrap(apperr.FolderDenied, err, "creating the job folder")
+		}
 	}
 	e.Storage.HideWorkDir(work)
 	defer func() {
-		// The job folder holds only this job's files; it goes in every case.
-		os.RemoveAll(work)
+		// The job folder holds only this job's files. It goes once the job
+		// ends, and stays for a run stopped to go on later (PRD 8.2).
+		if err == nil || job.Key == "" || !keeps(ctx, err) {
+			os.RemoveAll(work)
+		}
 	}()
-	if err := e.checkSpace(job.Dir, opt); err != nil {
+	if err := e.checkSpace(job.Dir, opt, resume); err != nil {
 		return nil, err
 	}
 
 	rep := newReporter(progress, e.ProgressEvery)
-	paths, downloaded, refreshes, err := e.download(ctx, job, work, rep)
+	cp := &checkpoints{saved: job.Saved}
+	paths, downloaded, refreshes, err := e.download(ctx, job, work, resume, cp, rep)
 	if err != nil {
 		return nil, err
 	}
@@ -297,8 +404,10 @@ func (e *Engine) Run(ctx context.Context, job Job, progress func(Progress)) (res
 	switch opt.Container {
 	case planner.MP4, planner.M4A:
 		out = filepath.Join(work, "out"+opt.Container.Ext())
+		os.Remove(out) // a join an earlier run left unfinished starts over
 		rep.stage(StageMuxing, 0, 0)
 		_, err := mp4mux.Mux(ctx, paths, out, mp4mux.Options{
+			Now:       e.Now,
 			Video:     opt.Kind == planner.Video,
 			Audio:     !opt.NoAudio,
 			AudioOnly: opt.Container == planner.M4A,
@@ -341,11 +450,25 @@ func (e *Engine) Run(ctx context.Context, job Job, progress func(Progress)) (res
 	}
 
 	// Finalizing is not canceled: the verified file gets its name in one
-	// move, and a claimed name that could not be filled is released.
+	// move, and a claimed name that could not be filled is released. The
+	// claimed name is saved before the move, so that a run cut off here
+	// is settled at the next start without a second copy (PRD 8.2.5,
+	// 10.2).
 	rep.stage(StageFinalizing, 0, 0)
-	base := fsutil.SafeName(job.Media.Title, job.Media.Platform+"-"+job.Media.ID)
-	final, err := e.Storage.Publish(out, job.Dir, base, opt.Container.Ext())
+	ost, err := os.Stat(out)
 	if err != nil {
+		return nil, apperr.Wrap(apperr.FolderDenied, err, "reading the result")
+	}
+	base := fsutil.SafeName(job.Media.Title, job.Media.Platform+"-"+job.Media.ID)
+	final, err := e.Storage.Claim(job.Dir, base, opt.Container.Ext())
+	if err != nil {
+		return nil, apperr.Wrap(apperr.FolderDenied, err, "naming the result")
+	}
+	rel, _ := filepath.Rel(work, out)
+	cp.finalize(filepath.ToSlash(rel), final, ost.Size())
+	if err := e.Storage.Move(out, final); err != nil {
+		os.Remove(final)
+		cp.finalize("", "", 0)
 		return nil, apperr.Wrap(apperr.FolderDenied, err, "moving the result into place")
 	}
 	st, err := os.Stat(final)
@@ -354,6 +477,72 @@ func (e *Engine) Run(ctx context.Context, job Job, progress func(Progress)) (res
 	}
 	res.Path, res.Size = final, st.Size()
 	return res, nil
+}
+
+// Settle finishes a job whose run stopped while finalizing (cp.Final
+// set): the verified result was either moved into its claimed name, or is
+// still in the job folder and moves now. It never makes a second copy.
+// A result that is in neither place fails with restart_needed.
+func (e *Engine) Settle(dir, key string, cp Checkpoint) (*Result, error) {
+	work := WorkDir(dir, key)
+	plain := cp.Out != "" && cp.Out != "." && cp.Out != ".." && !strings.ContainsAny(cp.Out, `/\:`)
+	if work == "" || cp.Final == "" || !plain || filepath.Dir(cp.Final) != filepath.Clean(dir) {
+		return nil, apperr.New(apperr.RestartNeeded, "nothing to settle")
+	}
+	out := filepath.Join(work, filepath.FromSlash(cp.Out))
+	ost, oerr := os.Stat(out)
+	fst, ferr := os.Stat(cp.Final)
+	switch {
+	case oerr == nil && ost.Size() == cp.Size && ferr == nil && fst.Size() == 0:
+		// Claimed but not moved yet.
+		if err := e.Storage.Move(out, cp.Final); err != nil {
+			return nil, apperr.Wrap(apperr.FolderDenied, err, "moving the result into place")
+		}
+	case oerr == nil && ost.Size() == cp.Size && errors.Is(ferr, fs.ErrNotExist):
+		// The claimed name went (removed by hand): claim it again.
+		ext := filepath.Ext(cp.Final)
+		final, err := e.Storage.Claim(dir, strings.TrimSuffix(filepath.Base(cp.Final), ext), ext)
+		if err != nil {
+			return nil, apperr.Wrap(apperr.FolderDenied, err, "naming the result")
+		}
+		if err := e.Storage.Move(out, final); err != nil {
+			os.Remove(final)
+			return nil, apperr.Wrap(apperr.FolderDenied, err, "moving the result into place")
+		}
+		cp.Final = final
+	case errors.Is(oerr, fs.ErrNotExist) && ferr == nil && fst.Size() == cp.Size:
+		// Moved: the result is in place.
+	default:
+		return nil, apperr.New(apperr.RestartNeeded, "the result of the interrupted job is gone")
+	}
+	os.RemoveAll(work)
+	st, err := os.Stat(cp.Final)
+	if err != nil {
+		return nil, apperr.Wrap(apperr.FolderDenied, err, "reading the result")
+	}
+	return &Result{Path: cp.Final, Size: st.Size()}, nil
+}
+
+// checkpoints keeps a run's resume point and passes each change on.
+type checkpoints struct {
+	mu    sync.Mutex
+	cp    Checkpoint
+	saved func(Checkpoint)
+}
+
+func (c *checkpoints) set(fn func(*Checkpoint)) {
+	c.mu.Lock()
+	fn(&c.cp)
+	cp := c.cp
+	cp.Tracks = append([]Track(nil), c.cp.Tracks...)
+	c.mu.Unlock()
+	if c.saved != nil {
+		c.saved(cp)
+	}
+}
+
+func (c *checkpoints) finalize(out, final string, size int64) {
+	c.set(func(cp *Checkpoint) { cp.Out, cp.Final, cp.Size = out, final, size })
 }
 
 // expectFor sets what the result must hold: each kept track, and a
@@ -381,10 +570,16 @@ func expectFor(opt planner.Option, media time.Duration) mp4check.Expect {
 
 // checkSpace makes sure the sources, the joined result and a margin fit
 // (PRD 10.2). Unknown sizes are not guessed.
-func (e *Engine) checkSpace(dir string, opt planner.Option) error {
+func (e *Engine) checkSpace(dir string, opt planner.Option, resume *Checkpoint) error {
 	var need int64
 	for _, s := range opt.Streams {
 		need += s.Size
+	}
+	if resume != nil {
+		for _, t := range resume.Tracks {
+			need -= t.Stored // already on the disk
+		}
+		need = max(need, 0)
 	}
 	if need == 0 {
 		return nil
@@ -415,9 +610,10 @@ func chunkFor(s platform.Stream) int64 {
 	return min(max(s.Bitrate*mediaSeconds/8, 512<<10), transfer.DefaultChunk)
 }
 
-// download fetches the option's streams side by side into work. It
-// returns the files, the bytes received and the count of URL renewals.
-func (e *Engine) download(ctx context.Context, job Job, work string, rep *reporter) ([]string, int64, int, error) {
+// download fetches the option's streams side by side into work, going on
+// from resume where it is given and still holds. It returns the files,
+// the bytes received and the count of URL renewals.
+func (e *Engine) download(ctx context.Context, job Job, work string, resume *Checkpoint, cp *checkpoints, rep *reporter) ([]string, int64, int, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	streams := job.Option.Streams
@@ -429,18 +625,32 @@ func (e *Engine) download(ctx context.Context, job Job, work string, rep *report
 		}
 		total += s.Size
 	}
-	rep.stage(StageDownloading, 0, total)
+	tracks, err := resumeTracks(job, work, resume)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	cp.set(func(c *Checkpoint) { c.OptionID, c.Tracks = job.Option.ID, tracks })
+	var done int64
+	for _, t := range tracks {
+		done += t.Stored
+	}
+	rep.stage(StageDownloading, done, total)
 	// Before any media moves, every stream must be served to its end. A
 	// refused URL is renewed once (it may have expired); a stream refused
 	// again stops the job here, with nothing downloaded, and no other
 	// route is tried (PRD 6.1). The check's validators bind the transfer to
-	// the representation checked.
+	// the representation checked; going on, they must be those the stored
+	// bytes were checked against (PRD 8.2.3).
 	streams = append([]platform.Stream(nil), streams...)
 	validators := make([]transfer.Validators, len(streams))
 	refreshes := 0
 	for i, s := range streams {
 		if s.Fetcher == ytdlp.Route {
 			continue // yt-dlp transfers it and checks it itself
+		}
+		if tracks[i].Stored == s.Size && s.Size > 0 {
+			validators[i] = transfer.Validators{ETag: tracks[i].ETag, LastModified: tracks[i].LastModified}
+			continue // complete already
 		}
 		src := transfer.Source{URL: s.URL, Header: s.Header, Size: s.Size, Identity: s.Identity}
 		v, err := e.Downloader.Check(ctx, src)
@@ -464,19 +674,22 @@ func (e *Engine) download(ctx context.Context, job Job, work string, rep *report
 		if err != nil {
 			return nil, 0, refreshes, err
 		}
+		if t := tracks[i]; t.Stored > 0 && (t.ETag != v.ETag || t.LastModified != v.LastModified) {
+			return nil, 0, refreshes, apperr.New(apperr.RestartNeeded, "the source changed since its bytes were saved")
+		}
 		validators[i] = v
 	}
 	var mu sync.Mutex
-	var done int64
 	paths := make([]string, len(streams))
 	errs := make([]error, len(streams))
 	var wg sync.WaitGroup
 	for i, s := range streams {
-		paths[i] = filepath.Join(work, fmt.Sprintf("src%d.%s", i, s.Container))
+		paths[i] = filepath.Join(work, tracks[i].File)
 		wg.Add(1)
 		if s.Fetcher == ytdlp.Route {
 			go func() {
 				defer wg.Done()
+				os.Remove(paths[i]) // yt-dlp's transfers start over
 				errs[i] = e.fetchWithYtDlp(ctx, job.Media, s, paths[i], func(k int64) {
 					mu.Lock()
 					done += k
@@ -492,14 +705,38 @@ func (e *Engine) download(ctx context.Context, job Job, work string, rep *report
 		}
 		go func() {
 			defer wg.Done()
-			f, err := os.OpenFile(paths[i], os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o644)
+			start := tracks[i].Stored
+			flag := os.O_RDWR | os.O_CREATE | os.O_EXCL
+			if start > 0 {
+				flag = os.O_RDWR
+			} else {
+				os.Remove(paths[i]) // nothing of it was confirmed
+			}
+			f, err := os.OpenFile(paths[i], flag, 0o644)
 			if err != nil {
-				errs[i] = apperr.Wrap(apperr.FolderDenied, err, "creating a download file")
+				errs[i] = apperr.Wrap(apperr.FolderDenied, err, "opening a download file")
 				cancel()
 				return
 			}
 			defer f.Close()
-			src := transfer.Source{URL: s.URL, Header: s.Header, Size: s.Size, Identity: s.Identity, Chunk: chunkFor(s), Validators: validators[i]}
+			if start > 0 {
+				// Bytes past the resume point were never confirmed on disk.
+				if err := f.Truncate(start); err != nil {
+					errs[i] = apperr.Wrap(apperr.FolderDenied, err, "trimming a download file")
+					cancel()
+					return
+				}
+			}
+			chunk := chunkFor(s)
+			if e.MaxChunk > 0 {
+				chunk = min(chunk, e.MaxChunk)
+			}
+			src := transfer.Source{URL: s.URL, Header: s.Header, Size: s.Size, Identity: s.Identity, Chunk: chunk, Validators: validators[i],
+				Saved: func(stored int64, v transfer.Validators) {
+					cp.set(func(c *Checkpoint) {
+						c.Tracks[i].Stored, c.Tracks[i].ETag, c.Tracks[i].LastModified = stored, v.ETag, v.LastModified
+					})
+				}}
 			refresh := e.refresher(job.Media, s)
 			counted := func(ctx context.Context) (transfer.Source, error) {
 				mu.Lock()
@@ -507,7 +744,7 @@ func (e *Engine) download(ctx context.Context, job Job, work string, rep *report
 				mu.Unlock()
 				return refresh(ctx)
 			}
-			n, err := e.Downloader.Fetch(ctx, src, f, 0, func(k int64) {
+			n, err := e.Downloader.Fetch(ctx, src, f, start, func(k int64) {
 				mu.Lock()
 				done += k
 				d := done
@@ -529,6 +766,41 @@ func (e *Engine) download(ctx context.Context, job Job, work string, rep *report
 	}
 	rep.flush(StageDownloading, done, total)
 	return paths, done, refreshes, nil
+}
+
+// resumeTracks returns the job's tracks, with the bytes already stored
+// where resume holds them for the same representation: the same option,
+// each stream of the same identity and size, and a local file at least
+// as long as its resume point. Anything else stops the job with
+// restart_needed, the saved bytes left for the user's decision
+// (PRD 8.2.2, 8.2.4).
+func resumeTracks(job Job, work string, resume *Checkpoint) ([]Track, error) {
+	streams := job.Option.Streams
+	tracks := make([]Track, len(streams))
+	for i, s := range streams {
+		tracks[i] = Track{File: fmt.Sprintf("src%d.%s", i, s.Container), Identity: s.Identity, Size: s.Size}
+	}
+	if resume == nil {
+		return tracks, nil
+	}
+	if resume.OptionID != job.Option.ID || len(resume.Tracks) != len(streams) {
+		return nil, apperr.New(apperr.RestartNeeded, "the format to go on with is no longer offered")
+	}
+	for i, s := range streams {
+		r := resume.Tracks[i]
+		if r.File != tracks[i].File || r.Identity != s.Identity || r.Size != s.Size {
+			return nil, apperr.New(apperr.RestartNeeded, "the source changed since its bytes were saved")
+		}
+		if s.Fetcher == ytdlp.Route || r.Stored <= 0 {
+			continue
+		}
+		st, err := os.Stat(filepath.Join(work, r.File))
+		if err != nil || st.Size() < r.Stored || (s.Size > 0 && r.Stored > s.Size) {
+			return nil, apperr.New(apperr.RestartNeeded, "the saved bytes are incomplete")
+		}
+		tracks[i] = r
+	}
+	return tracks, nil
 }
 
 // firstError prefers a real failure over the cancellation it caused.

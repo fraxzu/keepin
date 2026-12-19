@@ -44,6 +44,11 @@ type Source struct {
 	// every response must carry the same ones; empty, the first response's
 	// are taken (RFC 9110 sections 8.8 and 14).
 	Validators
+	// Saved, when set, is called after each range is written and synced
+	// to disk, with the bytes now stored and the validators they were
+	// checked against: a resume point that never runs ahead of the data
+	// (PRD 8.2.1).
+	Saved func(stored int64, v Validators)
 }
 
 // Validators identify one representation of a resource, as its server
@@ -170,6 +175,12 @@ func (d *Downloader) Fetch(ctx context.Context, src Source, dst *os.File, start 
 				first = false
 			}
 			if err == nil {
+				if src.Saved != nil && n > 0 {
+					if serr := dst.Sync(); serr != nil {
+						return off, writeError(serr)
+					}
+					src.Saved(off, src.Validators)
+				}
 				break
 			}
 			if ctx.Err() != nil {
@@ -190,7 +201,7 @@ func (d *Downloader) Fetch(ctx context.Context, src Source, dst *os.File, start 
 					return off, apperr.New(apperr.RestartNeeded, "the refreshed source is another version")
 				}
 				// The renewed URL must serve the same representation.
-				next.Chunk, next.Validators = src.Chunk, src.Validators
+				next.Chunk, next.Validators, next.Saved = src.Chunk, src.Validators, src.Saved
 				src = next
 				attempt = -1
 				continue

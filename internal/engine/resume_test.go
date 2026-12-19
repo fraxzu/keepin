@@ -1,0 +1,318 @@
+package engine
+
+import (
+	"context"
+	"crypto/sha256"
+	"os"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"keepin.my.id/desktop/internal/apperr"
+	"keepin.my.id/desktop/internal/planner"
+)
+
+// Phase 4: a job stopped to go on later keeps what it saved, and goes on
+// only with the same representation (PRD 8.2, 14.1 U15, U16).
+
+type saves struct {
+	mu   sync.Mutex
+	last Checkpoint
+	all  []Checkpoint
+}
+
+func (s *saves) add(cp Checkpoint) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.last = cp
+	s.all = append(s.all, cp)
+}
+
+func (s *saves) get() Checkpoint {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.last
+}
+
+func lookupJob(t *testing.T, e *Engine, dir, key string) Job {
+	t.Helper()
+	e.MaxChunk = 4096 // several ranges per track
+	e.Now = func() time.Time { return time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC) }
+	lk, err := e.Lookup(context.Background(), "https://youtu.be/"+videoID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opt, err := planner.Choose(lk.Options, planner.Auto)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Job{Media: lk.Media, Option: opt, Dir: dir, Key: key}
+}
+
+func fileHash(t *testing.T, p string) [32]byte {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sha256.Sum256(b)
+}
+
+// stopAfter runs job until part of a track is saved, then stops it to go
+// on later, and returns the last resume point.
+func stopAfter(t *testing.T, e *Engine, job Job) Checkpoint {
+	t.Helper()
+	var sv saves
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	// Stopped at the first range saved of a track not yet complete, so
+	// that at least one track stops part way.
+	job.Saved = func(cp Checkpoint) {
+		sv.add(cp)
+		for _, tr := range cp.Tracks {
+			if tr.Stored > 0 && tr.Stored < tr.Size {
+				cancel(ErrStopped)
+			}
+		}
+	}
+	_, err := e.Run(ctx, job, nil)
+	if err == nil {
+		t.Fatal("the run was not stopped")
+	}
+	cp := sv.get()
+	stored := int64(0)
+	for _, tr := range cp.Tracks {
+		stored += tr.Stored
+	}
+	if stored == 0 {
+		t.Fatalf("nothing saved before the stop: %+v", cp)
+	}
+	return cp
+}
+
+func TestStoppedRunGoesOnToTheSameFile(t *testing.T) {
+	f := newFake(t)
+	e := newEngine(f)
+	// The reference: one run from start to end.
+	whole, err := e.Run(context.Background(), lookupJob(t, e, t.TempDir(), "aa01"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fileHash(t, whole.Path)
+
+	dir := t.TempDir()
+	cp := stopAfter(t, e, lookupJob(t, e, dir, "aa02"))
+	work := WorkDir(dir, "aa02")
+	for _, tr := range cp.Tracks {
+		st, err := os.Stat(filepath.Join(work, tr.File))
+		if err != nil || st.Size() < tr.Stored {
+			t.Fatalf("resume point ahead of the data: %+v, %v", tr, err)
+		}
+	}
+	before := f.ranged.Load()
+	job := lookupJob(t, e, dir, "aa02") // Keepin restarted: the link is read again
+	job.Resume = &cp
+	res, err := e.Run(context.Background(), job, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored, size int64
+	for _, tr := range cp.Tracks {
+		stored += tr.Stored
+		size += tr.Size
+	}
+	if got := f.ranged.Load() - before; got > size-stored {
+		t.Errorf("going on downloaded %d bytes; %d were left", got, size-stored)
+	}
+	if fileHash(t, res.Path) != want {
+		t.Error("the resumed result differs from the whole one")
+	}
+	if _, err := os.Stat(work); err == nil {
+		t.Error("the job folder stayed after the job ended")
+	}
+}
+
+func TestGoingOnNeedsTheSameRepresentation(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(f *fakeYouTube, work string, cp *Checkpoint)
+	}{
+		{"another version", func(f *fakeYouTube, _ string, _ *Checkpoint) { f.version = "9" }},
+		{"another etag", func(f *fakeYouTube, _ string, _ *Checkpoint) { f.etag.Store(`"b"`) }},
+		{"a shorter local file", func(f *fakeYouTube, work string, cp *Checkpoint) {
+			for _, tr := range cp.Tracks {
+				if tr.Stored > 0 {
+					os.Truncate(filepath.Join(work, tr.File), tr.Stored-1)
+				}
+			}
+		}},
+		{"another format", func(f *fakeYouTube, _ string, cp *Checkpoint) { cp.OptionID = "a-m4a" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake(t)
+			f.etag.Store(`"a"`)
+			e := newEngine(f)
+			dir := t.TempDir()
+			cp := stopAfter(t, e, lookupJob(t, e, dir, "bb01"))
+			work := WorkDir(dir, "bb01")
+			tc.change(f, work, &cp)
+			job := lookupJob(t, e, dir, "bb01")
+			job.Resume = &cp
+			before := f.ranged.Load()
+			_, err := e.Run(context.Background(), job, nil)
+			if apperr.CodeOf(err) != apperr.RestartNeeded {
+				t.Fatalf("err = %v, want restart_needed", err)
+			}
+			if f.ranged.Load() != before {
+				t.Error("bytes were added to a source that changed")
+			}
+			if _, err := os.Stat(work); err != nil {
+				t.Error("the saved bytes went before the user decided (PRD 8.2.4)")
+			}
+		})
+	}
+}
+
+func TestCancelRemovesWhatWasSaved(t *testing.T) {
+	f := newFake(t)
+	e := newEngine(f)
+	dir := t.TempDir()
+	job := lookupJob(t, e, dir, "cc01")
+	ctx, cancel := context.WithCancel(context.Background())
+	_, err := e.Run(ctx, job, func(p Progress) {
+		if p.Stage == StageDownloading && p.Done > 0 {
+			cancel()
+		}
+	})
+	if apperr.CodeOf(err) != apperr.Canceled {
+		t.Fatalf("err = %v", err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Fatalf("a canceled job left %v", entries)
+	}
+}
+
+// Cut off while joining: the complete tracks are joined again, none is
+// downloaded again (PRD 8.2.5).
+func TestCompleteTracksAreNotDownloadedAgain(t *testing.T) {
+	f := newFake(t)
+	e := newEngine(f)
+	dir := t.TempDir()
+	var sv saves
+	job := lookupJob(t, e, dir, "dd01")
+	job.Saved = sv.add
+	ctx, cancel := context.WithCancelCause(context.Background())
+	_, err := e.Run(ctx, job, func(p Progress) {
+		if p.Stage == StageMuxing {
+			cancel(ErrStopped)
+		}
+	})
+	if err == nil {
+		// A fast join can finish before the stop is seen.
+		t.Skip("the join ended before it could be stopped")
+	}
+	cp := sv.get()
+	before := f.ranged.Load()
+	job = lookupJob(t, e, dir, "dd01")
+	job.Resume = &cp
+	if _, err := e.Run(context.Background(), job, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.ranged.Load() - before; got != 0 {
+		t.Errorf("%d media bytes downloaded again", got)
+	}
+}
+
+// The name is claimed and saved before the result moves into it, so a
+// run cut off there is settled once (PRD 10.2, 14.1 U16).
+func TestFinalizingSavesTheClaimFirst(t *testing.T) {
+	f := newFake(t)
+	e := newEngine(f)
+	dir := t.TempDir()
+	var sv saves
+	job := lookupJob(t, e, dir, "ee01")
+	job.Saved = sv.add
+	res, err := e.Run(context.Background(), job, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var claim *Checkpoint
+	for i := range sv.all {
+		if sv.all[i].Final != "" {
+			claim = &sv.all[i]
+			break
+		}
+	}
+	if claim == nil || claim.Final != res.Path || claim.Out == "" || claim.Size != res.Size {
+		t.Fatalf("claim = %+v, result %s", claim, res.Path)
+	}
+}
+
+func TestSettleMakesOneResult(t *testing.T) {
+	setup := func(t *testing.T) (*Engine, string, Checkpoint) {
+		f := newFake(t)
+		e := newEngine(f)
+		dir := t.TempDir()
+		work := WorkDir(dir, "ff01")
+		os.MkdirAll(work, 0o755)
+		os.WriteFile(filepath.Join(work, "out.mp4"), []byte("verified result"), 0o644)
+		final := filepath.Join(dir, "Klip.mp4")
+		return e, dir, Checkpoint{Out: "out.mp4", Final: final, Size: int64(len("verified result"))}
+	}
+	results := func(dir string) []string {
+		var names []string
+		entries, _ := os.ReadDir(dir)
+		for _, x := range entries {
+			names = append(names, x.Name())
+		}
+		return names
+	}
+	t.Run("claimed, not moved", func(t *testing.T) {
+		e, dir, cp := setup(t)
+		os.WriteFile(cp.Final, nil, 0o644)
+		res, err := e.Settle(dir, "ff01", cp)
+		if err != nil || res.Path != cp.Final || res.Size != cp.Size {
+			t.Fatalf("%+v %v", res, err)
+		}
+		if got := results(dir); len(got) != 1 {
+			t.Errorf("files = %v", got)
+		}
+	})
+	t.Run("moved", func(t *testing.T) {
+		e, dir, cp := setup(t)
+		os.Rename(filepath.Join(WorkDir(dir, "ff01"), "out.mp4"), cp.Final)
+		res, err := e.Settle(dir, "ff01", cp)
+		if err != nil || res.Path != cp.Final {
+			t.Fatalf("%+v %v", res, err)
+		}
+		if got := results(dir); len(got) != 1 {
+			t.Errorf("files = %v", got)
+		}
+	})
+	t.Run("claim removed", func(t *testing.T) {
+		e, dir, cp := setup(t)
+		res, err := e.Settle(dir, "ff01", cp)
+		if err != nil || res.Path != cp.Final {
+			t.Fatalf("%+v %v", res, err)
+		}
+	})
+	t.Run("gone", func(t *testing.T) {
+		e, dir, cp := setup(t)
+		os.RemoveAll(WorkDir(dir, "ff01"))
+		if _, err := e.Settle(dir, "ff01", cp); apperr.CodeOf(err) != apperr.RestartNeeded {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("outside its folder", func(t *testing.T) {
+		e, dir, cp := setup(t)
+		cp.Final = filepath.Join(t.TempDir(), "elsewhere.mp4")
+		if _, err := e.Settle(dir, "ff01", cp); apperr.CodeOf(err) != apperr.RestartNeeded {
+			t.Fatalf("err = %v", err)
+		}
+		cp.Final, cp.Out = filepath.Join(dir, "Klip.mp4"), "../x"
+		if _, err := e.Settle(dir, "ff01", cp); apperr.CodeOf(err) != apperr.RestartNeeded {
+			t.Fatalf("err = %v", err)
+		}
+	})
+}
