@@ -503,9 +503,7 @@ func TestCancelInstall(t *testing.T) {
 }
 
 func TestStalledDownloadEnds(t *testing.T) {
-	old := stallTimeout
-	stallTimeout = 200 * time.Millisecond
-	defer func() { stallTimeout = old }()
+	defer setStall(200 * time.Millisecond)()
 	e := newEnv(t)
 	rel := e.pub.exeRelease("1", []byte("tool 1 body"))
 	e.pub.serve = func(w http.ResponseWriter, r *http.Request) bool {

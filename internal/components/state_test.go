@@ -314,9 +314,7 @@ func TestFailedRemovalAfterTheRunShows(t *testing.T) {
 // ends as offline, leaves staging empty and keeps the old version; Batal
 // during it ends without an error.
 func TestStalledMetadataKeepsTheOldVersion(t *testing.T) {
-	old := stallTimeout
-	stallTimeout = 200 * time.Millisecond
-	defer func() { stallTimeout = old }()
+	defer setStall(200 * time.Millisecond)()
 	for _, path := range []string{"/v2/SUMS", "/v2/SUMS.sig"} {
 		for _, cancel := range []bool{false, true} {
 			t.Run(path+map[bool]string{false: " stall", true: " cancel"}[cancel], func(t *testing.T) {

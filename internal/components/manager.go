@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"keepin.my.id/desktop/internal/apperr"
@@ -1001,8 +1002,9 @@ func (m *Manager) get(ctx context.Context, u string, limit int64) ([]byte, error
 // releases it.
 func watchdog(parent context.Context) (ctx context.Context, kick, stop func()) {
 	ctx, cancel := context.WithCancelCause(parent)
-	t := time.AfterFunc(stallTimeout, func() { cancel(errStalled) })
-	return ctx, func() { t.Reset(stallTimeout) }, func() { t.Stop(); cancel(nil) }
+	limit := time.Duration(stallTimeout.Load())
+	t := time.AfterFunc(limit, func() { cancel(errStalled) })
+	return ctx, func() { t.Reset(limit) }, func() { t.Stop(); cancel(nil) }
 }
 
 func (m *Manager) fetch(ctx context.Context, u string) (*http.Response, error) {
@@ -1109,8 +1111,17 @@ func (m *Manager) progress(name Name, it *item, done int64) {
 }
 
 // stallTimeout ends a download (package, checksum list or signature) that
-// receives nothing this long.
-var stallTimeout = 60 * time.Second
+// receives nothing this long, in nanoseconds. Atomic: tests shorten it
+// while transactions of earlier tests may still read it.
+var stallTimeout atomic.Int64
+
+func init() { stallTimeout.Store(int64(60 * time.Second)) }
+
+// setStall shortens the stall limit for a test and returns its undo.
+func setStall(d time.Duration) (undo func()) {
+	old := stallTimeout.Swap(int64(d))
+	return func() { stallTimeout.Store(old) }
+}
 
 var errStalled = errors.New("components: the download stalled")
 
