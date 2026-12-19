@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"keepin.my.id/desktop/internal/apperr"
@@ -247,9 +248,25 @@ func (m *Manager) removeVersion(name Name, version string) {
 	os.RemoveAll(m.abs(versionDir(name, version))) // what Windows keeps open goes at the next start
 }
 
-// sweep removes staging leftovers and version folders not in use.
+// sweep removes staging leftovers and version folders not in use. A
+// partial download of an approved release stays, to go on from.
 func (m *Manager) sweep() {
-	os.RemoveAll(filepath.Join(m.cfg.Dir, "staging"))
+	staging := filepath.Join(m.cfg.Dir, "staging")
+	keep := map[string]bool{}
+	for name, it := range m.items {
+		// Kept only to go on with: consent given, the release not yet in.
+		if d, pub := m.decision(name); d != Granted || pub != it.rel.Publisher || it.inst.Is(it.rel) {
+			continue
+		}
+		p := filepath.Base(m.partPath(it.rel))
+		keep[p], keep[p+".json"] = true, true
+	}
+	entries, _ := os.ReadDir(staging)
+	for _, e := range entries {
+		if !keep[e.Name()] || e.IsDir() {
+			os.RemoveAll(filepath.Join(staging, e.Name()))
+		}
+	}
 	for name, it := range m.items {
 		entries, _ := os.ReadDir(m.abs("bin/" + string(name)))
 		for _, e := range entries {
@@ -541,8 +558,17 @@ func (m *Manager) Later(name Name) error {
 	if err := m.setDecision(name, Later, it.rel.Publisher); err != nil {
 		return err
 	}
+	m.dropPartial(it.rel) // no consent: nothing of it is kept
 	m.notify(name)
 	return nil
+}
+
+// decision is the user's decision about name and its publisher.
+func (m *Manager) decision(name Name) (Decision, string) {
+	if m.cfg.Decisions == nil {
+		return Undecided, ""
+	}
+	return m.cfg.Decisions.Decision(name)
 }
 
 func (m *Manager) setDecision(name Name, d Decision, publisher string) error {
@@ -626,6 +652,7 @@ func (m *Manager) Remove(name Name) error {
 	if err := m.setDecision(name, Undecided, pub); err != nil {
 		return err
 	}
+	m.dropPartial(it.rel)
 	m.mu.Lock()
 	it.removeErr = nil
 	if it.users > 0 {
@@ -826,11 +853,17 @@ func (m *Manager) install(ctx context.Context, rel Release, it *item) error {
 		return apperr.New(apperr.ToolIntegrity, "the publisher's checksum differs from the approved one")
 	}
 
-	// 2. The package, to its exact size, hashed on the way.
-	pkg := filepath.Join(stage, rel.Asset)
-	if err := m.download(ctx, rel, it, pkg); err != nil {
+	// 2. The package, to its exact size, going on from a download a cut
+	// connection left; then its whole SHA-256. A partial download stays
+	// only for a cut connection; anything else, Batal included, removes it.
+	pkg := m.partPath(rel)
+	if err := m.download(ctx, rel, it); err != nil {
+		if !keepsPartial(err) || ctx.Err() != nil {
+			m.dropPartial(rel)
+		}
 		return err
 	}
+	defer m.dropPartial(rel) // used: verified and kept below, or refused
 	got, n, err := hashFile(pkg)
 	if err != nil {
 		return apperr.Wrap(apperr.ToolIntegrity, err, "reading the package")
@@ -1001,14 +1034,41 @@ func (m *Manager) get(ctx context.Context, u string, limit int64) ([]byte, error
 // releases it.
 func watchdog(parent context.Context) (ctx context.Context, kick, stop func()) {
 	ctx, cancel := context.WithCancelCause(parent)
-	t := time.AfterFunc(stallTimeout, func() { cancel(errStalled) })
-	return ctx, func() { t.Reset(stallTimeout) }, func() { t.Stop(); cancel(nil) }
+	limit := time.Duration(stallTimeout.Load())
+	t := time.AfterFunc(limit, func() { cancel(errStalled) })
+	return ctx, func() { t.Reset(limit) }, func() { t.Stop(); cancel(nil) }
 }
 
 func (m *Manager) fetch(ctx context.Context, u string) (*http.Response, error) {
+	res, err := m.request(ctx, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	if res.StatusCode != http.StatusOK {
+		res.Body.Close()
+		return nil, statusErr(u, res.StatusCode)
+	}
+	return res, nil
+}
+
+// statusErr is the failure of an answer other than the one expected.
+func statusErr(u string, code int) error {
+	if code == http.StatusNotFound {
+		// A missing checksum list or package: never install without it.
+		return apperr.New(apperr.ToolIntegrity, "the publisher no longer serves %s", baseOf(u))
+	}
+	return apperr.New(apperr.Offline, "the publisher answered %d", code)
+}
+
+// request sends a GET with header over HTTPS only, and returns the
+// answer whatever its status.
+func (m *Manager) request(ctx context.Context, u string, header http.Header) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
+	}
+	for k, v := range header {
+		req.Header[k] = v
 	}
 	req.Header.Set("User-Agent", "Keepin-Desktop")
 	client := *m.cfg.HTTP
@@ -1029,14 +1089,6 @@ func (m *Manager) fetch(ctx context.Context, u string) (*http.Response, error) {
 		}
 		return nil, netErr(ctx, err)
 	}
-	if res.StatusCode != http.StatusOK {
-		res.Body.Close()
-		if res.StatusCode == http.StatusNotFound {
-			// A missing checksum list or package: never install without it.
-			return nil, apperr.New(apperr.ToolIntegrity, "the publisher no longer serves %s", baseOf(u))
-		}
-		return nil, apperr.New(apperr.Offline, "the publisher answered %d", res.StatusCode)
-	}
 	return res, nil
 }
 
@@ -1049,29 +1101,191 @@ func netErr(ctx context.Context, err error) error {
 	return apperr.Wrap(apperr.Offline, err, "downloading the component")
 }
 
-// download writes the package to dst, at most its approved size, with
-// throttled progress.
-func (m *Manager) download(ctx context.Context, rel Release, it *item, dst string) error {
+// partial is a package download kept across transactions, so that a cut
+// connection goes on where it stopped (owner's decision for Phase 4): the
+// release it belongs to, the server's validators of what was stored, and
+// how many bytes are confirmed on disk. It goes on only for the same
+// release and representation; the whole SHA-256 is checked in the end.
+type partial struct {
+	SchemaVersion int    `json:"schemaVersion"`
+	Asset         string `json:"asset"`
+	URL           string `json:"url"`
+	Size          int64  `json:"size"`
+	SHA256        string `json:"sha256"`
+	ETag          string `json:"etag,omitempty"`
+	LastModified  string `json:"lastModified,omitempty"`
+	Stored        int64  `json:"stored"`
+}
+
+// partPath is where rel's package downloads, beside its record.
+func (m *Manager) partPath(rel Release) string {
+	return filepath.Join(m.cfg.Dir, "staging", string(rel.Name)+"-"+rel.Version+".part")
+}
+
+func (m *Manager) dropPartial(rel Release) {
+	p := m.partPath(rel)
+	os.Remove(p)
+	os.Remove(p + ".json")
+}
+
+// readPartial returns the partial download of rel to go on with, or nil
+// (and none left) when there is none or it does not belong to rel.
+func (m *Manager) readPartial(rel Release) *partial {
+	p := m.partPath(rel)
+	raw, err := os.ReadFile(p + ".json")
+	if err != nil {
+		os.Remove(p)
+		return nil
+	}
+	var pt partial
+	st, serr := os.Stat(p)
+	if json.Unmarshal(raw, &pt) != nil || pt.SchemaVersion != 1 || pt.Asset != rel.Asset || pt.URL != rel.URL ||
+		pt.Size != rel.Size || pt.SHA256 != rel.SHA256 || pt.Stored < 0 || pt.Stored > rel.Size ||
+		serr != nil || st.Size() < pt.Stored {
+		m.dropPartial(rel)
+		return nil
+	}
+	return &pt
+}
+
+func (m *Manager) savePartial(rel Release, pt *partial) error {
+	b, err := json.Marshal(pt)
+	if err != nil {
+		return err
+	}
+	return fsutil.WriteAtomic(m.partPath(rel)+".json", b, m.cfg.Replace)
+}
+
+// keepsPartial reports a download failure worth going on from later: the
+// connection, not the package or the user.
+func keepsPartial(err error) bool {
+	return apperr.CodeOf(err) == apperr.Offline || apperr.CodeOf(err) == apperr.DiskFull
+}
+
+// download writes rel's package to its partial file, at most its approved
+// size, with throttled progress. A partial download of the same release
+// goes on with a range request bound to the stored bytes' validators
+// (RFC 9110 sections 13.1.5 and 14): only a 206 at exactly the stored
+// position, of the approved total and the same validators, is appended. A
+// 200 is the whole package again and starts the file over; anything else
+// starts over from nothing, once.
+func (m *Manager) download(ctx context.Context, rel Release, it *item) error {
+	pt := m.readPartial(rel)
+	if pt == nil {
+		pt = &partial{SchemaVersion: 1, Asset: rel.Asset, URL: rel.URL, Size: rel.Size, SHA256: rel.SHA256}
+	}
+	err := m.downloadFrom(ctx, rel, it, pt)
+	if errors.Is(err, errRestart) {
+		m.dropPartial(rel)
+		pt = &partial{SchemaVersion: 1, Asset: rel.Asset, URL: rel.URL, Size: rel.Size, SHA256: rel.SHA256}
+		err = m.downloadFrom(ctx, rel, it, pt)
+	}
+	if errors.Is(err, errRestart) {
+		err = apperr.New(apperr.Offline, "the publisher did not serve the package as asked")
+	}
+	return err
+}
+
+// errRestart asks for the download to start over from nothing.
+var errRestart = errors.New("components: the partial download cannot go on")
+
+func (m *Manager) downloadFrom(ctx context.Context, rel Release, it *item, pt *partial) error {
 	// A transfer that stalls ends as offline rather than hanging.
 	ctx, kick, stop := watchdog(ctx)
 	defer stop()
-	res, err := m.fetch(ctx, rel.URL)
+	start := pt.Stored
+	if start == rel.Size {
+		// All of it is on disk already: the whole SHA-256 decides.
+		m.progress(rel.Name, it, start)
+		return nil
+	}
+	// Going on needs a validator that names the stored bytes'
+	// representation: a strong entity tag, or a date where the server
+	// gave no entity tag at all (RFC 9110 13.1.5). Without one, the bytes
+	// cannot be told to belong together, and the download starts over.
+	validator := ""
+	switch {
+	case pt.ETag != "" && !strings.HasPrefix(pt.ETag, "W/"):
+		validator = pt.ETag
+	case pt.ETag == "" && pt.LastModified != "":
+		validator = pt.LastModified
+	}
+	if validator == "" {
+		start = 0
+	}
+	var header http.Header
+	if start > 0 {
+		header = http.Header{"Range": {fmt.Sprintf("bytes=%d-", start)}, "If-Range": {validator}}
+	}
+	res, err := m.request(ctx, rel.URL, header)
 	if err != nil {
 		return stalled(ctx, err)
 	}
 	defer res.Body.Close()
-	f, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	etag, lm := res.Header.Get("ETag"), res.Header.Get("Last-Modified")
+	switch {
+	case start > 0 && res.StatusCode == http.StatusPartialContent:
+		first, last, total, ok := contentRange(res.Header.Get("Content-Range"))
+		switch {
+		case !ok || first != start || last != rel.Size-1 || total != rel.Size:
+			return errRestart
+		case res.ContentLength >= 0 && res.ContentLength != rel.Size-start:
+			return errRestart
+		case pt.ETag != "" && etag != pt.ETag, pt.LastModified != "" && lm != pt.LastModified:
+			return errRestart // another representation
+		}
+	case res.StatusCode == http.StatusOK:
+		if res.ContentLength >= 0 && res.ContentLength != rel.Size {
+			// Another package than approved: refused at once (PRD 9.2.4).
+			m.dropPartial(rel)
+			return apperr.New(apperr.ToolIntegrity, "the publisher serves %d bytes, %d approved", res.ContentLength, rel.Size)
+		}
+		start = 0 // the whole package: from its first byte
+	case res.StatusCode == http.StatusRequestedRangeNotSatisfiable || res.StatusCode == http.StatusPartialContent:
+		return errRestart
+	default:
+		return statusErr(rel.URL, res.StatusCode)
+	}
+	flag := os.O_RDWR | os.O_CREATE
+	if start == 0 {
+		flag |= os.O_TRUNC
+	}
+	f, err := os.OpenFile(m.partPath(rel), flag, 0o644)
 	if err != nil {
 		return apperr.Wrap(apperr.FolderDenied, err, "creating the download")
 	}
 	defer f.Close()
+	if err := f.Truncate(start); err != nil {
+		return apperr.Wrap(apperr.FolderDenied, err, "trimming the download")
+	}
+	if _, err := f.Seek(start, io.SeekStart); err != nil {
+		return apperr.Wrap(apperr.FolderDenied, err, "seeking the download")
+	}
+	pt.Stored, pt.ETag, pt.LastModified = start, etag, lm
+	if err := m.savePartial(rel, pt); err != nil {
+		return apperr.Wrap(apperr.StateWriteFailed, err, "recording the download")
+	}
+	// What was written is confirmed on disk before the record counts it:
+	// the record never runs ahead of the data.
+	confirm := func(done int64) error {
+		if err := f.Sync(); err != nil {
+			return apperr.Wrap(apperr.DiskFull, err, "writing the download")
+		}
+		pt.Stored = done
+		if err := m.savePartial(rel, pt); err != nil {
+			return apperr.Wrap(apperr.StateWriteFailed, err, "recording the download")
+		}
+		return nil
+	}
 	buf := make([]byte, 256<<10)
-	var done int64
+	done, mark := start, start
+	m.progress(rel.Name, it, done)
 	for {
 		n, rerr := res.Body.Read(buf)
 		kick()
 		if n > 0 {
 			if done+int64(n) > rel.Size {
+				m.dropPartial(rel)
 				return apperr.New(apperr.ToolIntegrity, "the package is larger than approved")
 			}
 			if _, err := f.Write(buf[:n]); err != nil {
@@ -1079,19 +1293,40 @@ func (m *Manager) download(ctx context.Context, rel Release, it *item, dst strin
 			}
 			done += int64(n)
 			m.progress(rel.Name, it, done)
+			if done-mark >= 4<<20 {
+				if err := confirm(done); err != nil {
+					return err
+				}
+				mark = done
+			}
 		}
 		if rerr == io.EOF {
 			break
 		}
 		if rerr != nil {
-			return stalled(ctx, netErr(ctx, rerr))
+			err := stalled(ctx, netErr(ctx, rerr))
+			if keepsPartial(err) {
+				confirm(done) // what came stays for the next try
+			}
+			return err
 		}
 	}
 	if done != rel.Size {
-		return apperr.New(apperr.ToolIntegrity, "the package ended early (%d of %d bytes)", done, rel.Size)
+		confirm(done)
+		return apperr.New(apperr.Offline, "the package ended early (%d of %d bytes)", done, rel.Size)
 	}
 	m.progress(rel.Name, it, done)
-	return f.Sync()
+	return confirm(done)
+}
+
+// contentRange reads "bytes first-last/total".
+func contentRange(v string) (first, last, total int64, ok bool) {
+	var a, b, c int64
+	if n, err := fmt.Sscanf(v, "bytes %d-%d/%d", &a, &b, &c); err != nil || n != 3 || a < 0 || b < a || c <= b ||
+		v != fmt.Sprintf("bytes %d-%d/%d", a, b, c) { // nothing more, no other spelling
+		return 0, 0, 0, false
+	}
+	return a, b, c, true
 }
 
 func (m *Manager) progress(name Name, it *item, done int64) {
@@ -1109,8 +1344,17 @@ func (m *Manager) progress(name Name, it *item, done int64) {
 }
 
 // stallTimeout ends a download (package, checksum list or signature) that
-// receives nothing this long.
-var stallTimeout = 60 * time.Second
+// receives nothing this long, in nanoseconds. Atomic: tests shorten it
+// while transactions of earlier tests may still read it.
+var stallTimeout atomic.Int64
+
+func init() { stallTimeout.Store(int64(60 * time.Second)) }
+
+// setStall shortens the stall limit for a test and returns its undo.
+func setStall(d time.Duration) (undo func()) {
+	old := stallTimeout.Swap(int64(d))
+	return func() { stallTimeout.Store(old) }
+}
 
 var errStalled = errors.New("components: the download stalled")
 

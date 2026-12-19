@@ -32,17 +32,10 @@ type portableStorage struct{}
 
 func (portableStorage) FreeSpace(string) (uint64, error) { return 1 << 40, nil }
 func (portableStorage) HideWorkDir(string)               {}
-func (portableStorage) Publish(src, dir, base, ext string) (string, error) {
-	final, err := fsutil.Claim(dir, base, ext)
-	if err != nil {
-		return "", err
-	}
-	if err := os.Rename(src, final); err != nil {
-		os.Remove(final)
-		return "", err
-	}
-	return final, nil
+func (portableStorage) Claim(dir, base, ext string) (string, error) {
+	return fsutil.Claim(dir, base, ext)
 }
+func (portableStorage) Move(src, dst string) error { return os.Rename(src, dst) }
 
 // fakeYouTube serves the player API and range requests of synthetic
 // DASH streams, as YouTube's servers do for the visionOS client.
@@ -57,12 +50,17 @@ type fakeYouTube struct {
 	// refuse403 refuses this many audio range requests with 403.
 	refuse403 atomic.Int32
 	served    atomic.Int64 // media bytes served
+	ranged    atomic.Int64 // media bytes served in ranges, not one-byte checks
 	players   atomic.Int32
 	// noFormats answers with streams the native route cannot use.
 	noFormats bool
 	// durations overrides the approxDurationMs of an itag.
 	durations map[string]int
 	title     string
+	// version changes the sources' lastModified (their identity), etag
+	// the validator sent with media.
+	version string
+	etag    atomic.Value
 }
 
 func newFake(t *testing.T) *fakeYouTube {
@@ -131,9 +129,15 @@ func (f *fakeYouTube) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		data := f.files[itag]
 		last = min(last, int64(len(data))-1)
+		if tag, _ := f.etag.Load().(string); tag != "" {
+			w.Header().Set("ETag", tag)
+		}
 		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", first, last, len(data)))
 		w.WriteHeader(http.StatusPartialContent)
 		f.served.Add(last - first + 1)
+		if last > first {
+			f.ranged.Add(last - first + 1)
+		}
 		w.Write(data[first : last+1])
 	default:
 		w.WriteHeader(http.StatusNotFound)
@@ -156,7 +160,7 @@ func (f *fakeYouTube) answer(id string) map[string]any {
 		return map[string]any{
 			"itag": itag, "url": f.srv.URL + "/videoplayback/" + itag + "?expire=1", "mimeType": mime,
 			"width": w, "height": h, "fps": 30, "bitrate": 500000, "contentLength": fmt.Sprint(len(f.files[itag])),
-			"approxDurationMs": fmt.Sprint(f.durations[itag]), "lastModified": "1700000000" + itag,
+			"approxDurationMs": fmt.Sprint(f.durations[itag]), "lastModified": "1700000000" + itag + f.version,
 			"indexRange": map[string]any{"start": "0", "end": "10"}, "audioChannels": 2, "audioSampleRate": "44100",
 		}
 	}

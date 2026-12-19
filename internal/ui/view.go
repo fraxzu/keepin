@@ -6,9 +6,11 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"keepin.my.id/desktop/internal/apperr"
 	"keepin.my.id/desktop/internal/components"
 	"keepin.my.id/desktop/internal/i18n"
 	"keepin.my.id/desktop/internal/jobs"
+	"keepin.my.id/desktop/internal/link"
 	"keepin.my.id/desktop/internal/planner"
 	"keepin.my.id/desktop/internal/settings"
 )
@@ -73,6 +75,7 @@ func View(d Deps, onReady func(*App), onQuit func()) func() {
 				ui.Show(func() bool { return !wide.Get() }, func() { tabNav(m) })
 				ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Role(ui.RoleMain).
 					Label(func() string { return i18n.T(m.lang.Get(), "nav."+m.screen.Get()) }).Children(func() {
+					stateBanners(m)
 					ui.Show(func() bool { return m.screen.Get() == scrDownload }, func() { downloadScreen(m, root) })
 					ui.Show(func() bool { return m.screen.Get() == scrQueue }, func() { queueScreen(m) })
 					ui.Show(func() bool { return m.screen.Get() == scrHistory }, func() { historyScreen(m) })
@@ -84,14 +87,17 @@ func View(d Deps, onReady func(*App), onQuit func()) func() {
 			})
 		})
 
+		// Tetap di sini is the default, last, with the focus and Enter: the
+		// safe choice (PRD 4.4). Quitting saves the queue, so nothing is
+		// lost and it is not shown as destructive.
 		ui.AlertDialog(m.askClose, m.t("close.title"), m.t("close.body"),
-			ui.AlertButton{Label: m.now("close.stay"), OnClick: func() { m.askClose.Set(false) }},
-			ui.AlertButton{Label: m.now("close.quit"), Destructive: true, OnClick: func() {
+			ui.AlertButton{Label: m.now("close.quit"), OnClick: func() {
 				m.askClose.Set(false)
 				if onQuit != nil {
 					onQuit()
 				}
 			}},
+			ui.AlertButton{Label: m.now("close.stay"), OnClick: func() { m.askClose.Set(false) }},
 		)
 	}
 }
@@ -259,6 +265,8 @@ func jobByID(m *Model, id int) (jobs.Job, bool) {
 
 func stateKind(j jobs.Job) string {
 	switch {
+	case j.State == jobs.WaitingNetwork:
+		return kindWarning
 	case j.State == jobs.Done:
 		return kindSuccess
 	case j.State == jobs.Failed:
@@ -299,8 +307,19 @@ func jobRow(m *Model, id int, summary bool, compact func() bool) {
 		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 			jobActions(m, id, get)
 			if !summary {
+				button("ghost", nil, m.t("job.detail"), func() {
+					if m.detail.Peek() == id {
+						m.detail.Set(0)
+					} else {
+						m.detail.Set(id)
+					}
+				}).Style(smallPill).Label(m.tf("job.detail.of", func() []any { return []any{jobName(get())} })).
+					Expanded(func() bool { return m.detail.Get() == id })
 				// Off the list: a finished job, or one waiting on the user.
-				ui.Show(func() bool { st := get().State; return st.Finished() || st.Attention() }, func() {
+				ui.Show(func() bool {
+					st := get().State
+					return st.Finished() || st.Attention() || st == jobs.Paused || st == jobs.WaitingNetwork
+				}, func() {
 					button("ghost", iconClose, m.t("job.remove"), func() { m.d.Jobs.Remove(id) }).Style(smallPill, s.PaddingX(10)).
 						Label(m.tf("job.remove.of", func() []any { return []any{jobName(get())} })).Tooltip(m.t("job.remove"))
 				})
@@ -309,10 +328,48 @@ func jobRow(m *Model, id int, summary bool, compact func() bool) {
 	})
 }
 
-// jobActions are the buttons a job's state allows; Pause is hidden, as no
-// source supports it yet (PRD 8.2).
+// jobActions are the buttons a job's state allows. Jeda shows only where
+// pausing keeps what was saved; joining, converting and checking cannot be
+// paused (PRD 8.1).
 func jobActions(m *Model, id int, get func() jobs.Job) {
 	name := func() []any { return []any{jobName(get())} }
+	ui.Show(func() bool {
+		j := get()
+		switch {
+		case j.State == jobs.Downloading:
+			// A yt-dlp transfer would start over: no Jeda (PRD 8.2.4).
+			return j.Pausable && jobPausable(j)
+		case j.State == jobs.Waiting, j.State == jobs.Looking, j.State == jobs.WaitingNetwork, j.State == jobs.WaitingTool:
+			return true
+		}
+		return false
+	}, func() {
+		button("secondary", nil, m.t("job.pause"), func() { m.d.Jobs.Pause(id) }).Style(smallPill).
+			Label(m.tf("job.pause.of", name))
+	})
+	ui.Show(func() bool { return get().State == jobs.Paused }, func() {
+		button("primary", nil, m.t("job.resume"), func() { m.d.Jobs.Resume(id) }).Style(smallPill).
+			Label(m.tf("job.resume.of", name))
+	})
+	ui.Show(func() bool { return get().State == jobs.WaitingNetwork }, func() {
+		button("secondary", iconRetry, m.t("job.trynow"), func() { m.d.Jobs.Resume(id) }).Style(smallPill)
+	})
+	ui.Show(func() bool { j := get(); return j.State == jobs.NeedsAction && j.Err == apperr.RestartNeeded }, func() {
+		// The user's decision: the saved part goes only now (PRD 8.2.4).
+		button("secondary", iconRetry, m.t("job.startover"), func() { m.d.Jobs.StartOver(id) }).Style(smallPill).
+			Label(m.tf("job.startover.of", name))
+	})
+	ui.Show(func() bool {
+		j := get()
+		return (j.State == jobs.NeedsAction && j.Err == apperr.DiskFull) || (j.State == jobs.Failed && j.Err == apperr.FolderDenied)
+	}, func() {
+		button("secondary", iconFolder, m.t("job.changedir"), func() { m.changeJobDir(id) }).Style(smallPill).
+			Label(m.tf("job.changedir.of", name))
+	})
+	ui.Show(func() bool { j := get(); return j.State == jobs.NeedsAction && j.Err == apperr.DiskFull }, func() {
+		button("ghost", iconRetry, m.t("job.retry"), func() { m.d.Jobs.Resume(id) }).Style(smallPill).
+			Label(m.tf("job.retry.of", name))
+	})
 	ui.Show(func() bool { st := get().State; return st == jobs.Done && get().Path != "" }, func() {
 		button("secondary", iconFolder, m.t("job.open"), func() { m.reveal(get().Path) }).Style(smallPill).
 			Label(m.tf("job.open.of", name))
@@ -359,14 +416,116 @@ func jobActions(m *Model, id int, get func() jobs.Job) {
 	})
 }
 
-// historyScreen: kept history arrives in Phase 4 (PRD 13.1).
-func historyScreen(m *Model) {
-	ui.Column().Style(fill, s.Padding(contentPad), s.Gap(16)).Children(func() {
-		ui.Text(m.t("history.title")).Style(titleText).Role(ui.RoleHeading).Level(1)
-		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(10)).Children(func() {
-			ui.Icon(iconHistory).Style(s.Width(36), s.Height(36), s.TextColor(s.Palette.TextMuted))
-			ui.Text(m.t("history.empty")).Style(subText)
-			ui.Text(m.t("history.phase4")).Style(mutedText, s.MaxWidth(460), s.TextAlign(s.Center))
+// stateBanners are the notices above every screen: the jobs put back
+// after Keepin closed, waiting for Lanjutkan before any network use
+// (PRD 4.4), and a queue that could not be saved or read. After Astryx's
+// Banner: they stay until acted on.
+func stateBanners(m *Model) {
+	ui.Show(func() bool { return m.pending() > 0 && !m.pendingSeen.Get() }, func() {
+		ui.Column().Style(s.Width(s.Fill), s.PaddingX(contentPad), s.PaddingTop(16)).Children(func() {
+			banner(kindInfo, func() string { return i18n.F(m.lang.Get(), "pending.title", m.pending()) },
+				m.t("pending.body"), func() {
+					button("primary", nil, m.t("pending.resume"), func() {
+						m.pendingSeen.Set(true)
+						m.d.Jobs.ResumeAll()
+					}).Style(smallPill)
+					button("ghost", nil, m.t("pending.see"), func() {
+						m.pendingSeen.Set(true)
+						m.goTo(scrQueue)
+					}).Style(smallPill)
+				})
 		})
 	})
+	ui.Show(func() bool { return m.dirErr.Get() != "" }, func() {
+		ui.Column().Style(s.Width(s.Fill), s.PaddingX(contentPad), s.PaddingTop(16)).Children(func() {
+			banner(kindError, func() string { return i18n.T(m.lang.Get(), m.dirErr.Get()) }, nil, nil)
+		})
+	})
+	ui.Show(func() bool { return m.queueErr.Get() != "" }, func() {
+		ui.Column().Style(s.Width(s.Fill), s.PaddingX(contentPad), s.PaddingTop(16)).Children(func() {
+			banner(kindWarning, func() string { return i18n.T(m.lang.Get(), m.queueErr.Get()) }, nil, nil)
+		})
+	})
+}
+
+// jobDetail opens below a queue row: the full name, size, failure and
+// recovery (PRD 5.4), after Astryx's MetadataList, and why Jeda is not
+// offered where pausing would not keep what was saved (PRD 8.2.4).
+func jobDetail(m *Model, id int) {
+	get := func() jobs.Job { j, _ := jobByID(m, id); return j }
+	ui.Show(func() bool { return m.detail.Get() == id }, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.PaddingTop(10)).Role(ui.RoleGroup).
+			Label(m.tf("job.detail.of", func() []any { return []any{jobName(get())} })).Children(func() {
+			row := func(key string, value func() string) {
+				ui.Show(func() bool { return value() != "" }, func() {
+					ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+						ui.Text(m.t(key)).Style(metaText, s.Width(96), s.NoShrink(true))
+						ui.Text(value).Style(numText, s.Grow(1), s.Basis(0), s.TextColor(s.Palette.Text))
+					})
+				})
+			}
+			row("detail.name", func() string { return jobName(get()) })
+			row("detail.platform", func() string { return link.Platform(get().Platform).Name() })
+			row("detail.format", func() string {
+				if j := get(); j.HasOption {
+					return optionName(m.lang.Get(), j.Option)
+				}
+				return ""
+			})
+			row("detail.folder", func() string { return get().Dir })
+			row("detail.size", func() string {
+				j, l := get(), m.lang.Get()
+				switch {
+				case j.State == jobs.Done:
+					return i18n.Size(l, j.Size)
+				case j.Total > 0:
+					return i18n.F(l, "state.of", i18n.Size(l, j.Done), i18n.Size(l, j.Total))
+				case j.Done > 0:
+					return i18n.Size(l, j.Done)
+				}
+				return ""
+			})
+			row("detail.attempt", func() string {
+				if a := get().Attempt; a > 1 {
+					return fmt.Sprint(a)
+				}
+				return ""
+			})
+			row("detail.reason", func() string {
+				if j := get(); j.Err != "" {
+					return i18n.Error(m.lang.Get(), j.Err)
+				}
+				return ""
+			})
+			row("detail.code", func() string { return string(get().Err) })
+			ui.Show(func() bool { j := get(); return j.HasOption && !jobPausable(j) && j.State == jobs.Downloading }, func() {
+				ui.Text(m.t("detail.nopause")).Style(metaText)
+			})
+			ui.Show(func() bool { j := get(); return j.State == jobs.NeedsAction && j.Err == apperr.RestartNeeded }, func() {
+				// The data the new start costs, before the user decides.
+				ui.Text(func() string {
+					j := get()
+					size := j.Total
+					if size == 0 {
+						size = j.Option.Size
+					}
+					if size == 0 {
+						return ""
+					}
+					return i18n.F(m.lang.Get(), "detail.restartcost", i18n.Size(m.lang.Get(), size))
+				}).Style(metaText)
+			})
+		})
+	})
+}
+
+// jobPausable reports a job whose transfer keeps what it saved when
+// paused: Keepin's own, not yt-dlp's (TikTok).
+func jobPausable(j jobs.Job) bool {
+	for _, st := range j.Option.Streams {
+		if st.Fetcher != "" {
+			return false
+		}
+	}
+	return true
 }

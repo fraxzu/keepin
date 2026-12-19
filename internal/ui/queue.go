@@ -24,7 +24,6 @@ func queueScreen(m *Model) {
 					i18n.T(m.lang.Peek(), "queue.filter.action"), i18n.T(m.lang.Peek(), "queue.filter.done")), 4).
 					Label(m.t("queue.filter"))
 			})
-			ui.Text(m.t("queue.phase4")).Style(metaText)
 		})
 		visible := ui.NewMemo(func() string {
 			ids := ""
@@ -67,6 +66,7 @@ func queueScreen(m *Model) {
 					ui.Column().Style(s.Width(s.Fill), s.PaddingY(14), s.BorderWidth(s.Pad(0, 0, 1, 0)), s.BorderColor(hairline)).
 						Role(ui.RoleListItem).Children(func() {
 						jobRow(m, id, false, func() bool { return false })
+						jobDetail(m, id)
 					})
 				})
 			})
@@ -79,7 +79,7 @@ func queueScreen(m *Model) {
 func inFilter(j jobs.Job, f int) bool {
 	switch f {
 	case 1:
-		return j.State.Busy() || j.State == jobs.Waiting
+		return j.State.Busy() || j.State == jobs.Waiting || j.State == jobs.Paused || j.State == jobs.WaitingNetwork
 	case 2:
 		return j.State.Attention()
 	case 3:

@@ -34,6 +34,7 @@ func (e *Engine) toMP3(ctx context.Context, ffmpeg *components.Lease, opt planne
 	switch opt.Streams[0].Container {
 	case "mp4":
 		in = filepath.Join(work, "audio.m4a")
+		os.Remove(in) // what an earlier run left unfinished starts over
 		rep.stage(StageMuxing, 0, 0)
 		if _, err := mp4mux.Mux(ctx, []string{src}, in, mp4mux.Options{Audio: true, AudioOnly: true,
 			Progress: func(done, total int64) { rep.update(StageMuxing, done, total) }}); err != nil {
@@ -66,6 +67,7 @@ func (e *Engine) toMP3(ctx context.Context, ffmpeg *components.Lease, opt planne
 	defer func() { <-e.converting }()
 
 	out := filepath.Join(work, "out.mp3")
+	os.Remove(out) // FFmpeg runs with -n: an earlier run's output goes first
 	total := ref.Microseconds()
 	rep.stage(StageConverting, 0, total)
 	progress := &ffProgress{fn: func(us int64) { rep.update(StageConverting, min(us, total), total) }}

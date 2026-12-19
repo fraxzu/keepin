@@ -18,16 +18,20 @@ telemetry, no background service, and no dependency on Keepin's web backend.
 > [`docs/PHASE3_REPORT.md`](docs/PHASE3_REPORT.md) for what Phase 3
 > delivers and measures.
 
-## What the app does (Phases 2 and 3)
+## What the app does (Phases 2 to 4)
 
 - Paste one link to see its thumbnail, title and duration, and the
   qualities that video really offers (MP4 · 2160p (4K), MP4 · 1080p, …,
   with dimensions, codec, frame rate and size), then download the one you
   choose. Paste several links, one per line, to queue them all: Auto takes
   each video's largest MP4, or a limit such as up to 1080p.
-- A queue that is always in view, with progress, speed, time left, cancel
-  and retry; a Queue screen with filters. The queue is not saved yet
-  (Phase 4).
+- A queue that is always in view, with progress, speed, time left, pause,
+  cancel and retry; a Queue screen with filters and details. The queue is
+  kept between runs: a download stopped by a pause, a lost connection or
+  closing Keepin goes on from the bytes already saved when the source is
+  still the same, and only once you choose to (Phase 4).
+- History of finished downloads by day, with search, a platform filter and
+  Open folder; it never touches your files, and can be turned off.
 - Folder choice, queue quality, jobs at once (1–4), system, light or dark
   theme, and Indonesian or English, saved as you change them.
 - TikTok, Instagram, Facebook and X, read through

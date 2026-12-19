@@ -69,6 +69,30 @@ jobs:
           core=$(go list ./internal/... | grep -v '/internal/ui$' | grep -v '/internal/archtest$')
           go build $core
           go vet $core
-          for p in engine jobs settings i18n media/mp4mux media/mp4check media/mp4probe media/mp3check media/webm transfer planner link platform/youtube platform/ytdlp components tool fsutil; do
+          for p in engine jobs settings history i18n media/mp4mux media/mp4check media/mp4probe media/mp3check media/webm transfer planner link platform/youtube platform/ytdlp components tool fsutil; do
             go test -c -o "$RUNNER_TEMP/android-$(basename "$p").test" "./internal/$p"
           done
+
+  # The race detector needs cgo and so a C compiler: the runner's MinGW-w64
+  # gcc. Only this job enables cgo; Keepin itself builds with CGO_ENABLED=0.
+  race:
+    name: Windows · race detector
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CGO_ENABLED: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: go test -race
+        shell: bash
+        run: |
+          gcc --version | head -n 1
+          go test -race -count=1 -timeout=30m ./...

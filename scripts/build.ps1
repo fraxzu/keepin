@@ -1,8 +1,8 @@
 # Builds Keepin Desktop in release mode: Keepin.exe, the MyGo app (a
 # Windows GUI program), and keepin-engine.exe, the Phase 1 engine test tool.
 # Prints each size and SHA-256 with the commit they were built from.
-# Usage: powershell -File scripts\build.ps1 [-Version 0.3.0-phase3]
-param([string]$Version = "0.3.0-phase3")
+# Usage: powershell -File scripts\build.ps1 [-Version 0.4.0-phase4]
+param([string]$Version = "0.4.0-phase4")
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root

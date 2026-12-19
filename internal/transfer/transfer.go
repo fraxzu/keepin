@@ -44,6 +44,12 @@ type Source struct {
 	// every response must carry the same ones; empty, the first response's
 	// are taken (RFC 9110 sections 8.8 and 14).
 	Validators
+	// Saved, when set, is called after each range is written and synced
+	// to disk, with the bytes now stored, the total size (learned from the
+	// first Content-Range when Size was 0) and the validators they were
+	// checked against: a resume point that never runs ahead of the data
+	// (PRD 8.2.1).
+	Saved func(stored, total int64, v Validators)
 }
 
 // Validators identify one representation of a resource, as its server
@@ -170,6 +176,12 @@ func (d *Downloader) Fetch(ctx context.Context, src Source, dst *os.File, start 
 				first = false
 			}
 			if err == nil {
+				if src.Saved != nil && n > 0 {
+					if serr := dst.Sync(); serr != nil {
+						return off, writeError(serr)
+					}
+					src.Saved(off, src.Size, src.Validators)
+				}
 				break
 			}
 			if ctx.Err() != nil {
@@ -186,11 +198,17 @@ func (d *Downloader) Fetch(ctx context.Context, src Source, dst *os.File, start 
 				if rerr != nil {
 					return off, rerr
 				}
-				if next.Size != src.Size || next.Identity != src.Identity {
+				// A size not stated on one side (0) is no change of size: the
+				// one known stays, and every 206 is still held to it and to
+				// the validators (reviews of Phase 4).
+				if next.Size != 0 && src.Size != 0 && next.Size != src.Size || next.Identity != src.Identity {
 					return off, apperr.New(apperr.RestartNeeded, "the refreshed source is another version")
 				}
+				if next.Size == 0 {
+					next.Size = src.Size
+				}
 				// The renewed URL must serve the same representation.
-				next.Chunk, next.Validators = src.Chunk, src.Validators
+				next.Chunk, next.Validators, next.Saved = src.Chunk, src.Validators, src.Saved
 				src = next
 				attempt = -1
 				continue

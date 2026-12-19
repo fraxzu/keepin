@@ -328,3 +328,48 @@ func TestParseContentRange(t *testing.T) {
 		}
 	}
 }
+
+// A source whose platform states no size renews its URL with no size
+// either: the size learned from the first answer stays, and the renewal
+// goes on (second review of Phase 4).
+func TestRefreshOfASourceOfUnknownSize(t *testing.T) {
+	data := testData(3_000)
+	srv := rangeServer(t, data, func(w http.ResponseWriter, r *http.Request, first, last int64) bool {
+		if first >= 1000 && !strings.Contains(r.URL.RawQuery, "fresh") {
+			w.WriteHeader(http.StatusForbidden)
+			return true
+		}
+		return false
+	})
+	refresh := func(ctx context.Context) (Source, error) {
+		return Source{URL: srv.URL + "/?fresh", Identity: "v1"}, nil // no size stated
+	}
+	for _, size := range []int64{0, int64(len(data))} { // unknown, or learned in an earlier run
+		f := tempFile(t)
+		n, err := newDL(srv).Fetch(context.Background(), Source{URL: srv.URL + "/?old", Size: size, Identity: "v1"}, f, 0, nil, refresh)
+		if err != nil || n != int64(len(data)) || !bytes.Equal(readAll(t, f), data) {
+			t.Errorf("size %d: Fetch = %d, %v", size, n, err)
+		}
+	}
+}
+
+// Refused before any answer told the size, a source of unknown size takes
+// the size its renewal states (third review of Phase 4).
+func TestRefreshStatesTheSizeWhenNoneIsKnown(t *testing.T) {
+	data := testData(3_000)
+	srv := rangeServer(t, data, func(w http.ResponseWriter, r *http.Request, first, last int64) bool {
+		if !strings.Contains(r.URL.RawQuery, "fresh") {
+			w.WriteHeader(http.StatusForbidden)
+			return true
+		}
+		return false
+	})
+	refresh := func(ctx context.Context) (Source, error) {
+		return Source{URL: srv.URL + "/?fresh", Size: int64(len(data)), Identity: "v1"}, nil
+	}
+	f := tempFile(t)
+	n, err := newDL(srv).Fetch(context.Background(), Source{URL: srv.URL + "/?old", Identity: "v1"}, f, 0, nil, refresh)
+	if err != nil || n != int64(len(data)) || !bytes.Equal(readAll(t, f), data) {
+		t.Fatalf("Fetch = %d, %v", n, err)
+	}
+}

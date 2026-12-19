@@ -69,7 +69,20 @@ func settingsScreen(m *Model) {
 			group(m.t("settings.components"), func() { componentsGroup(m) })
 			group(m.t("settings.privacy"), func() {
 				ui.Text(m.t("settings.privacy.note")).Style(mutedText)
-				ui.Text(m.t("history.phase4")).Style(metaText)
+				// After Astryx's Switch: on and off take effect at once.
+				on := ui.NewSignal(m.keepHist.Peek())
+				ui.Effect(func() { on.Set(m.keepHist.Get()) }) // back to what is saved
+				ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center)).Children(func() {
+					ui.Column().Style(s.Grow(1), s.Gap(2), s.Basis(0), s.MinWidth(200)).Children(func() {
+						ui.Text(m.t("settings.history")).Style(bodyText, s.FontWeight(s.Medium))
+						ui.Text(m.t("settings.history.note")).Style(metaText)
+					})
+					ui.Switch(on, "").Label(m.t("settings.history")).OnChange(func() {
+						if on.Peek() != m.keepHist.Peek() {
+							m.setKeepHistory(on.Peek())
+						}
+					})
+				})
 			})
 			group(m.t("settings.updates"), func() {
 				ui.Text(m.t("settings.updates.note")).Style(mutedText)

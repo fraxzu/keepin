@@ -5,8 +5,9 @@
 // a second while only bytes move and at once when a state changes.
 //
 // It is part of the shared core and knows no UI: the Windows UI and a
-// later Android UI read the same snapshots. Jobs live in memory; keeping
-// them across runs is Phase 4's.
+// later Android UI read the same snapshots. With a Store, the unfinished
+// jobs and their resume points are kept in queue.json between runs, and
+// put back with Restore (PRD 4.4, 8.2, 10.1).
 package jobs
 
 import (
@@ -41,9 +42,15 @@ const (
 	Converting  State = "convert" // FFmpeg's MP3 conversion
 	Verifying   State = "verify"
 	Finalizing  State = "finalize"
-	Done        State = "done"
-	Failed      State = "failed"
-	Canceled    State = "canceled"
+	// Paused waits for Resume: paused by the user, or put back after
+	// Keepin closed (Job.Interrupted). What it saved stays.
+	Paused State = "paused"
+	// WaitingNetwork waits for the connection to come back, trying again
+	// by itself at Job.RetryAt; what it saved stays (PRD 4.4).
+	WaitingNetwork State = "network"
+	Done           State = "done"
+	Failed         State = "failed"
+	Canceled       State = "canceled"
 )
 
 // Finished reports a final state.
@@ -105,6 +112,16 @@ type Job struct {
 	// Tool is the component a WaitingTool job waits for: "yt-dlp",
 	// "ffmpeg" or "deno".
 	Tool string
+	// Key names the job's temporary folder, the same across runs.
+	Key string
+	// Pausable tells that Pause keeps what was saved: a transfer of
+	// Keepin's own. yt-dlp's transfers (TikTok) start over (PRD 8.2.4).
+	Pausable bool
+	// Interrupted marks a job put back after Keepin closed while it was
+	// unfinished; it waits for the user before using the network again.
+	Interrupted bool
+	// RetryAt is when a job waiting for the network tries again.
+	RetryAt time.Time
 }
 
 // Fraction returns the share done, or -1 while the total is unknown.
@@ -131,7 +148,17 @@ type entry struct {
 	text   string // the link, for a lookup
 	pref   planner.Preference
 	media  *platform.Media
-	cancel context.CancelFunc
+	cancel context.CancelCauseFunc
+	// cp is where the job's last run stopped; nil starts anew.
+	cp *engine.Checkpoint
+	// pausing and stopping tell a run being stopped to go on later: paused
+	// by the user, or Keepin closing; canceling a run the user canceled,
+	// whatever it ends with.
+	pausing, stopping, canceling bool
+	// netTries counts the waits for the network in a row; netTimer is the
+	// next try.
+	netTries int
+	netTimer *time.Timer
 	// gen tells this run's events from an older run's, after a retry.
 	gen  int
 	busy bool
@@ -167,11 +194,26 @@ type Manager struct {
 	// it before the step that needs it, lookups included (PRD 7.1, 8.1),
 	// and takes no transfer slot meanwhile.
 	Missing func(tool string) bool
+	// Store keeps the unfinished jobs between runs; nil keeps them in
+	// memory only.
+	Store Store
+	// OnDone is called once for each job that saved its file, outside the
+	// lock: the history's entry (PRD 10.2).
+	OnDone func(Job)
+	// NetWaits are the waits before each new try of a job waiting for the
+	// network, the last repeating.
+	NetWaits []time.Duration
+
+	saveOnce sync.Once
+	saveCh   chan struct{}
+	saveMu   sync.Mutex
+	saveErr  error
 }
 
 // New returns a manager running at most maxActive transfers at once.
 func New(eng Engine, maxActive int) *Manager {
-	return &Manager{eng: eng, maxActive: clampActive(maxActive), maxLookups: 2, Every: 250 * time.Millisecond, Now: time.Now}
+	return &Manager{eng: eng, maxActive: clampActive(maxActive), maxLookups: 2, Every: 250 * time.Millisecond, Now: time.Now,
+		NetWaits: []time.Duration{15 * time.Second, 30 * time.Second, time.Minute, 2 * time.Minute}}
 }
 
 func clampActive(n int) int { return min(max(n, 1), 4) }
@@ -237,6 +279,7 @@ func (m *Manager) AddChosen(media *platform.Media, opt planner.Option, dir strin
 	}
 	e := m.newEntryLocked(0, 0)
 	e.media = media
+	e.text = media.PageURL // to read it again (a new start, a restart)
 	e.job.Title = media.Title
 	e.job.Platform = media.Platform
 	e.job.PageURL = media.PageURL
@@ -301,7 +344,7 @@ func (m *Manager) AddLines(lines []link.Line, pref planner.Preference, dir strin
 
 func (m *Manager) newEntryLocked(group, line int) *entry {
 	m.nextID++
-	e := &entry{job: Job{ID: m.nextID, Group: group, Line: line, State: Waiting, ETA: -1, Attempt: 1}}
+	e := &entry{job: Job{ID: m.nextID, Key: engine.NewKey(), Group: group, Line: line, State: Waiting, ETA: -1, Attempt: 1}}
 	m.entries = append(m.entries, e)
 	return e
 }
@@ -325,12 +368,136 @@ func (m *Manager) Cancel(id int) {
 		return
 	}
 	if e.busy && e.cancel != nil {
-		e.cancel() // the run ends as Canceled
+		e.pausing, e.canceling = false, true
+		e.cancel(nil) // the run ends as Canceled, its files with it
 		m.mu.Unlock()
 		return
 	}
+	m.stopNetLocked(e)
 	e.job.State = Canceled
 	e.job.ETA, e.job.Speed = -1, 0
+	m.discardLocked(e)
+	m.mu.Unlock()
+	m.notify(true)
+	m.schedule()
+}
+
+// discardLocked removes what the job saved to go on with.
+func (m *Manager) discardLocked(e *entry) {
+	e.cp = nil
+	engine.Discard(e.job.Dir, e.job.Key)
+}
+
+func (m *Manager) stopNetLocked(e *entry) {
+	if e.netTimer != nil {
+		e.netTimer.Stop()
+		e.netTimer = nil
+	}
+	e.job.RetryAt = time.Time{}
+}
+
+// Pause stops a job to go on later: one waiting for its turn, the
+// network or a component, one reading its link, or one transferring
+// through Keepin's own transfer, whose saved bytes stay. Joining,
+// converting and checking cannot be paused (PRD 8.1).
+func (m *Manager) Pause(id int) {
+	m.mu.Lock()
+	e := m.find(id)
+	if e == nil {
+		m.mu.Unlock()
+		return
+	}
+	switch {
+	case e.busy && (e.job.State == Looking || e.job.State == Downloading && e.job.Pausable):
+		e.pausing = true
+		e.cancel(engine.ErrStopped)
+		m.mu.Unlock()
+		return
+	case !e.busy && (e.job.State == Waiting || e.job.State == WaitingNetwork || e.job.State == WaitingTool):
+		m.stopNetLocked(e)
+		e.job.State, e.job.Err, e.job.Tool = Paused, "", ""
+		e.job.Speed, e.job.ETA = 0, -1
+	default:
+		m.mu.Unlock()
+		return
+	}
+	m.mu.Unlock()
+	m.notify(true)
+	m.schedule()
+}
+
+// Resume goes on with a paused job, tries a job waiting for the network
+// now, or tries again in the same folder after its disk was full, from
+// what it saved where that still holds.
+func (m *Manager) Resume(id int) {
+	m.mu.Lock()
+	e := m.find(id)
+	full := e != nil && e.job.State == NeedsAction && e.job.Err == apperr.DiskFull
+	if e == nil || e.busy || (e.job.State != Paused && e.job.State != WaitingNetwork && !full) {
+		m.mu.Unlock()
+		return
+	}
+	m.stopNetLocked(e)
+	e.job.Interrupted = false
+	e.job.Err, e.job.ErrDetail = "", ""
+	m.resumeLocked(e)
+	m.mu.Unlock()
+	m.notify(true)
+	m.schedule()
+}
+
+// ResumeAll goes on with every job put back after Keepin closed
+// (Lanjutkan, PRD 4.4). Jobs the user paused stay paused.
+func (m *Manager) ResumeAll() {
+	for _, j := range m.Snapshot() {
+		if j.State == Paused && j.Interrupted {
+			m.Resume(j.ID)
+		}
+	}
+}
+
+// StartOver gives up what a job saved and downloads it anew: Unduh dari
+// awal, after the source changed or its saved bytes could not be used
+// (PRD 8.2.4).
+func (m *Manager) StartOver(id int) {
+	m.mu.Lock()
+	e := m.find(id)
+	if e == nil || e.busy || e.job.State.Finished() && e.job.State != Failed {
+		m.mu.Unlock()
+		return
+	}
+	m.stopNetLocked(e)
+	m.discardLocked(e)
+	e.media = nil // read the link again: its streams may have changed
+	e.gen++
+	e.job.Attempt++
+	e.job.Interrupted = false
+	e.job.Err, e.job.ErrDetail, e.job.RetryAfter = "", "", 0
+	e.job.Done, e.job.Total, e.job.Speed, e.job.ETA = 0, 0, 0, -1
+	m.resumeLocked(e)
+	m.mu.Unlock()
+	m.notify(true)
+	m.schedule()
+}
+
+// ChangeDir moves a job that cannot write where it is (a full disk, a
+// folder refused) to dir; what it saved in the old folder goes.
+func (m *Manager) ChangeDir(id int, dir string) {
+	m.mu.Lock()
+	e := m.find(id)
+	if e == nil || e.busy || dir == "" || e.job.State.Finished() && e.job.State != Failed {
+		m.mu.Unlock()
+		return
+	}
+	m.stopNetLocked(e)
+	m.discardLocked(e)
+	e.job.Dir = dir
+	e.gen++
+	e.job.Attempt++
+	e.job.Interrupted = false
+	e.job.Err, e.job.ErrDetail = "", ""
+	e.job.Done, e.job.Total, e.job.Speed, e.job.ETA = 0, 0, 0, -1
+	m.resumeLocked(e)
 	m.mu.Unlock()
 	m.notify(true)
 	m.schedule()
@@ -361,7 +528,10 @@ func (m *Manager) Retry(id int) {
 	e.gen++
 	e.job.Attempt++
 	e.job.Err, e.job.ErrDetail, e.job.RetryAfter = "", "", 0
-	e.job.Done, e.job.Total, e.job.Speed, e.job.ETA = 0, 0, 0, -1
+	e.job.Speed, e.job.ETA = 0, -1
+	if e.cp == nil {
+		e.job.Done, e.job.Total = 0, 0
+	}
 	e.job.Duplicate = m.duplicateLocked(e)
 	m.resumeLocked(e)
 	m.mu.Unlock()
@@ -514,6 +684,9 @@ func (m *Manager) Choose(id int, optionID string) error {
 	e.job.Option, e.job.HasOption, e.job.OptionID = opt, true, opt.ID
 	e.job.Options = nil
 	e.job.Err = ""
+	if e.cp != nil && e.cp.OptionID != opt.ID {
+		m.discardLocked(e) // saved for another format
+	}
 	m.resumeLocked(e)
 	m.mu.Unlock()
 	m.notify(true)
@@ -525,7 +698,11 @@ func (m *Manager) Choose(id int, optionID string) error {
 func (m *Manager) Remove(id int) {
 	m.mu.Lock()
 	for i, e := range m.entries {
-		if e.job.ID == id && !e.busy && (e.job.State.Finished() || e.job.State.Attention()) {
+		if e.job.ID == id && !e.busy && (e.job.State.Finished() || e.job.State.Attention() || e.job.State == Paused || e.job.State == WaitingNetwork) {
+			m.stopNetLocked(e)
+			if e.job.State != Done {
+				m.discardLocked(e) // Hapus dari antrean: its temporary files go
+			}
 			m.entries = append(m.entries[:i], m.entries[i+1:]...)
 			break
 		}
@@ -536,23 +713,30 @@ func (m *Manager) Remove(id int) {
 
 // Shutdown cancels every job and waits, at most until ctx ends, for their
 // work to stop.
+// Shutdown stops every job to go on at the next start: running ones keep
+// what they saved, and the queue is written last. It waits at most until
+// ctx ends for the work to stop (PRD 4.4).
 func (m *Manager) Shutdown(ctx context.Context) error {
 	m.mu.Lock()
 	m.closed = true
 	for _, e := range m.entries {
-		if e.cancel != nil {
-			e.cancel()
+		m.stopNetLocked(e)
+		if e.busy && e.cancel != nil {
+			e.stopping = true
+			e.cancel(engine.ErrStopped)
 		}
 	}
 	m.mu.Unlock()
 	done := make(chan struct{})
 	go func() { m.wg.Wait(); close(done) }()
+	var err error
 	select {
 	case <-done:
-		return nil
 	case <-ctx.Done():
-		return ctx.Err()
+		err = ctx.Err()
 	}
+	m.saveNow()
+	return err
 }
 
 // schedule starts lookups and transfers while there is room, in the order
@@ -595,7 +779,7 @@ func (m *Manager) schedule() {
 }
 
 func (m *Manager) startLocked(e *entry, lookup bool) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancelCause(context.Background())
 	e.cancel = cancel
 	e.busy = true
 	e.gen++
@@ -604,12 +788,13 @@ func (m *Manager) startLocked(e *entry, lookup bool) {
 		e.job.State = Looking
 	} else {
 		e.job.State = Downloading
+		e.job.Pausable = pausable(e.job.Option)
 		e.lastAt, e.lastNow = time.Time{}, 0
 	}
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
-		defer cancel()
+		defer cancel(nil)
 		if lookup {
 			m.lookup(ctx, e, gen)
 		} else {
@@ -622,6 +807,9 @@ func (m *Manager) startLocked(e *entry, lookup bool) {
 func (m *Manager) lookup(ctx context.Context, e *entry, gen int) {
 	m.mu.Lock()
 	text, pref := e.text, e.pref
+	if text == "" {
+		text = e.job.PageURL
+	}
 	m.mu.Unlock()
 	lk, err := m.eng.Lookup(ctx, text)
 	m.mu.Lock()
@@ -634,8 +822,34 @@ func (m *Manager) lookup(ctx context.Context, e *entry, gen int) {
 		m.failLocked(e, err)
 		return
 	}
+	e.netTries = 0
+	if e.canceling || e.pausing || e.stopping {
+		// The answer came after the user paused or canceled: nothing
+		// starts, and the link is read again when the job goes on, for
+		// URLs of the moment (second review of Phase 4).
+		e.job.Title = lk.Media.Title
+		if e.canceling {
+			e.job.State = Canceled
+			m.discardLocked(e)
+		} else {
+			e.job.State, e.job.Interrupted = Paused, e.stopping
+		}
+		e.canceling, e.pausing, e.stopping = false, false, false
+		return
+	}
 	e.media = lk.Media
 	e.job.Title = lk.Media.Title
+	if e.job.HasOption {
+		// Read again to go on: the format chosen before, if still offered.
+		if opt, ok := planner.Find(lk.Options, e.job.OptionID); ok {
+			e.job.Option = opt
+			m.resumeLocked(e)
+			return
+		}
+		e.job.HasOption = false
+		e.job.State, e.job.Err, e.job.Options = NeedsAction, apperr.NoFormat, lk.Options
+		return
+	}
 	opt, cerr := planner.Choose(lk.Options, pref)
 	if cerr != nil {
 		// The preferred quality is not offered: the user picks (PRD 6.2).
@@ -650,12 +864,22 @@ func (m *Manager) lookup(ctx context.Context, e *entry, gen int) {
 
 func (m *Manager) run(ctx context.Context, e *entry, gen int) {
 	m.mu.Lock()
-	job := engine.Job{Media: e.media, Option: e.job.Option, Dir: e.job.Dir,
-		AllowNoAudio: e.job.Option.NoAudio && e.quietOK == e.job.OptionID}
+	job := engine.Job{Media: e.media, Option: e.job.Option, Dir: e.job.Dir, Key: e.job.Key, Resume: e.cp,
+		AllowNoAudio: e.job.Option.NoAudio && e.quietOK == e.job.OptionID,
+		Saved:        func(cp engine.Checkpoint) { m.checkpoint(e, gen, cp) }}
 	m.mu.Unlock()
 	res, err := m.eng.Run(ctx, job, func(p engine.Progress) { m.progress(e, gen, p) })
+	var finished *Job
 	m.mu.Lock()
-	defer func() { m.mu.Unlock(); m.notify(true) }()
+	defer func() {
+		m.mu.Unlock()
+		// The history has the entry before anyone hears the job is done,
+		// so a view reading it then finds it (review of Phase 4).
+		if finished != nil && m.OnDone != nil {
+			m.OnDone(*finished)
+		}
+		m.notify(true)
+	}()
 	if e.gen != gen {
 		return
 	}
@@ -665,19 +889,83 @@ func (m *Manager) run(ctx context.Context, e *entry, gen int) {
 		m.failLocked(e, err)
 		return
 	}
+	e.cp, e.netTries = nil, 0
+	e.canceling, e.pausing, e.stopping = false, false, false // saved: done whatever was asked late
 	e.job.State = Done
 	e.job.Path, e.job.Size = res.Path, res.Size
 	e.job.Done = res.Downloaded
 	if e.job.Total == 0 {
 		e.job.Total = res.Downloaded
 	}
+	j := e.job
+	finished = &j
+}
+
+// checkpoint keeps a run's new resume point, for queue.json.
+func (m *Manager) checkpoint(e *entry, gen int, cp engine.Checkpoint) {
+	m.mu.Lock()
+	if e.gen != gen {
+		m.mu.Unlock()
+		return
+	}
+	finalizing := (cp.Final != "") != (e.cp != nil && e.cp.Final != "")
+	e.cp = &cp
+	e.netTries = 0 // bytes moved: the connection is back
+	m.mu.Unlock()
+	if finalizing {
+		// The name claimed for the result is on disk before the result
+		// moves into it, and a failed move's release is saved too: a stop
+		// in between is settled without a second copy (PRD 10.2, U16).
+		m.saveNow()
+		return
+	}
+	m.dirty()
 }
 
 func (m *Manager) failLocked(e *entry, err error) {
 	code := apperr.CodeOf(err)
+	defer func() {
+		// What shows as kept is what is confirmed on disk: a range under
+		// way when the run stopped is not kept (PRD 4.4).
+		if e.cp != nil && !e.job.State.Finished() {
+			e.job.Done = stored(e.cp)
+		}
+	}()
+	if e.canceling {
+		// Canceled by the user, however the run ended: its files go, even
+		// when a pause before kept them (review of Phase 4).
+		e.canceling, e.pausing, e.stopping = false, false, false
+		e.job.State = Canceled
+		m.discardLocked(e)
+		return
+	}
+	if e.pausing || e.stopping {
+		// Stopped to go on later; what it saved stays.
+		e.job.State, e.job.Interrupted = Paused, e.stopping
+		e.pausing, e.stopping = false, false
+		return
+	}
 	if code == apperr.Canceled {
 		e.job.State = Canceled
+		e.cp = nil // the run removed its files
 		return
+	}
+	switch code {
+	case apperr.Offline:
+		// Cut off: wait for the connection and try again by itself, from
+		// what was saved (PRD 4.4, 8.2).
+		e.job.State, e.job.Err, e.job.ErrDetail = WaitingNetwork, code, err.Error()
+		m.waitNetLocked(e)
+		return
+	case apperr.DiskFull, apperr.RestartNeeded:
+		// The user decides: another folder, or a new start. What was
+		// saved stays until then (PRD 8.2.4, 10.2).
+		e.job.State, e.job.Err, e.job.ErrDetail = NeedsAction, code, err.Error()
+		return
+	case apperr.RateLimited:
+		// Kept to go on once the wait is over.
+	default:
+		e.cp = nil // the run removed its files
 	}
 	if code == apperr.ToolRequired {
 		// The component went missing (removed, or found broken): the job
@@ -714,6 +1002,7 @@ func (m *Manager) progress(e *entry, gen int, p engine.Progress) {
 	st := stageStates[p.Stage]
 	changed := st != e.job.State
 	e.job.State = st
+	e.job.Pausable = st == Downloading && pausable(e.job.Option)
 	now := m.Now()
 	if st == Downloading {
 		e.job.Done, e.job.Total = p.Done, p.Total
@@ -744,6 +1033,37 @@ func (m *Manager) progress(e *entry, gen int, p engine.Progress) {
 // state, and at most every Every while only bytes move, the last change
 // always delivered.
 func (m *Manager) notify(immediate bool) {
+	m.dirty()
+	m.emit(immediate)
+}
+
+// waitNetLocked schedules a job waiting for the network to try again.
+func (m *Manager) waitNetLocked(e *entry) {
+	waits := m.NetWaits
+	if len(waits) == 0 {
+		return
+	}
+	wait := waits[min(e.netTries, len(waits)-1)]
+	e.netTries++
+	e.job.RetryAt = m.Now().Add(wait)
+	gen := e.gen
+	e.netTimer = time.AfterFunc(wait, func() {
+		m.mu.Lock()
+		if e.gen != gen || e.busy || e.job.State != WaitingNetwork || m.closed {
+			m.mu.Unlock()
+			return
+		}
+		e.netTimer = nil
+		e.job.RetryAt = time.Time{}
+		m.resumeLocked(e)
+		m.mu.Unlock()
+		m.notify(true)
+		m.schedule()
+	})
+}
+
+// emit sends a snapshot to the listener; see notify.
+func (m *Manager) emit(immediate bool) {
 	m.mu.Lock()
 	fn := m.listener
 	m.mu.Unlock()
@@ -760,7 +1080,7 @@ func (m *Manager) notify(immediate bool) {
 				m.notifyMu.Lock()
 				m.pending = false
 				m.notifyMu.Unlock()
-				m.notify(true)
+				m.emit(true)
 			})
 		}
 		m.notifyMu.Unlock()
@@ -771,4 +1091,24 @@ func (m *Manager) notify(immediate bool) {
 	// they were taken; the listener must not block (the UI posts).
 	fn(m.Snapshot())
 	m.notifyMu.Unlock()
+}
+
+// pausable reports an option whose transfer keeps what it saved when
+// paused: Keepin's own, not yt-dlp's.
+func pausable(opt planner.Option) bool {
+	for _, st := range opt.Streams {
+		if st.Fetcher != "" {
+			return false
+		}
+	}
+	return true
+}
+
+// stored counts the bytes a resume point holds on disk.
+func stored(cp *engine.Checkpoint) int64 {
+	var n int64
+	for _, t := range cp.Tracks {
+		n += t.Stored
+	}
+	return n
 }

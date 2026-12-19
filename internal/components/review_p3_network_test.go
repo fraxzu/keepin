@@ -9,9 +9,7 @@ import (
 )
 
 func TestReviewStalledMetadata(t *testing.T) {
-	old := stallTimeout
-	stallTimeout = 200 * time.Millisecond
-	defer func() { stallTimeout = old }()
+	defer setStall(200 * time.Millisecond)()
 	for _, path := range []string{"/v1/SUMS", "/v1/SUMS.sig"} {
 		t.Run(path, func(t *testing.T) {
 			e := newEnv(t)
@@ -40,7 +38,7 @@ func TestReviewStalledMetadata(t *testing.T) {
 			case <-time.After(4 * time.Second):
 				t.Fatal("no partial response")
 			}
-			time.Sleep(6 * stallTimeout)
+			time.Sleep(6 * time.Duration(stallTimeout.Load()))
 			st := m.Status(YtDlp)
 			if st.Phase == Fetching {
 				m.Cancel(YtDlp)
