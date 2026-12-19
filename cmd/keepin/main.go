@@ -70,10 +70,6 @@ func main() {
 	if !mygo.App.RequestSingleInstanceLock() {
 		return
 	}
-	if err := kui.RegisterFonts(); err != nil {
-		log.Printf("keepin: Figtree not registered (%v); the system font is used", err)
-	}
-
 	store := &settings.Store{Replace: hostfs.Replace}
 	// KEEPIN_DATA_DIR gives a test or benchmark its own profile (PRD 12.2),
 	// so it never reads or writes the user's.
@@ -104,6 +100,9 @@ func main() {
 		if exit, notice = apply.Begin(); exit {
 			return // the earlier version is starting in this one's place
 		}
+	}
+	if err := kui.RegisterFonts(); err != nil {
+		log.Printf("keepin: Figtree not registered (%v); the system font is used", err)
 	}
 	initial, loadErr := settings.Defaults(), error(nil)
 	if store.Path != "" {
@@ -245,13 +244,23 @@ func main() {
 		deps.Diag = diagLog
 	}
 	var updates *update.Checker
-	var restart atomic.Bool
+	// restart is Mulai ulang sekarang; shown, that the window came up;
+	// ending, that Windows ends the session (nothing is started then).
+	var restart, shown, ending atomic.Bool
+	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
+		if e.SessionEnding {
+			ending.Store(true)
+		}
+	})
 	if dataDir != "" {
 		keys, kerr := update.ParseKeys(updateKeys, updateThreshold)
 		if kerr != nil && (updateURL != "" || updateKeys != "") {
 			log.Printf("keepin: updates off: %v", kerr) // a doubtful build checks nothing
 		}
 		updDir := filepath.Join(dataDir, "updates")
+		if r := apply.Record(); r.Failed != "" {
+			deps.ApplyFailed = [2]string{r.Failed, r.FailedVersion}
+		}
 		if notice != nil {
 			deps.RolledBack = [2]string{notice.Failed, notice.Back}
 			if diagLog != nil {
@@ -282,9 +291,11 @@ func main() {
 		if icon := appIcon(); icon != nil {
 			_ = win.SetIcon(icon)
 		}
-		// A new version that showed its window a while came up.
+		// A new version that showed its window, and still answers on its
+		// window's thread 10 s later, came up.
+		shown.Store(true)
 		if apply != nil {
-			time.AfterFunc(10*time.Second, apply.MarkHealthy)
+			time.AfterFunc(10*time.Second, func() { win.Update(apply.MarkHealthy) })
 		}
 		// Closing with jobs running asks first, the safe choice focused
 		// (PRD 4.4).
@@ -334,26 +345,38 @@ func main() {
 	if apply == nil {
 		return
 	}
-	apply.MarkHealthy() // closed normally
-	// A verified download is put in place now that every job stopped and
-	// the queue is saved (PRD 9.4); a job still stopping keeps it for the
-	// next close.
-	if st := updates.State(); stopped && st.Available != nil && st.Ready != "" {
+	if shown.Load() {
+		apply.MarkHealthy() // closed normally, after its window came up
+	}
+	// A verified download is put in place once the queue is done and every
+	// job stopped (PRD 9.4: downloads left keep it for a later close), and
+	// never while Windows ends the session.
+	if ready, a, ok := updates.ReadyToApply(); ok && stopped && !ending.Load() && queueDone(mgr.Snapshot()) {
 		actx, acancel := context.WithTimeout(context.Background(), time.Minute)
-		err := apply.Apply(actx, filepath.Join(dataDir, "updates", st.Ready), *st.Available)
+		err := apply.Apply(actx, ready, *a)
 		acancel()
 		if err != nil {
 			log.Printf("keepin: update not applied: %v", err)
 			if diagLog != nil {
-				_ = diagLog.Record(diag.Event{Kind: "update", Code: string(apperr.Internal), Stage: "apply", Version: st.Available.Version})
+				_ = diagLog.Record(diag.Event{Kind: "update", Code: string(apperr.Internal), Stage: "apply", Version: a.Version})
 			}
 		}
 	}
 	// Mulai ulang sekarang starts Keepin again: the new version, or this
 	// one when the update could not be put in place.
-	if restart.Load() {
+	if restart.Load() && !ending.Load() {
 		_ = apply.Restart()
 	}
+}
+
+// queueDone reports whether no job is left to finish.
+func queueDone(js []jobs.Job) bool {
+	for _, j := range js {
+		if !j.State.Finished() {
+			return false
+		}
+	}
+	return true
 }
 
 // formatName describes a result for the history, the same in every

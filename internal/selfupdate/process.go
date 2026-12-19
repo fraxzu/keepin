@@ -12,13 +12,14 @@ import (
 
 // probeTimeout bounds a probe: a version that does not answer in it did
 // not start.
-const probeTimeout = 20 * time.Second
+var probeTimeout = 20 * time.Second
 
 // RunProbe runs exe with ProbeArg and returns the first line it printed.
 func RunProbe(ctx context.Context, exe string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe, ProbeArg)
+	cmd.WaitDelay = time.Second // a child that keeps the pipe open is not waited for
 	var out bytes.Buffer
 	cmd.Stdout = &limited{w: &out, n: 256}
 	if err := cmd.Run(); err != nil {

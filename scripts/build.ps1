@@ -29,11 +29,20 @@ Push-Location $root
 try {
   $env:CGO_ENABLED = "0"
   New-Item -ItemType Directory -Force -Path dist | Out-Null
+  # The release tool first: it checks the update keys as a build reads them.
+  go build -trimpath -ldflags "-s -w" -o dist\keepin-release.exe .\cmd\keepin-release
+  if ($LASTEXITCODE -ne 0) { throw "go build failed" }
   $appFlags = "-s -w -H windowsgui -X main.version=$Version"
   if ($UpdateURL -or $UpdateKeys) {
     if (-not ($UpdateURL -and $UpdateKeys)) { throw "-UpdateURL and -UpdateKeys go together" }
     if (-not $UpdateURL.StartsWith("https://")) { throw "-UpdateURL must be HTTPS" }
     if ($UpdateKeys -match '\s') { throw "-UpdateKeys: base64 keys separated by commas, no spaces" }
+    # A key or threshold the build would not read would ship a Keepin that
+    # never updates: the build stops instead.
+    $keyArgs = @("keys", "-keys", $UpdateKeys)
+    if ($UpdateThreshold) { $keyArgs += @("-threshold", $UpdateThreshold) }
+    & dist\keepin-release.exe @keyArgs
+    if ($LASTEXITCODE -ne 0) { throw "-UpdateKeys / -UpdateThreshold do not read" }
     $appFlags += " -X main.updateURL=$UpdateURL -X main.updateKeys=$UpdateKeys"
     if ($UpdateThreshold) { $appFlags += " -X main.updateThreshold=$UpdateThreshold" }
     "update channel: $UpdateURL"
@@ -43,8 +52,6 @@ try {
   go build -trimpath -ldflags $appFlags -o dist\Keepin.exe .\cmd\keepin
   if ($LASTEXITCODE -ne 0) { throw "go build failed" }
   go build -trimpath -ldflags "-s -w -X main.version=$Version" -o dist\keepin-engine.exe .\cmd\keepin-engine
-  if ($LASTEXITCODE -ne 0) { throw "go build failed" }
-  go build -trimpath -ldflags "-s -w" -o dist\keepin-release.exe .\cmd\keepin-release
   if ($LASTEXITCODE -ne 0) { throw "go build failed" }
   if ($SignCommand) {
     $target = (Get-Item dist\Keepin.exe).FullName

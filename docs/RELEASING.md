@@ -56,11 +56,12 @@ Mulai dari checkout yang bersih. Hash build bergantung pada commit dan status
   -UpdateURL https://github.com/<pemilik>/keepin-releases/releases/latest/download/manifest.json `
   -UpdateKeys "<publik-utama>,<publik-cadangan>"
 
-# 2. Installer per pengguna (Inno Setup 6, gratis): dist\Keepin-Setup-0.5.0.exe
+# 2. Installer per pengguna (Inno Setup 6.3 atau lebih baru, gratis): dist\Keepin-Setup-0.5.0.exe
 ISCC.exe /DAppVersion=0.5.0 /DFileVersion=0.5.0.0 installer\keepin.iss
 
 # 3. Manifes bertanda tangan, dari ukuran dan SHA-256 Keepin.exe.
-#    Alat memeriksa hasilnya seperti Keepin sebelum menulis berkas.
+#    Alat menanyakan versi build itu (-keepin-probe) dan memeriksa hasilnya
+#    seperti Keepin sebelum menulis berkas.
 .\dist\keepin-release.exe sign -key E:\keepin-keys\keepin-update-<id>.pem `
   -app dist\Keepin.exe -version 0.5.0 `
   -url https://github.com/<pemilik>/keepin-releases/releases/download/v0.5.0/Keepin.exe `
@@ -102,6 +103,13 @@ Aturan manifes:
 
 Mekanisme ini sama untuk installer dan EXE mandiri, karena keduanya hanya
 mengganti berkas di samping `Keepin.exe`.
+
+Pembaruan hanya dipasang bila antrean tidak menyisakan unduhan yang belum
+selesai, dan tidak dipasang saat Windows logout atau shutdown. Bila folder
+Keepin tidak bisa ditulis atau versi baru gagal diuji, Settings menampilkan
+alasannya. Menjalankan installer versi lama akan mengganti versi yang lebih
+baru, karena itu tindakan pengguna sendiri. Di halaman unduhan, selalu
+tautkan installer terbaru.
 
 ## 5. SmartScreen
 

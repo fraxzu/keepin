@@ -17,6 +17,18 @@ var now = time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
 
 func fixedNow() time.Time { return now }
 
+// The fake Keepin.exe answers the version in probeAnswer.
+var probeAnswer = map[string]string{}
+
+func init() {
+	probe = func(app string) (string, error) {
+		if v, ok := probeAnswer[app]; ok {
+			return v, nil
+		}
+		return "", errors.New("not a Keepin build")
+	}
+}
+
 // release writes a fake Keepin.exe and a key pair into a temporary folder.
 func release(t *testing.T) (dir, app string, k keyPair) {
 	t.Helper()
@@ -25,6 +37,8 @@ func release(t *testing.T) (dir, app string, k keyPair) {
 	if err := os.WriteFile(app, bytes.Repeat([]byte("MZ keepin "), 1000), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	probeAnswer[app] = "0.5.0"
+	t.Cleanup(func() { delete(probeAnswer, app) })
 	k, err := keygen(filepath.Join(dir, "keys"))
 	if err != nil {
 		t.Fatal(err)
@@ -143,6 +157,7 @@ func TestSignWithTwoKeysMeetsAThresholdOfTwo(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := filepath.Join(dir, "manifest.json")
+	probeAnswer[app] = "1.0.0"
 	if err := run([]string{"sign", "-key", k.Private + "," + k2.Private, "-app", app, "-version", "1.0.0",
 		"-url", "https://example.com/Keepin.exe", "-serial", "7", "-out", out}, new(bytes.Buffer), fixedNow); err != nil {
 		t.Fatal(err)
@@ -179,5 +194,43 @@ func TestReadKeyRefusesWhatIsNotAnEd25519Key(t *testing.T) {
 	_ = os.WriteFile(p, []byte("not a key"), 0o600)
 	if _, err := readKey(p); err == nil {
 		t.Fatal("readKey took a file that is not a key")
+	}
+}
+
+// A manifest is signed only for the version the build itself answers:
+// any other would be refused by every Keepin (review of Phase 5).
+func TestSignAsksTheBuildItsVersion(t *testing.T) {
+	dir, app, k := release(t)
+	url := "https://example.com/Keepin.exe"
+	err := run([]string{"sign", "-key", k.Private, "-app", app, "-version", "0.5.1", "-url", url, "-out", filepath.Join(dir, "m1.json")}, new(bytes.Buffer), fixedNow)
+	if err == nil || !strings.Contains(err.Error(), `"0.5.0"`) {
+		t.Fatalf("another version: %v", err)
+	}
+	delete(probeAnswer, app)
+	if err := run([]string{"sign", "-key", k.Private, "-app", app, "-version", "0.5.0", "-url", url, "-out", filepath.Join(dir, "m2.json")}, new(bytes.Buffer), fixedNow); err == nil {
+		t.Fatal("signed a file that does not answer the probe")
+	}
+	for _, f := range []string{"m1.json", "m2.json"} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err == nil {
+			t.Fatalf("%s written", f)
+		}
+	}
+}
+
+func TestKeysChecksWhatABuildReads(t *testing.T) {
+	_, _, k := release(t)
+	var out bytes.Buffer
+	if err := run([]string{"keys", "-keys", k.Public}, &out, fixedNow); err != nil || !strings.Contains(out.String(), k.ID) {
+		t.Fatalf("keys: %v %q", err, out.String())
+	}
+	for name, args := range map[string][]string{
+		"not base64":        {"-keys", "not-a-key"},
+		"threshold above":   {"-keys", k.Public, "-threshold", "2"},
+		"threshold not int": {"-keys", k.Public, "-threshold", "one"},
+		"none":              {"-keys", ""},
+	} {
+		if err := run(append([]string{"keys"}, args...), new(bytes.Buffer), fixedNow); err == nil {
+			t.Errorf("%s: taken", name)
+		}
 	}
 }

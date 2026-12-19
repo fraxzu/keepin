@@ -154,6 +154,30 @@ func (c *Checker) newer(a Artifact) bool {
 	return err == nil && cmp > 0
 }
 
+// ReadyToApply returns the verified download to put in place and what it
+// is. It is ready only in a build with the channel, and only while the
+// kept manifest, signed by this build's keys for its channel, still offers
+// exactly it: update.json alone is not believed (review of Phase 5).
+func (c *Checker) ReadyToApply() (string, *Artifact, bool) {
+	if !c.On() {
+		return "", nil, false
+	}
+	st := c.State()
+	if st.Available == nil || st.Ready == "" {
+		return "", nil, false
+	}
+	raw, err := os.ReadFile(c.manifestCopy())
+	if err != nil {
+		return "", nil, false
+	}
+	m, newer, err := Verify(raw, Check{Keys: c.cfg.Keys, Channel: c.cfg.Channel, Running: c.cfg.Running, Now: c.cfg.Now()})
+	if err != nil || !newer || m.App != *st.Available {
+		return "", nil, false
+	}
+	a := m.App
+	return filepath.Join(c.cfg.Dir, st.Ready), &a, true
+}
+
 // Due reports whether a check is due: none yet, the last a day ago, and
 // no failed one within the hour.
 func (c *Checker) Due() bool {

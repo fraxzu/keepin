@@ -128,6 +128,9 @@ type Deps struct {
 	// not start (PRD 9.4), to tell once: the failed version and the one
 	// running again.
 	RolledBack [2]string
+	// ApplyFailed is why the last update could not be put in place
+	// ("write", "start", "other") and its version, to show in Settings.
+	ApplyFailed [2]string
 }
 
 // Updates checks for and downloads new versions: update.Checker.

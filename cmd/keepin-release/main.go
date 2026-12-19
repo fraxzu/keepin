@@ -10,11 +10,14 @@
 //	    SHA-256, and checks it the way Keepin will before writing it.
 //	keepin-release verify -manifest manifest.json -keys B64[,B64…] [-app Keepin.exe]
 //	    checks a manifest (and the file it names) the way Keepin will.
+//	keepin-release keys -keys B64[,B64…] [-threshold N]
+//	    checks public keys the way a build reads them (build.ps1 runs it).
 //
 // docs/RELEASING.md tells the steps.
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -22,6 +25,9 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"keepin.my.id/desktop/internal/selfupdate"
+	"keepin.my.id/desktop/internal/update"
 )
 
 func main() {
@@ -35,7 +41,13 @@ const usage = `usage:
   keepin-release keygen -out DIR
   keepin-release sign -key FILE[,FILE...] -app FILE -version V -url URL -out FILE
                       [-notes URL] [-channel stable] [-serial N] [-expires 2160h]
-  keepin-release verify -manifest FILE -keys B64[,B64...] [-threshold N] [-app FILE] [-running V]`
+  keepin-release verify -manifest FILE -keys B64[,B64...] [-threshold N] [-app FILE] [-running V]
+  keepin-release keys -keys B64[,B64...] [-threshold N]`
+
+// probe asks a build its version; tests replace it.
+var probe = func(app string) (string, error) {
+	return selfupdate.RunProbe(context.Background(), app)
+}
 
 func run(args []string, out io.Writer, now func() time.Time) error {
 	if len(args) == 0 {
@@ -80,6 +92,7 @@ func run(args []string, out io.Writer, now func() time.Time) error {
 		}
 		o.Keys = strings.Split(*keys, ",")
 		o.Now = now()
+		o.Probe = probe
 		raw, m, err := sign(o)
 		if err != nil {
 			return err
@@ -89,6 +102,21 @@ func run(args []string, out io.Writer, now func() time.Time) error {
 		}
 		fmt.Fprintf(out, "%s: %s %s, %d bytes, sha256 %s, serial %d, expires %s\n",
 			*dst, m.Channel, m.App.Version, m.App.Size, m.App.SHA256, m.Version, m.Expires.Format(time.RFC3339))
+		return nil
+	case "keys":
+		keys := fs.String("keys", "", "public keys, standard base64, comma-separated")
+		threshold := fs.String("threshold", "", "signatures needed (default 1)")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		k, err := update.ParseKeys(*keys, *threshold)
+		if err != nil {
+			return err
+		}
+		for id := range k.Public {
+			fmt.Fprintf(out, "key id %s\n", id)
+		}
+		fmt.Fprintf(out, "threshold %d of %d\n", k.Threshold, len(k.Public))
 		return nil
 	case "verify":
 		var o verifyOptions

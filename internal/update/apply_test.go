@@ -64,3 +64,41 @@ func TestASkippedReleaseIsNotOffered(t *testing.T) {
 		t.Fatalf("next release: %+v, %v", a, err)
 	}
 }
+
+// Only a build with the channel, whose keys signed the kept manifest that
+// offers the download, applies it (review of Phase 5).
+func TestReadyToApplyNeedsTheChannelAndItsSignature(t *testing.T) {
+	h, s, dir := newHost(t), newSigner(t), t.TempDir()
+	h.publish(t, s, 7, "0.5.0", []byte("Keepin 0.5.0"))
+	c := checker(t, h, s, dir)
+	if _, err := c.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	path, err := c.Download(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, a, ok := checker(t, h, s, dir).ReadyToApply(); !ok || p != path || a.Version != "0.5.0" {
+		t.Fatalf("ReadyToApply = %q %+v %v", p, a, ok)
+	}
+	// A build without the channel, on the same profile.
+	dev := New(Config{Running: "0.4.0-phase4", Dir: dir, Now: func() time.Time { return now }})
+	if _, _, ok := dev.ReadyToApply(); ok {
+		t.Fatal("a build without the channel applies the download")
+	}
+	// A build with other keys.
+	other := newSigner(t)
+	if _, _, ok := checker(t, h, other, dir).ReadyToApply(); ok {
+		t.Fatal("a build with other keys applies the download")
+	}
+	// update.json naming another file than the manifest offers.
+	c2 := checker(t, h, s, dir)
+	c2.mu.Lock()
+	a := *c2.st.Available
+	a.Size++
+	c2.st.Available = &a
+	c2.mu.Unlock()
+	if _, _, ok := c2.ReadyToApply(); ok {
+		t.Fatal("an offer the manifest does not sign is applied")
+	}
+}

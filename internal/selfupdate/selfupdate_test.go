@@ -25,6 +25,9 @@ func TestMain(m *testing.M) {
 	for _, a := range os.Args[1:] {
 		switch a {
 		case ProbeArg:
+			if os.Getenv(versionEnv) == "hang" {
+				time.Sleep(time.Minute)
+			}
 			if v := os.Getenv(versionEnv); v != "" {
 				fmt.Println(v)
 				os.Exit(0)
@@ -140,6 +143,7 @@ func TestApplyRenamesTheFileOfARunningKeepin(t *testing.T) {
 func TestAVersionThatDoesNotAnswerIsNotApplied(t *testing.T) {
 	for name, answer := range map[string]string{"another version": "0.6.1", "no answer": ""} {
 		t.Run(name, func(t *testing.T) {
+			refused := name == "another version" // a probe that did not end is tried again
 			st := newSetup(t, false)
 			t.Setenv(versionEnv, answer)
 			u := st.updater("0.5.0")
@@ -154,8 +158,11 @@ func TestAVersionThatDoesNotAnswerIsNotApplied(t *testing.T) {
 					t.Fatalf("%s left behind", filepath.Base(p))
 				}
 			}
-			if !st.updater("0.5.0").Refused(st.art.SHA256) {
-				t.Fatal("the release is offered again")
+			if got := st.updater("0.5.0").Refused(st.art.SHA256); got != refused {
+				t.Fatalf("refused = %v, want %v", got, refused)
+			}
+			if r := st.updater("0.5.0").Record(); r.Failed != FailStart || r.FailedVersion != "0.6.0" {
+				t.Fatalf("failure kept = %q %q", r.Failed, r.FailedVersion)
 			}
 		})
 	}
@@ -284,5 +291,120 @@ func TestRunProbeIsBounded(t *testing.T) {
 	t.Setenv(versionEnv, "1.2.3")
 	if v, err := RunProbe(ctx, self); err != nil || v != "1.2.3" {
 		t.Fatalf("RunProbe = %q, %v", v, err)
+	}
+}
+
+func TestRunProbeTimesOut(t *testing.T) {
+	old := probeTimeout
+	probeTimeout = time.Second
+	defer func() { probeTimeout = old }()
+	self, _ := os.Executable()
+	t.Setenv(versionEnv, "hang")
+	start := time.Now()
+	if _, err := RunProbe(context.Background(), self); err == nil {
+		t.Fatal("a probe that never answers succeeded")
+	}
+	if d := time.Since(start); d > 10*time.Second {
+		t.Fatalf("the probe took %v", d)
+	}
+}
+
+// The earlier copy, closing late after the swap, finds the release in
+// place and leaves it, record and all (review of Phase 5).
+func TestASecondApplyOfTheSameReleaseChangesNothing(t *testing.T) {
+	st := newSetup(t, false)
+	if err := st.updater("0.5.0").Apply(context.Background(), st.ready, st.art); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.updater("0.5.0").Apply(context.Background(), st.ready, st.art); err != nil {
+		t.Fatalf("second Apply = %v", err)
+	}
+	if r := st.updater("0.5.0").Record(); r.Phase != Installed || r.To != "0.6.0" {
+		t.Fatalf("record = %+v, want still installed", r)
+	}
+	if !same(t, st.exe, st.ready) {
+		t.Fatal("Keepin.exe changed")
+	}
+}
+
+// A rollback that fails for a moment (a file held) is tried at the next
+// start, never taken as healthy.
+func TestAFailedRollbackIsTriedAgain(t *testing.T) {
+	st := newSetup(t, false)
+	if err := st.updater("0.5.0").Apply(context.Background(), st.ready, st.art); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < MaxStarts; i++ {
+		st.updater("0.6.0").Begin()
+	}
+	// Keepin.exe.bad is a folder: the rename onto it fails.
+	_ = os.MkdirAll(filepath.Join(st.exe+".bad", "held"), 0o755)
+	if exit, _ := st.updater("0.6.0").Begin(); exit {
+		t.Fatal("exit though the rollback failed")
+	}
+	if r := st.updater("0.6.0").Record(); r.Phase != Installed {
+		t.Fatalf("phase = %q, want still installed", r.Phase)
+	}
+	_ = os.RemoveAll(st.exe + ".bad")
+	if exit, _ := st.updater("0.6.0").Begin(); !exit {
+		t.Fatal("not taken back at the next start")
+	}
+}
+
+// A rollback whose record was not saved is settled by the earlier version.
+func TestARollbackWithoutItsRecordIsSettled(t *testing.T) {
+	st := newSetup(t, false)
+	if err := st.updater("0.5.0").Apply(context.Background(), st.ready, st.art); err != nil {
+		t.Fatal(err)
+	}
+	// The files as a rollback leaves them; the record still says installed.
+	_ = os.Rename(st.exe, st.exe+".bad")
+	_ = os.Rename(st.exe+".prev", st.exe)
+	u := st.updater("0.5.0")
+	_, n := u.Begin()
+	if n == nil || n.Failed != "0.6.0" {
+		t.Fatalf("notice = %+v", n)
+	}
+	if !u.Refused(st.art.SHA256) {
+		t.Fatal("the release taken back is offered again")
+	}
+	if _, err := os.Stat(st.exe + ".bad"); err == nil {
+		t.Fatal("Keepin.exe.bad left behind")
+	}
+}
+
+// A record about another copy of Keepin.exe is left alone.
+func TestAnotherCopysRecordIsLeftAlone(t *testing.T) {
+	st := newSetup(t, false)
+	if err := st.updater("0.5.0").Apply(context.Background(), st.ready, st.art); err != nil {
+		t.Fatal(err)
+	}
+	other := New(Config{Exe: filepath.Join(st.dir, "portable", "Keepin.exe"), Dir: filepath.Join(st.dir, "updates"),
+		Running: "0.6.0", Replace: hostfs.Replace})
+	for i := 0; i < MaxStarts+2; i++ {
+		if exit, _ := other.Begin(); exit {
+			t.Fatal("another copy took this one back")
+		}
+	}
+	other.MarkHealthy()
+	if r := st.updater("0.6.0").Record(); r.Phase != Installed || r.Starts != 0 {
+		t.Fatalf("record = %+v, want untouched", r)
+	}
+}
+
+func TestAFolderThatTakesNoFilesIsFoundBeforeTheProbe(t *testing.T) {
+	st := newSetup(t, false)
+	probed := false
+	u := New(Config{Exe: filepath.Join(st.dir, "missing", "Keepin.exe"), Dir: filepath.Join(st.dir, "updates"),
+		Running: "0.5.0", Replace: hostfs.Replace,
+		Probe: func(context.Context, string) (string, error) { probed = true; return "0.6.0", nil }})
+	if err := u.Apply(context.Background(), st.ready, st.art); !errors.Is(err, ErrWrite) {
+		t.Fatalf("Apply = %v, want ErrWrite", err)
+	}
+	if probed {
+		t.Fatal("probed before finding the folder takes no files")
+	}
+	if r := u.Record(); r.Failed != FailWrite {
+		t.Fatalf("failure kept = %q", r.Failed)
 	}
 }

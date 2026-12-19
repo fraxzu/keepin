@@ -1,4 +1,5 @@
-; Keepin Desktop per-user installer (PRD 9.4, 10.1), for Inno Setup 6.
+; Keepin Desktop per-user installer (PRD 9.4, 10.1), for Inno Setup 6.3 or
+; later (x64compatible).
 ; https://jrsoftware.org/isinfo.php - free, no paid service needed.
 ;
 ; Build (after scripts\build.ps1):
@@ -36,7 +37,6 @@ VersionInfoProductTextVersion={#AppVersion}
 PrivilegesRequired=lowest
 DefaultDirName={userpf}\Keepin
 DisableDirPage=yes
-DefaultGroupName=Keepin
 DisableProgramGroupPage=yes
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -97,6 +97,10 @@ begin
     Exit;
   DataDir := ExpandConstant('{localappdata}\Keepin');
   if UninstallSilent or not DirExists(DataDir) then
+    Exit;
+  // Keepin.exe still there means Keepin still runs: its data is in use and
+  // is not offered for removal.
+  if FileExists(ExpandConstant('{app}\Keepin.exe')) then
     Exit;
   if SuppressibleMsgBox(FmtMessage(CustomMessage('RemoveData'), [DataDir]),
       mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then

@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"keepin.my.id/desktop/internal/i18n"
+	"keepin.my.id/desktop/internal/jobs"
 	"keepin.my.id/desktop/internal/settings"
 )
 
@@ -223,12 +224,11 @@ func updatesGroup(m *Model) {
 		ui.Show(func() bool { st := m.upd.Get(); return st.Available != nil && st.Ready == "" && m.updBusy.Get() == "" }, func() {
 			button("primary", iconDownload, m.t("settings.update.download"), m.downloadUpdate).Style(smallPill)
 		})
-		// Restarting is offered while no job runs: the queue is never
-		// cut for an update (PRD 9.4).
+		// Restarting is offered once the queue is done: an update never
+		// cuts it (PRD 9.4).
 		ui.Show(func() bool {
 			st := m.upd.Get()
-			m.jobs.Get()
-			return m.d.Restart != nil && st.Available != nil && st.Ready != "" && m.updBusy.Get() == "" && !m.d.Jobs.Running()
+			return m.d.Restart != nil && st.Available != nil && st.Ready != "" && m.updBusy.Get() == "" && queueDone(m.jobs.Get())
 		}, func() {
 			button("primary", iconRetry, m.t("settings.update.restart"), m.d.Restart).Style(smallPill)
 		})
@@ -239,4 +239,24 @@ func updatesGroup(m *Model) {
 	ui.Show(func() bool { return m.updErr.Get() != "" }, func() {
 		ui.Text(func() string { return i18n.T(m.lang.Get(), m.updErr.Get()) }).Style(metaText)
 	})
+	// Why the download waiting was not put in place at the last close.
+	ui.Show(func() bool {
+		st, f := m.upd.Get(), m.d.ApplyFailed
+		return f[0] != "" && st.Available != nil && st.Ready != "" && st.Available.Version == f[1]
+	}, func() {
+		ui.Text(func() string {
+			f := m.d.ApplyFailed
+			return i18n.F(m.lang.Get(), "settings.update.applyfail."+f[0], f[1])
+		}).Style(metaText).Role(ui.RoleStatus)
+	})
+}
+
+// queueDone reports whether no job is left to finish.
+func queueDone(js []jobs.Job) bool {
+	for _, j := range js {
+		if !j.State.Finished() {
+			return false
+		}
+	}
+	return true
 }

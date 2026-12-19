@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"keepin.my.id/desktop/internal/selfupdate"
 	"keepin.my.id/desktop/internal/update"
 )
 
@@ -83,6 +84,9 @@ type signOptions struct {
 	Serial                            int64
 	Valid                             time.Duration
 	Now                               time.Time
+	// Probe asks the build its version, as Keepin does before it puts a
+	// release in place.
+	Probe func(app string) (string, error)
 }
 
 // sign builds and signs the manifest of a release, then checks the result
@@ -94,6 +98,18 @@ func sign(o signOptions) ([]byte, *update.Manifest, error) {
 	}
 	if o.Serial == 0 {
 		o.Serial = o.Now.Unix()
+	}
+	// A manifest naming another version than the build's own would be
+	// refused by every Keepin, and that file never offered again.
+	if o.Probe == nil {
+		return nil, nil, errors.New("sign: no way to ask the build its version")
+	}
+	answered, err := o.Probe(o.App)
+	if err != nil {
+		return nil, nil, fmt.Errorf("sign: %s does not answer %s: %v", o.App, selfupdate.ProbeArg, err)
+	}
+	if answered != o.Version {
+		return nil, nil, fmt.Errorf("sign: %s is version %q, not %q", o.App, answered, o.Version)
 	}
 	size, sum, err := hashFile(o.App)
 	if err != nil {
