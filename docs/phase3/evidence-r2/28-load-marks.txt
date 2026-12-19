@@ -1,0 +1,10 @@
+20011 idle before
+20534 tiktok lookup start
+25130 tiktok lookup done
+27190 tiktok download start
+35322 tiktok saved
+45758 facebook lookup start
+53255 facebook lookup done
+56266 mp3 job start
+75536 mp3 saved
+115550 idle after

@@ -1,32 +1,301 @@
 # Laporan serah terima Phase 3 — Keepin Desktop (lima platform)
 
 ```text
-Keepin Desktop · Phase 3 · Revisi 1 · 0.3.0-phase3 · 19 Desember 2026 · acuan PRD v1.3
-Keputusan        Revisi 1 atas review independen GPT Codex (PR #5, head 43ccda7): P3-01 sampai
-                 P3-04 diperbaiki (§R1). Diajukan untuk re-review. PR #5 belum di-merge.
-                 Phase 4 belum dimulai.
+Keepin Desktop · Phase 3 · Revisi 2 · 0.3.0-phase3 · 19 Desember 2026 · acuan PRD v1.3
+Keputusan        Revisi 2 atas re-review Codex (PR #5, head 2a5e103): P3-R1-01 dan P3-R1-02
+                 diperbaiki, ditambah temuan tiga review independen subagen (§R2). Diajukan
+                 kepada pemilik untuk persetujuan merge. PR #5 belum di-merge. Phase 4 belum
+                 dimulai.
 Repositori       github.com/fraxzu/keepin (PRIVATE), branch feature/phase3-platforms
-Artefak          Keepin.exe · 19.565.056 byte (19,57 MB) · build bersih commit b3286f7
-                 (scripts\build.ps1 tanpa argumen, versi 0.3.0-phase3, dapat direproduksi)
-                 SHA-256 ac26191518a7e44eeec05c07408da661010c2950466296cd157be46d4972db86
-                 (Revisi 0, 758cc52: 19.539.456 byte, a9f667b1…; Phase 2 final 17.972.224 byte)
-Build terukur    Semua angka di bawah diukur pada artefak ini (§R1.5). MB desimal (PRD 12.1).
+Artefak          Keepin.exe · 19.585.024 byte (19,59 MB) · build bersih commit edd45a9
+                 (scripts\build.ps1 tanpa argumen, versi 0.3.0-phase3; cache dikosongkan lalu
+                 dibangun ulang, hash sama)
+                 SHA-256 0e9f8f43e250502be50ce2257967f525ca0a468f9be88d5093fc3abe15099cfd
+                 (Revisi 1, b3286f7: 19.565.056 byte, ac261915…; Revisi 0, 758cc52: 19.539.456)
+Build terukur    Semua angka di bawah diukur pada artefak ini (§R2.6). MB desimal (PRD 12.1).
 Metrik           Target   Hasil                                                          Status
-EXE              < 25 MB  19,57 MB                                                       Lulus
-Startup          < 1 dtk  beban median 13%, maks 25%: peluncuran pertama 256 ms;
-                          21 berikutnya median 188 ms, P95 229 ms, maks 235 ms             Lulus
-RAM privat idle  < 70 MB  peluncuran berikutnya: 50,03 / 49,91 MB (P95)                   Lulus
-                          peluncuran PERTAMA dari folder baru: 83,24 MB (83,91 MB pada    MELAMPAUI,
-                          putaran lain); pengecualian sementara sampai WPR Phase 5         pengecualian pemilik
-                          setelah beban (yt-dlp, MP3): Keepin 66,8 MB                      Di bawah target, tipis
-CPU idle         < 1%     0–0,0085%                                                      Lulus
+EXE              < 25 MB  19,59 MB                                                       Lulus
+Startup          < 1 dtk  dua seri @22 peluncuran: peluncuran berikutnya median 209 / 211 ms,
+                          P95 278 / 242 ms; 12 peluncuran pertama dari folder baru
+                          341–497 ms (sama dengan Revisi 1)                               Lulus
+                          satu pencilan: peluncuran pertama seri pertama 1.002 ms, tidak    Dicatat
+                          terulang pada seri ulang (397 ms) dan 12 uji dingin
+RAM privat idle  < 70 MB  peluncuran berikutnya: 50,00 / 49,49 MB (P95)                   Lulus
+                          peluncuran PERTAMA dari folder baru: 83,53 MB                   MELAMPAUI,
+                          (Revisi 1: 83,24); pengecualian sampai WPR Phase 5               pengecualian pemilik
+                          setelah beban (yt-dlp TikTok + Facebook, MP3): Keepin 68,3 MB    Di bawah target, tipis
+CPU idle         < 1%     0%                                                             Lulus
 Installer        < 15 MB  —                                                              Belum terukur (Phase 5)
-Koreksi          Angka idle Revisi 0 (dan Phase 2) dari skrip yang sama dalam MiB, bukan MB
-                 desimal: 47,02 / 47,43 / 47,13 "MB" = 49,30 / 49,73 / 49,42 MB (§R1.6)
 Belum diuji      Narrator didengar langsung, Windows 10, cold start setelah reboot, profil 500
                  riwayat (Phase 4), Deno yang benar-benar dipicu cadangan YouTube (§10),
-                 race detector (tanpa cgo di mesin ini), fase TikTok uji beban (§R1.5)
+                 race detector (tanpa cgo di mesin ini), pemasangan BARU FFmpeg dan Deno dari
+                 penerbit pada kode Revisi 2 (unduhan GitHub ~24–45 kB/s, §R2.5)
 ```
+
+## R2. Revisi 2 — tanggapan atas re-review Codex dan review subagen
+
+Re-review Codex atas `2a5e103` (build `b3286f7`, hash identik) menyatakan
+P3-01 sampai P3-04 lulus dan menemukan dua sisa: **P3-R1-01** (tinggi) dan
+**P3-R1-02** (sedang). Keduanya direproduksi dulu, tes Codex disimpan
+permanen (`internal/components/review_p3r1_audit_test.go`), lalu akar
+masalahnya diperbaiki.
+
+**Alur kerja sementara (keputusan pemilik).** Karena kuota Codex terbatas,
+review lanjutan dilakukan tiga subagen reviewer terpisah, masing-masing
+mulai dari nol tanpa konteks implementasi. Mereka bekerja di worktree
+sendiri tanpa mengubah repositori. Tiap reviewer menulis tes reproduksi
+sendiri. Setiap temuan yang terkonfirmasi direproduksi lagi di sini
+sebelum diperbaiki, lalu tesnya disimpan permanen. Tidak ada perubahan pada
+`PRD.md`, Keepin Web, backend atau VPS.
+
+### R2.1 Reproduksi sebelum perbaikan
+
+| Temuan | Tes | Hasil sebelum |
+| --- | --- | --- |
+| P3-R1-01 | Codex `TestAuditFutureLayout/new_layout` | Gagal 3/3 pada `2a5e103`: skema 2 dengan `components` berbentuk array dianggap rusak; Install menghubungi penerbit dan menimpa berkas |
+| P3-R1-02 | Codex `TestAuditRequiredFiles/incomplete_record` | Gagal 3/3: DLL wajib tidak tercatat dan tidak ada di disk, tetapi Ready dan Acquire memberi akses |
+| (kontrol) | `same_layout`, `complete`, `missing_file` | Lulus 3/3 |
+| Akar masalah sama di `settings.json` (ditemukan saat menelusuri) | `TestNewerFileOfAnotherShapeIsNeverOverwritten` | Gagal pada `2a5e103`: `settings.json` skema baru berbentuk lain dianggap rusak, lalu ditimpa saat disimpan |
+| Review 1: P3-R1-02 lolos lewat sumber lain | `TestApprovedVersionFromAnotherSourceIsNotCurrent` | Gagal pada `cb93aae`: versi disetujui dengan publisher atau aset lain dan DLL hilang tetap Ready; Install tidak berbuat apa-apa |
+| Review 1: kunci skema peka huruf (regresi) | `TestNewerRecordKeyedInAnotherCaseIsHeld`, `TestNewerFileKeyedInAnotherCaseIsNeverOverwritten` | Gagal pada `cb93aae`, lulus pada `2a5e103`: `"SchemaVersion": 2` tidak lagi dilindungi |
+| Review 1: tampilan setelah gagal simpan | `TestFailedSaveOverNewerSettingsGoesBack` | Gagal: pesan "kembali ke nilai yang tersimpan" muncul, tetapi tampilan tidak kembali |
+| Review 2: instalasi lama hilang | `TestLostReplacementIsBrokenNotReady` | Gagal pada `e764dc0`: folder pengganti tertahan Windows sehingga folder lama hilang bersama staging, tetapi status Ready dan Acquire memberi exe yang tidak ada |
+| Review 2: waktu kuadratik | `TestSchemaOfIsLinear` | Gagal pada `e764dc0`: 3 juta digit `schemaVersion` butuh 10,5 dtk di setiap startup |
+| Review 2: `null` ganda, pembulatan 256 bit | `TestSchemaOfReadsOnlyTheVersion`, `TestNewerRecordWithANullDuplicateIsHeld` | Gagal pada `e764dc0` |
+
+Log: `docs/phase3/evidence-r2/01-…04-…`.
+
+### R2.2 Akar masalah dan perbaikan
+
+**P3-R1-01 (`82ce253`, `cb93aae`, `a90c1f8`, `04dc243`).** Isi berkas
+didekode sebagai struktur skema 1 **sebelum** `schemaVersion` diperiksa.
+Akibatnya struktur yang berubah gagal didekode dan berkas dianggap rusak,
+bukan lebih baru. Perbaikannya:
+
+- `fsutil.SchemaOf` membaca `schemaVersion` sendirian lebih dulu, apa pun
+  bentuk anggota lain. Kuncinya dicocokkan seperti `encoding/json`: tidak
+  peka huruf, yang terakhir berlaku, dan `null` tidak mengubah apa pun.
+  Angkanya dibaca persis dari digit dalam waktu linear. Bilangan bulat
+  tetap. Pecahan di atas 1 dibulatkan ke atas, sehingga terbaca lebih baru.
+  Pecahan di bawah 1 tidak sah. Nilai di luar int32 dipotong ke batasnya.
+- Skema lebih baru ditahan apa pun bentuknya: tidak dipakai, dipasang,
+  ditulis, disalin sebagai `.damaged` atau dibersihkan, dan penerbit tidak
+  dihubungi.
+- `settings.json` memakai urutan yang sama. Berkas lebih baru menjadi hanya
+  baca, dan nilai yang masih terbaca sebagai skema 1 dipakai.
+- Berkas tanpa `schemaVersion` tetap dibaca seperti sebelumnya.
+
+**P3-R1-02 (`82ce253`, `0c779e6`).** Kesiapan hanya memeriksa berkas yang
+tercatat, sehingga catatan yang menghilangkan DLL tidak pernah tahu DLL itu
+wajib. Kini:
+
+- Untuk versi yang disetujui, setiap berkas yang disimpan manifes wajib
+  tercatat dengan SHA-256 valid dan ada di disk. Ini berlaku apa pun
+  publisher atau aset catatannya. Bila tidak, statusnya Rusak, Acquire
+  menolak, dan Coba lagi memasang ulang. Pemeriksaan pertama Acquire juga
+  mengecek daftar ini.
+- Versi lama (dipakai sampai pembaruannya berhasil) dipasang dari manifes
+  versinya sendiri, yang tidak dimiliki Keepin ini. Daftar dari catatannya
+  sendiri tetap berlaku, ditambah executable wajib. Dengan begitu rollback
+  tetap berjalan (`TestEarlierVersionKeepsItsOwnFileList`).
+- `Installed.Is(rel)` (versi, publisher, aset) adalah satu-satunya definisi
+  "rilis yang disetujui" untuk Install dan `UpdateAvailable`. Versi yang sama
+  dari sumber lain ditawarkan sebagai pembaruan, dengan label "Versi 9.1
+  dari sumber resmi tersedia" (`dec0965`).
+
+**Pengganti untuk versi yang sama (`0c779e6`, `cd4077d`, `edd45a9`).**
+Install kini bisa berjalan dari Ready untuk versi yang sama. Kode lama
+menghapus folder versi itu sebelum memindahkan yang baru, jadi gagal tulis
+catatan membuat catatan menunjuk berkas yang terhapus.
+
+- Folder lama dipindah ke staging dan kembali utuh bila langkah mana pun
+  gagal.
+- Bila folder lama tidak bisa kembali (Windows menahan berkas), komponen
+  menjadi Rusak, tidak dijalankan berdasarkan pemeriksaan lamanya, dan Coba
+  lagi memasang ulang.
+- Restore hanya menyentuh folder yang diketahui sudah ditempatkan.
+- Pemeriksaan pertama Acquire yang gagal saat transaksi berjalan tidak lagi
+  menimpa fasenya. Itu sebelumnya membuka jalan bagi transaksi kedua. Kini
+  hasilnya jatuh ke Rusak bila transaksi gagal, dan hanya berlaku untuk
+  catatan yang diperiksa.
+
+**UI (`e764dc0`).** Setelah gagal menyimpan ke `settings.json` yang lebih
+baru, tampilan kembali ke nilai yang terbaca. Pesannya muncul dalam bahasa
+yang tampil.
+
+### R2.3 Review independen subagen
+
+| Review | Cakupan | Temuan terkonfirmasi | Tindakan |
+| --- | --- | --- | --- |
+| 1 | `2a5e103..cb93aae` | Sedang: P3-R1-02 lolos lewat publisher/aset lain. Rendah: kunci skema peka huruf (regresi). Lain-lain: tampilan setelah gagal simpan | Diperbaiki, tes permanen |
+| 2 | `cb93aae..e764dc0` | Sedang: instalasi lama hilang saat restore gagal; waktu kuadratik `SchemaOf`. Rendah: pembulatan 256 bit; `null` ganda; tes pengganti yang tidak menangkap restore kosong | Diperbaiki, tes permanen |
+| 3 | `e764dc0..dec0965`, dengan fuzz 300.000 angka terhadap `big.Rat` dan 50.000 objek terhadap `encoding/json` | Tidak ada. Dugaan rendah: restore mengandalkan `Stat`; `checked` tanpa cek catatan | Keduanya dikeraskan (`edd45a9`); tes reviewer disimpan (`replace_branches_test.go`, `schema_reference_test.go`, seed tetap) |
+
+Juga diselidiki: satu kegagalan `TestDecisions` ("transaction never ended")
+pada satu run penuh saat mesin sangat sibuk. Tes lain yang biasanya
+< 0,1 dtk saat itu butuh 2–6 dtk. Reviewer 1 tidak menemukan siklus kunci
+atau jalur tanpa batas waktu. Tes itu lulus 300 kali dengan `-cpu 1,2,8`
+dan 120 kali di samping 16 suite paralel, terlambat paling lama 1,07 dtk
+dari batas 10 dtk. Kesimpulannya beban mesin. Tidak muncul lagi pada lima
+run penuh sesudahnya.
+
+### R2.4 Tes regresi dan uji mutasi
+
+Tes baru (31 fungsi):
+
+- Codex, 2 fungsi dengan 5 subtes: `review_p3r1_audit_test.go`.
+- `internal/components/revision2_test.go`, 14 fungsi:
+  - skema lebih baru berbentuk apa pun (10 bentuk);
+  - skema tanpa angka, sehingga rusak (7 bentuk);
+  - skema `1.0`;
+  - berkas wajib tidak tercatat, baik ada maupun tidak di disk;
+  - Acquire memeriksa daftar wajib;
+  - versi lama memakai daftarnya sendiri;
+  - executable wajib untuk setiap versi;
+  - versi disetujui dari sumber lain, tidak lengkap maupun lengkap;
+  - kunci beda huruf;
+  - pengganti gagal dengan berkas penanda;
+  - pengganti hilang menjadi Rusak;
+  - pemeriksaan gagal saat transaksi;
+  - `null` ganda.
+- `internal/components/replace_branches_test.go` (reviewer 3), 4 fungsi:
+  setiap cabang gagal pengganti versi sama.
+- `internal/fsutil`, 6 fungsi: `schema_test.go` (bentuk, angka, kunci,
+  waktu linear) dan `schema_reference_test.go` (reviewer 3: acuan persis
+  `big.Rat`, eksponen besar, `encoding/json`, masukan puluhan MB).
+- `internal/settings`, 3 fungsi: berkas lebih baru berbentuk lain, berkas
+  tanpa skema, kunci beda huruf dan `null`.
+- `internal/ui`, 2 fungsi: kembali setelah gagal simpan, label sumber resmi.
+
+**Uji mutasi.** 32 pertahanan dimatikan satu per satu pada salinan
+terpisah. Semuanya ditangkap tes bernama, dan setiap mutasi tetap
+terkompilasi. Log: `05-…07-mutation-*.log`.
+
+| Pertahanan | Tes yang gagal |
+| --- | --- |
+| Skema dibaca lebih dulu / skema lebih baru ditahan | `TestAuditFutureLayout`, `TestNewerRecordIsHeld`, `TestNewerRecordOfAnyShapeIsHeld` |
+| Pembulatan pecahan, batas int32, string bukan angka | `TestSchemaOfReadsOnlyTheVersion`, `TestNewerRecordOfAnyShapeIsHeld`, `TestRecordWithoutANumericSchemaIsDamaged` |
+| Kunci tidak peka huruf, yang terakhir, `null` diabaikan, data sesudah objek | `TestSchemaOfReadsOnlyTheVersion`, `TestNewerRecordKeyedInAnotherCaseIsHeld`, `TestNewerFileKeyedInAnotherCaseIsNeverOverwritten`, `TestNewerRecordWithANullDuplicateIsHeld` |
+| Daftar wajib di validasi dan di Acquire | `TestAuditRequiredFiles`, `TestRecordWithoutARequiredFileIsBroken`, `TestAcquireChecksTheRequiredFiles`, `TestApprovedVersionFromAnotherSourceIsNotCurrent` |
+| Versi lama memakai daftarnya sendiri | `TestEarlierVersionKeepsItsOwnFileList` |
+| `Is` untuk Install dan `UpdateAvailable` | `TestFailedReplacementOfTheSameVersionKeepsIt`, `TestCompleteRecordFromAnotherSourceIsAnUpdate` |
+| Pindah ke samping, kembali, Rusak bila hilang | `TestFailedReplacementOfTheSameVersionKeepsIt`, `TestLostReplacementIsBrokenNotReady` |
+| `failCheck` per catatan dan saat transaksi | `TestFailedCheckDuringATransaction` |
+| `settings.json` lebih baru hanya baca; berkas tanpa skema | `TestNewerFileIsNeverOverwritten`, `TestNewerFileOfAnotherShapeIsNeverOverwritten`, `TestFileWithoutSchemaIsRead` |
+| UI kembali dan pesan sesudahnya; label sumber resmi | `TestFailedSaveOverNewerSettingsGoesBack`, `TestSameVersionFromAnotherSourceSaysSo` |
+
+Dua pengerasan terakhir (`edd45a9`: penanda `placed` dan `checked` hanya
+untuk catatan yang diperiksa) menutup dugaan yang tidak bisa direproduksi
+secara deterministik. Keduanya tidak tercakup uji mutasi.
+
+### R2.5 Hasil sesudah perbaikan
+
+- Perintah Codex pada `edd45a9`: kelima subtes audit lulus 3/3, dan
+  `^TestReview` di components dan ui lulus 3/3 (`08-…`).
+- gofmt, `go mod verify`, `go vet ./...` bersih. `go test -count=1 ./...`:
+  256 fungsi uji, 252 lulus, 4 dilewati, 0 gagal, ditambah 102 subtes
+  (Revisi 1: 225 dan 221). Rinciannya di `09-full-suite-edd45a9.log`.
+- Android ARM64 (sama dengan CI): 23 paket shared core build dan vet,
+  17 biner uji tertaut. `fsutil` juga build untuk `GOARCH=386` dan
+  `android/arm` (int 32 bit).
+- Satu catatan untuk bisect: `0c779e6` memuat satu tes kunci beda huruf
+  yang baru lulus di `a90c1f8`. Setiap commit tetap terkompilasi.
+- **Uji nyata pada kode Revisi 2:**
+  - Profil yang dipasang kode lama (yt-dlp 2026.12.12, FFmpeg 9 berkas,
+    Deno 2.9.9) lolos validasi baru tanpa perubahan. `TestRealMP3`
+    mengonversi dan FFmpeg asli mendekodekan hasilnya (`10-…`).
+  - Pemasangan baru yt-dlp dari penerbit lulus, termasuk tanda tangan
+    OpenPGP dan probe. Unduhan 23,7 MB itu butuh 8 mnt 36 dtk.
+  - **Pemasangan baru FFmpeg dan Deno tidak selesai.** Unduhan GitHub hanya
+    sekitar 24–45 kB/s, sementara TikTok pada menit yang sama cepat. Dua
+    percobaan dihentikan (`11-…`, `12-…`). Sweep membuang staging yang
+    terputus saat pembukaan berikutnya. Percobaan ketiga dengan batas
+    90 menit masih berjalan saat laporan ini ditulis.
+- Race detector tidak dijalankan (tanpa cgo).
+
+### R2.6 Benchmark pada build final `edd45a9`
+
+Mesin yang sama dan aplikasi lain pengguna tetap berjalan; bebannya
+dicatat. MB desimal. Sebagian pengukuran berlangsung bersamaan dengan
+unduhan uji nyata yang lambat (CPU hampir nol).
+
+| Metrik | Revisi 1 `b3286f7` | Codex atas `b3286f7` | Revisi 2 `edd45a9` | Target |
+| --- | --- | --- | --- | --- |
+| EXE | 19.565.056 B | 19.565.056 B | 19.585.024 B | < 25 MB |
+| Startup, peluncuran berikutnya | median 188, P95 229 ms | median 237, P95 529 ms | median 209 / 211, P95 278 / 242 ms (dua seri) | < 1.000 ms |
+| Startup, peluncuran pertama dari folder baru | 256 ms | 249 ms | 341–497 ms (6 uji dingin; Revisi 1 pada uji yang sama 341–456 ms); satu pencilan 1.002 ms | < 1.000 ms |
+| RAM peluncuran pertama | 83,24 MB | 82,79 MB | **83,53 MB** | < 70 MB (pengecualian) |
+| RAM pembukaan ulang (P95) | 49,91–50,03 MB | 49,33–50,00 MB | 49,49–50,00 MB | < 70 MB |
+| CPU idle | 0–0,0085% | 0% | 0% | < 1% |
+
+- **Startup:** abinput (UI Automation, kolom tautan menerima teks), beban
+  median 9–22%.
+  - A/B 10 pasang: Revisi 1 lawan Revisi 2 median 198 lawan 222 ms. Dengan
+    urutan dibalik, 212 lawan 193 ms. Seri file yang sama juga menunjukkan
+    posisi kedua sekitar 20 ms lebih lambat, jadi selisihnya bias posisi,
+    bukan regresi.
+  - Pencilan 1.002 ms adalah peluncuran pertama salinan baru pada seri
+    pertama (beban maks 40%). Seri ulang dengan salinan baru mulai dari
+    397 ms, dan 12 uji dingin di folder baru 341–497 ms. Pencilan ini dicatat
+    dan tidak dibuang.
+- **Idle:** tiga putaran dari folder baru, 30 dtk stabil lalu 60 sampel.
+  Putaran pertama adalah peluncuran pertama build ini dari jalur itu,
+  83,53 MB. Tetap di bawah pengecualian pemilik sampai WPR Phase 5, tanpa
+  trimming dan tanpa perubahan kriptografi Go.
+- **Beban** (pohon proses per 250 ms; profil dengan yt-dlp dan FFmpeg dari
+  Revisi 0 yang lolos validasi baru). Fase TikTok yang tidak terukur pada
+  Revisi 1 kini terukur.
+
+| Fase | Durasi | Puncak WS privat pohon | Rincian puncak | CPU rata-rata (8 CPU) |
+| --- | --- | --- | --- | --- |
+| Diam sebelum | 20 dtk | 49,7 MB | Keepin 49,7 | 0,1% |
+| Pencarian TikTok (yt-dlp) | 4,6 dtk | 114,6 MB | Keepin 59,6, yt-dlp 53,2 | 3,1% |
+| Unduhan TikTok (yt-dlp) | 8,1 dtk | 123,2 MB | Keepin 67,7, yt-dlp 53,9 | 1,6% |
+| Pencarian Facebook (yt-dlp + probe) | 7,5 dtk | 120,2 MB | Keepin 68,4, yt-dlp 50,1 | 1,2% |
+| MP3 2 mnt 16 dtk (unduh, pisah audio, FFmpeg, cek) | 19,3 dtk | 75,6 MB | Keepin 68,3, FFmpeg 6,6 | 0,3% |
+| Diam sesudah | 40 dtk | 68,3 MB | Keepin 68,3 | 0,0% |
+
+  Tidak ada proses anak tersisa. Media uji (MP4 655.824 B, MP3
+  1.842.931 B) ditaruh lewat `subst K:` sementara, lalu dihapus dan `K:`
+  dilepas. Setelah beban, Keepin 68,3 MB, 1,5 MB lebih tinggi dari Revisi 1
+  karena kini satu unduhan TikTok ikut berjalan. Target 70 MB berlaku untuk
+  kondisi diam dari awal (§9.3). Angka ini diserahkan ke investigasi WPR
+  Phase 5 bersama RAM peluncuran pertama.
+
+### R2.7 Dicatat, belum dikerjakan
+
+Ditemukan reviewer, tidak bisa dicapai dari UI atau di luar cakupan.
+Usulannya untuk Phase 4:
+
+- Hapus saat transaksi berjalan hanya membatalkan, lalu versi sebelumnya
+  tetap Ready dengan izin dicabut. Tombol Hapus disembunyikan selama
+  pemasangan, jadi ini hanya terjangkau lewat API.
+- Batal setelah pemeriksaan gagal saat transaksi meninggalkan Rusak tanpa
+  teks rincian.
+- Kedua penulis berkas tidak memeriksa ulang berkas di disk tepat sebelum
+  menimpa. Kalau Keepin lebih baru menulis selama sesi ini berjalan,
+  tulisannya tertimpa. Satu instans membuat ini kecil kemungkinannya.
+- Bila manifes masa depan mengganti nama executable, catatan versi lama
+  menjadi rusak, bukan dipakai sebagai cadangan.
+- Tes mengubah variabel paket `stallTimeout` saat transaksi latar mungkin
+  membacanya. Race detector akan menandainya, tetapi ini hanya terjadi di
+  tes.
+
+### R2.8 Bukti untuk audit akhir Codex
+
+Semua log teks ada di `docs/phase3/evidence-r2/`, dengan jalur lokal
+disamarkan:
+
+- reproduksi sebelum (`01`–`04`);
+- uji mutasi (`05`–`07`);
+- perintah Codex sesudah (`08`);
+- suite penuh (`09`);
+- uji nyata (`10`–`12`);
+- build (`20`);
+- idle, startup dan beban, termasuk sampel pohon proses mentah (`21`–`29`).
+
+Executable dan media tidak disimpan. Build dapat direproduksi dari
+`edd45a9` dengan `scripts\build.ps1`.
 
 ## R1. Revisi 1 — tanggapan atas review Codex (PR #5)
 
@@ -794,10 +1063,24 @@ aeb651d fix(components): validate the record, save removals first and bound meta
 b3286f7 fix(ui): install a consented component once for the jobs waiting for it
 ```
 
+Revisi 2 (re-review Codex dan tiga review subagen):
+
+```text
+82ce253 fix(components): hold a newer record of any shape and require every release file
+cb93aae fix(settings): recognise a newer settings.json of any shape
+0c779e6 fix(components): one definition of the approved release, and replace it safely
+a90c1f8 fix(fsutil): match the schema key as encoding/json does and read it exactly
+e764dc0 fix(ui): go back to the saved settings when a newer file refuses a change
+cd4077d fix(components): never run a replacement that could not come back whole
+04dc243 fix(fsutil): read the schema version exactly in linear time
+dec0965 fix(ui): name the approved source for the same version from another
+edd45a9 fix(components): trust only the placed folder, and checks of the record in use
+```
+
 Ditambah commit dokumen laporan dan tangkapan layar ini. Build dari commit
 dokumen itu hanya berbeda pada `vcs.revision`, sehingga SHA-256-nya berbeda
 dari artefak di atas; ukurannya sama. PR dibuka ke `main` dan tidak di-merge
-sebelum review Codex dan keputusan pemilik.
+sebelum keputusan pemilik.
 
 ## 14. Catatan proses
 
