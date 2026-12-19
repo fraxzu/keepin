@@ -147,7 +147,10 @@ func toolPanel(m *Model, name components.Name, why func() string, required bool)
 		}).Style(metaText)
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Justify(s.End), s.Wrap(true)).Children(func() {
 			ui.Show(func() bool { return installing(get()) }, func() {
-				button("secondary", nil, m.t("tool.cancel"), func() { m.d.Components.Cancel(name) }).Style(smallPill)
+				b := button("secondary", nil, m.t("tool.cancel"), func() { m.d.Components.Cancel(name) }).Style(smallPill)
+				if required && m.onboardOn.Peek() {
+					b.AutoFocus() // the button it replaces had the focus
+				}
 			}, func() {
 				ui.Show(func() bool { return newer(get()) }, func() {}, func() {
 					toolActions(m, name, get, tn, required)
@@ -165,19 +168,25 @@ func toolActions(m *Model, name components.Name, get func() components.Status, t
 		if !required {
 			button("ghost", nil, m.t("tool.remove"), func() { m.remove(name) }).Style(smallPill)
 		}
-		button("primary", iconRetry, m.t("tool.retry"), func() { m.install(name) }).Style(smallPill)
+		b := button("primary", iconRetry, m.t("tool.retry"), func() { m.install(name) }).Style(smallPill)
+		if required && m.onboardOn.Peek() {
+			b.AutoFocus()
+		}
 	}, func() {
 		ui.Show(func() bool { return get().Phase != components.Ready }, func() {
 			ui.Show(func() bool { return !required && get().Decision != components.Later }, func() {
 				button("ghost", nil, m.t("tool.later"), func() { m.later(name) }).Style(smallPill)
 			})
-			button("primary", iconDownload, func() string {
+			b := button("primary", iconDownload, func() string {
 				l := m.lang.Get()
 				if get().Err != nil {
 					return i18n.T(l, "tool.retry")
 				}
 				return i18n.F(l, "tool.install", tn())
 			}, func() { m.install(name) }).Style(smallPill)
+			if required && m.onboardOn.Peek() {
+				b.AutoFocus() // the set-up's one action, and after Batal
+			}
 		})
 	})
 }
@@ -198,7 +207,7 @@ func toolState(m *Model) {
 				return i18n.F(l, "tool.why.ytdlp", i18n.T(l, "tool.for.fallback"))
 			}
 			return i18n.F(l, "tool.why.ytdlp", p.Name())
-		}, false)
+		}, name == components.YtDlp)
 	})
 }
 
@@ -240,7 +249,7 @@ func queueToolPanels(m *Model) {
 				l := m.lang.Get()
 				_, n := waitingFor(m.jobs.Get())
 				return i18n.F(l, "tool.why.waiting", n[name], toolName(l, name))
-			}, false)
+			}, name == components.YtDlp)
 		}
 	})
 }
@@ -362,42 +371,76 @@ func componentsGroup(m *Model) {
 	})
 }
 
-// onboarding reports whether the first start's set-up shows: yt-dlp, which
-// Keepin needs for four platforms and the YouTube fallback, is not in
-// place yet (owner, 2026-12-19). Pakai YouTube dulu, offered after a
-// failed install, puts it off until the next start.
+// needsSetUp reports whether yt-dlp, which Keepin needs, is not in place:
+// never installed, or broken.
+func needsSetUp(st components.Status) bool {
+	return !newer(st) && (st.Installed == nil || st.Phase == components.Broken)
+}
+
+// onboarding reports whether the set-up shows. Whether it does is decided
+// when Keepin opens (yt-dlp not in place, owner 2026-12-19), and it stays
+// until yt-dlp is ready, a repair included; a component breaking later
+// goes through the usual requests and banners, not over the whole window
+// (review of the set-up). Pakai YouTube dulu ends it until the next start.
 func (m *Model) onboarding() bool {
-	if m.d.Components == nil || m.d.NoOnboarding || m.onboardLater.Get() {
-		return false
-	}
-	st, ok := m.comps.Get()[components.YtDlp]
-	return ok && !newer(st) && (st.Installed == nil || st.Phase == components.Broken)
+	return m.onboardOn.Get() && !m.onboardLater.Get()
 }
 
 // onboardingScreen is the first start's set-up, in place of the screens:
-// what Keepin needs and why, then the same request as any component's,
-// without Nanti (PRD 5.6; K02: the size and publisher before anything is
-// downloaded, one consent). Offline, YouTube can be used meanwhile.
+// what Keepin needs and why, the language, then the same request as any
+// component's, without Nanti (PRD 5.6; K02: the size and publisher before
+// anything is downloaded, one consent). After an attempt that did not end
+// in place (a failure, Batal), YouTube can be used meanwhile.
 func onboardingScreen(m *Model) {
-	failed := func() bool {
+	stopped := func() bool {
 		st := m.comps.Get()[components.YtDlp]
-		return !installing(st) && (st.Err != nil || st.Phase == components.Broken || m.toolErr.Get() != "")
+		return !installing(st) && (m.onboardTried.Get() || st.Err != nil || st.Phase == components.Broken || m.toolErr.Get() != "")
+	}
+	problem := func() string {
+		_ = m.comps.Get()
+		if errors.Is(m.d.Components.Problem(), components.ErrDamagedState) {
+			return i18n.T(m.lang.Get(), "tool.damaged.note")
+		}
+		return ""
 	}
 	ui.ScrollView().Style(fill).Children(func() {
 		ui.Column().Style(s.Width(s.Fill), s.MaxWidth(640), s.Padding(contentPad), s.Gap(20)).Role(ui.RoleMain).
 			Label(m.t("onboard.title")).Children(func() {
-			ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center), s.Wrap(true)).Children(func() {
 				LogoMark(s.Palette.Text, 32)
-				ui.Text(m.t("onboard.title")).Style(titleText).Role(ui.RoleHeading).Level(1)
+				ui.Text(m.t("onboard.title")).Style(titleText, s.Grow(1)).Role(ui.RoleHeading).Level(1)
+				// The language, before the one consent is asked (each named
+				// in itself, as in Settings).
+				idx := ui.NewSignal(0)
+				if m.lang.Peek() == i18n.EN {
+					idx.Set(1)
+				}
+				segmented(ui.Segmented(idx, "Indonesia", "English"), 2).Label(m.t("settings.language")).OnChange(func() {
+					if idx.Peek() == 1 {
+						m.lang.Set(i18n.EN)
+					} else {
+						m.lang.Set(i18n.ID)
+					}
+					m.save()
+				})
 			})
 			ui.Text(m.t("onboard.body")).Style(bodyText)
+			ui.Show(func() bool { return problem() != "" }, func() {
+				ui.Text(problem).Style(s.FontSize(sizeMeta), s.TextColor(errorFg))
+			})
 			toolPanel(m, components.YtDlp, m.t("onboard.why"), true)
-			ui.Show(failed, func() {
+			ui.Show(stopped, func() {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center), s.Wrap(true)).Children(func() {
 					ui.Text(m.t("onboard.later.note")).Style(metaText, s.Grow(1), s.Basis(0), s.MinWidth(200))
-					button("ghost", nil, m.t("onboard.later"), func() { m.onboardLater.Set(true) }).Style(smallPill)
+					button("ghost", nil, m.t("onboard.later"), m.onboardDone).Style(smallPill)
 				})
 			})
 		})
 	})
+}
+
+// onboardDone ends the set-up for this run: Pakai YouTube dulu.
+func (m *Model) onboardDone() {
+	m.onboardLater.Set(true)
+	m.toolErr.Set("")
 }

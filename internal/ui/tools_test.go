@@ -206,8 +206,9 @@ func TestToolPromptThenLookupContinues(t *testing.T) {
 		if _, ok := h.tt.AccessNamed(c.install); !ok {
 			t.Fatalf("%s: no %q button", c.lang, c.install)
 		}
-		if _, ok := h.tt.AccessNamed(c.later); !ok {
-			t.Errorf("%s: no %q button", c.lang, c.later)
+		// yt-dlp is required (owner, 2026-12-19): never put off.
+		if _, ok := h.tt.AccessNamed(c.later); ok {
+			t.Errorf("%s: %q offered for yt-dlp", c.lang, c.later)
 		}
 		if comps.count(&comps.installs) != 0 {
 			t.Fatal("installed before consent")
@@ -238,17 +239,21 @@ func TestToolPromptThenLookupContinues(t *testing.T) {
 }
 
 func TestToolLaterAndGivenConsent(t *testing.T) {
+	// yt-dlp, which Keepin needs, is asked for without Nanti, also after
+	// Nanti given by an earlier Keepin (owner, 2026-12-19); nothing is
+	// installed without Pasang.
 	h, comps := newToolHarness(t, 960, 680, false, settings.Defaults())
+	comps.set(components.YtDlp, func(s *components.Status) { s.Decision = components.Later })
 	h.search(tiktokURL)
 	h.until("the request", func() bool { return h.tt.HasText("Komponen untuk yt-dlp") })
-	if err := h.tt.Click("Nanti"); err != nil {
-		t.Fatal(err)
-	}
-	h.until("postponed", func() bool { return h.tt.HasText("yt-dlp ditunda. Pasang kapan saja di sini atau di Pengaturan.") })
+	h.hasAll("yt-dlp diperlukan Keepin, jadi tidak ditunda atau dihapus.")
 	if _, ok := h.tt.AccessNamed("Nanti"); ok {
-		t.Error("Nanti offered again after Nanti")
+		t.Error("Nanti offered for yt-dlp")
 	}
-	if comps.count(&comps.laters) != 1 || comps.count(&comps.installs) != 0 {
+	if _, ok := h.tt.AccessNamed("Pasang yt-dlp"); !ok {
+		t.Error("no Pasang yt-dlp")
+	}
+	if comps.count(&comps.laters) != 0 || comps.count(&comps.installs) != 0 {
 		t.Errorf("laters %v installs %v", comps.laters, comps.installs)
 	}
 	// Consent given before (Pasang, then a failed download): the next need
@@ -383,4 +388,21 @@ func TestMP3SaysItNeedsFFmpeg(t *testing.T) {
 		s.Installed = &components.Installed{Version: s.Release.Version, Publisher: s.Release.Publisher, Asset: s.Release.Asset}
 	})
 	h.until("badge gone", func() bool { return !h.tt.HasText("Perlu FFmpeg") })
+}
+
+// Perbarui in Settings installs the newer version (PRD 9.3).
+func TestSettingsUpdateInstalls(t *testing.T) {
+	h, comps := newToolHarness(t, 960, 1200, false, settings.Defaults())
+	comps.set(components.Deno, func(s *components.Status) {
+		s.Phase, s.Decision = components.Ready, components.Granted
+		s.Installed = &components.Installed{Version: "2.9.8"}
+	})
+	h.tt.Key(ui.Cmd, ui.KeyComma)
+	h.until("settings", func() bool { _, ok := h.tt.AccessNamed("Perbarui Deno"); return ok })
+	if err := h.tt.Click("Perbarui Deno"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(comps.installs, []components.Name{components.Deno}) {
+		t.Errorf("installs %v", comps.installs)
+	}
 }

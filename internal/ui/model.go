@@ -235,11 +235,12 @@ type Model struct {
 	keepHist   *ui.Signal[bool]
 	queueErr   *ui.Signal[string]
 	rolledBack *ui.Signal[[2]string]
-	// onboardLater is Pakai YouTube dulu: the set-up waits for the next
-	// start.
-	onboardLater *ui.Signal[bool]
-	pendingSeen  *ui.Signal[bool]
-	detail       *ui.Signal[int]
+	// onboardOn is the set-up showing (decided at start), onboardLater
+	// Pakai YouTube dulu (until the next start), onboardTried an install
+	// started from it.
+	onboardOn, onboardLater, onboardTried *ui.Signal[bool]
+	pendingSeen                           *ui.Signal[bool]
+	detail                                *ui.Signal[int]
 	// missing holds the history's files not found, checked off the
 	// window's thread (a network drive may be slow); dirErr is a folder
 	// chosen for a job that takes no files.
@@ -315,7 +316,9 @@ func newModel(d Deps) *Model {
 		keepHist:     ui.NewSignal(st.KeepHistory()),
 		queueErr:     ui.NewSignal(""),
 		rolledBack:   ui.NewSignal(d.RolledBack),
+		onboardOn:    ui.NewSignal(false),
 		onboardLater: ui.NewSignal(false),
+		onboardTried: ui.NewSignal(false),
 		pendingSeen:  ui.NewSignal(false),
 		detail:       ui.NewSignal(0),
 		missing:      ui.NewSignalFunc(map[string]bool{}, nil),
@@ -356,6 +359,9 @@ func newModel(d Deps) *Model {
 			all[st.Name] = st
 		}
 		m.comps.Set(all)
+		if st, ok := all[components.YtDlp]; ok && !d.NoOnboarding && needsSetUp(st) {
+			m.onboardOn.Set(true)
+		}
 		d.Components.OnChange(func(st components.Status) {
 			c.Post(func() { m.compChanged(st) })
 		})
@@ -386,6 +392,18 @@ func (m *Model) compChanged(st components.Status) {
 		delete(m.starting, st.Name)
 		m.held[st.Name] = true
 	}
+	// The set-up ends once yt-dlp is in place, and says how each attempt
+	// ended (PRD 5.8: the stages are announced, not only drawn).
+	if st.Name == components.YtDlp && m.onboardOn.Peek() {
+		switch {
+		case st.Phase == components.Ready && st.Installed != nil:
+			m.onboardOn.Set(false)
+			m.toolErr.Set("")
+			m.ctx.Announce(m.now("tool.announce.ready", toolName(m.lang.Peek(), st.Name)))
+		case installing(prev) && !installing(st) && (st.Err != nil || st.Phase == components.Broken):
+			m.ctx.Announce(toolErrText(m.lang.Peek(), st))
+		}
+	}
 	if st.Phase == components.Ready && prev.Phase != components.Ready && m.state.Peek() == lkTool && m.need.Peek() == st.Name {
 		m.ctx.Announce(m.now("tool.announce.ready", toolName(m.lang.Peek(), st.Name)))
 		m.search()
@@ -403,6 +421,9 @@ func (m *Model) install(name components.Name) {
 		return
 	}
 	delete(m.held, name)
+	if name == components.YtDlp && m.onboardOn.Peek() {
+		m.onboardTried.Set(true)
+	}
 	if err := m.d.Components.Install(name); err != nil {
 		m.toolErr.Set(i18n.Error(m.lang.Peek(), apperr.CodeOf(err)))
 		return

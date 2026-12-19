@@ -2,6 +2,8 @@ package ui
 
 import (
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -9,8 +11,12 @@ import (
 
 	"keepin.my.id/desktop/internal/apperr"
 	"keepin.my.id/desktop/internal/components"
+	"keepin.my.id/desktop/internal/i18n"
+	"keepin.my.id/desktop/internal/jobs"
 	"keepin.my.id/desktop/internal/settings"
 )
+
+func i18nT(key string) string { return i18n.T(i18n.ID, key) }
 
 // newOnboardHarness is the tool harness with the first start's set-up, and
 // prepare run on the components before the view is made.
@@ -128,4 +134,117 @@ func TestBrokenYtDlpIsRepairedNotRemoved(t *testing.T) {
 	if _, ok := h.tt.AccessNamed("Hapus"); ok {
 		t.Error("Hapus offered for yt-dlp")
 	}
+}
+
+// A repair started from the set-up keeps it, with its progress and Batal,
+// until yt-dlp is ready (review of the set-up).
+func TestARepairStaysOnTheSetUp(t *testing.T) {
+	h, comps := newOnboardHarness(t, "id", func(c *fakeComps) {
+		c.set(components.YtDlp, func(s *components.Status) { ready(s); s.Phase = components.Broken })
+	})
+	h.until("set-up", func() bool { return h.tt.HasText("Siapkan Keepin") })
+	if err := h.tt.Click("Coba lagi"); err != nil {
+		t.Fatal(err)
+	}
+	h.tt.Frame()
+	if !h.tt.HasText("Siapkan Keepin") || h.tt.HasText("Tempel tautan") {
+		t.Fatal("the set-up left during the repair")
+	}
+	if _, ok := h.tt.AccessNamed("Batal"); !ok {
+		t.Error("no Batal during the repair")
+	}
+	comps.set(components.YtDlp, ready)
+	h.until("Keepin", func() bool { return h.tt.HasText("Tempel tautan") })
+}
+
+// yt-dlp breaking while Keepin is open does not take the whole window.
+func TestYtDlpBreakingLaterKeepsTheScreens(t *testing.T) {
+	h, comps := newOnboardHarness(t, "id", func(c *fakeComps) { c.set(components.YtDlp, ready) })
+	h.until("Keepin", func() bool { return h.tt.HasText("Tempel tautan") })
+	comps.set(components.YtDlp, func(s *components.Status) { s.Phase = components.Broken })
+	frames(h, 4)
+	if h.tt.HasText("Siapkan Keepin") || !h.tt.HasText("Tempel tautan") {
+		t.Fatal("a later break took the window")
+	}
+}
+
+// After Batal, Pakai YouTube dulu is offered: a slow download never keeps
+// the user out.
+func TestOnboardingLaterAfterBatal(t *testing.T) {
+	h, _ := newOnboardHarness(t, "en", nil)
+	h.until("set-up", func() bool { return h.tt.HasText("Set up Keepin") })
+	h.tt.Click("Install yt-dlp")
+	h.until("installing", func() bool { _, ok := h.tt.AccessNamed("Cancel"); return ok })
+	h.tt.Click("Cancel")
+	h.until("later offered", func() bool { _, ok := h.tt.AccessNamed("Use YouTube for now"); return ok })
+	h.tt.Click("Use YouTube for now")
+	h.until("Keepin", func() bool { return h.tt.HasText("Paste a link") })
+}
+
+// After Pakai YouTube dulu, yt-dlp is still required where jobs wait for
+// it: no Hapus, no Nanti.
+func TestYtDlpStaysRequiredAfterTheSetUp(t *testing.T) {
+	h, comps := newOnboardHarness(t, "id", func(c *fakeComps) {
+		c.set(components.YtDlp, func(s *components.Status) { ready(s); s.Phase = components.Broken })
+	})
+	h.until("set-up", func() bool { return h.tt.HasText("Siapkan Keepin") })
+	h.tt.Click("Pakai YouTube dulu")
+	h.until("Keepin", func() bool { return h.tt.HasText("Tempel tautan") })
+	h.jobs.set([]jobs.Job{waiting(1, "Satu", components.YtDlp)})
+	h.tt.Key(ui.Cmd, ui.KeyJ)
+	h.until("the queue's request", func() bool { return h.tt.HasText("Komponen untuk yt-dlp") })
+	for _, name := range []string{"Hapus", "Nanti"} {
+		if _, ok := h.tt.AccessNamed(name); ok {
+			t.Errorf("%q offered for yt-dlp", name)
+		}
+	}
+	if comps.count(&comps.removes) != 0 {
+		t.Error("removed")
+	}
+}
+
+// PRD 5.8: the set-up's action has the focus, Batal takes it during the
+// install, and how it ended is announced.
+func TestOnboardingFocusAndAnnouncements(t *testing.T) {
+	h, comps := newOnboardHarness(t, "id", nil)
+	h.until("focus", func() bool { return h.tt.Focused("Pasang yt-dlp") })
+	h.tt.Key(0, ui.KeyEnter)
+	h.until("Batal focused", func() bool { return h.tt.Focused("Batal") })
+	comps.set(components.YtDlp, func(s *components.Status) {
+		s.Phase, s.Err = components.Absent, apperr.New(apperr.Offline, "no network")
+	})
+	h.until("failure announced", func() bool {
+		return slices.ContainsFunc(h.tt.Announcements(), func(a string) bool { return strings.Contains(a, "offline") })
+	})
+	h.until("Coba lagi focused", func() bool { return h.tt.Focused("Coba lagi") })
+	h.tt.Click("Coba lagi")
+	comps.set(components.YtDlp, ready)
+	h.until("ready announced", func() bool {
+		return slices.ContainsFunc(h.tt.Announcements(), func(a string) bool { return strings.Contains(a, "yt-dlp") && !strings.Contains(a, "offline") })
+	})
+}
+
+// The language can be chosen on the set-up, before the consent.
+func TestOnboardingLanguage(t *testing.T) {
+	h, _ := newOnboardHarness(t, "id", nil)
+	h.until("set-up", func() bool { return h.tt.HasText("Siapkan Keepin") })
+	if err := h.tt.Click("English"); err != nil {
+		t.Fatal(err)
+	}
+	h.until("English", func() bool { return h.tt.HasText("Set up Keepin") && h.tt.HasText("Install yt-dlp") })
+}
+
+// A damaged component record is explained on the set-up.
+func TestOnboardingExplainsADamagedRecord(t *testing.T) {
+	h, _ := newOnboardHarness(t, "id", func(c *fakeComps) { c.problem = components.ErrDamagedState })
+	h.until("set-up", func() bool { return h.tt.HasText("Siapkan Keepin") })
+	if !h.tt.HasText(i18nT("tool.damaged.note")) {
+		t.Error("the damaged record is not explained")
+	}
+}
+
+// Without a component manager there is no set-up.
+func TestNoOnboardingWithoutComponents(t *testing.T) {
+	h := newHarness(t, 960, 680, false, settings.Defaults())
+	h.until("Keepin", func() bool { return h.tt.HasText("Tempel tautan") })
 }
