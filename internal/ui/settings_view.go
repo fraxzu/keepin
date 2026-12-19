@@ -100,7 +100,8 @@ func settingsScreen(m *Model) {
 								return i18n.T(m.lang.Get(), "settings.diag.show")
 							}, func() { m.reloadDiag(); m.diagOpen.Set(!m.diagOpen.Peek()) }).Style(smallPill).
 								Expanded(func() bool { return m.diagOpen.Get() })
-							ui.Show(func() bool { return len(m.diagEvents.Get()) > 0 && m.d.SaveFile != nil }, func() {
+							// A copy only of what the user has seen (PRD 10.3).
+							ui.Show(func() bool { return m.diagOpen.Get() && len(m.diagEvents.Get()) > 0 && m.d.SaveFile != nil }, func() {
 								button("secondary", nil, m.t("settings.diag.save"), m.saveDiag).Style(smallPill)
 							})
 							ui.Show(func() bool { return len(m.diagEvents.Get()) > 0 }, func() {
@@ -116,21 +117,23 @@ func settingsScreen(m *Model) {
 								ui.Show(func() bool { return len(m.diagEvents.Get()) == 0 }, func() {
 									ui.Text(m.t("settings.diag.empty")).Style(metaText)
 								})
-								ui.For(func() []int {
-									n := len(m.diagEvents.Get())
-									ids := make([]int, 0, min(n, 50))
-									for i := max(0, n-50); i < n; i++ { // the latest fifty
-										ids = append(ids, i)
-									}
-									return ids
-								}, func(i int) int { return i }, func(i int) {
-									ui.Text(func() string {
-										ev := m.diagEvents.Get()
-										if i < len(ev) {
-											return diagLine(ev[i])
+								// Every entry the copy would hold, in a bounded virtual list.
+								ui.Column().Style(s.Width(s.Fill), s.Height(220)).Children(func() {
+									ui.List(func() []int {
+										ids := make([]int, len(m.diagEvents.Get()))
+										for i := range ids {
+											ids[i] = i
 										}
-										return ""
-									}).Style(numText)
+										return ids
+									}, func(i int) int { return i }, func(i int, r ui.ListRow) {
+										ui.Text(func() string {
+											ev := m.diagEvents.Get()
+											if i < len(ev) {
+												return diagLine(ev[i])
+											}
+											return ""
+										}).Style(numText)
+									}).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0))
 								})
 							})
 						})
@@ -198,10 +201,16 @@ func updatesGroup(m *Model) {
 		ui.Text(func() string {
 			l := m.lang.Get()
 			if b := m.updBusy.Get(); b != "" {
+				if d := m.updDone.Get(); d >= 0 && b == "settings.update.downloading" {
+					return i18n.T(l, b) + " " + i18n.Percent(int64(d*1000), 1000)
+				}
 				return i18n.T(l, b)
 			}
 			st := m.upd.Get()
 			switch {
+			case !st.FailedAt.IsZero() && st.FailedAt.After(st.CheckedAt):
+				// Never "up to date" after a check that was not taken.
+				return i18n.F(l, "settings.update.lastfailed."+st.Failure, st.FailedAt.Local().Format("2006-01-02 15:04"))
 			case st.Available != nil && st.Ready != "":
 				return i18n.F(l, "settings.update.ready", st.Available.Version)
 			case st.Available != nil:

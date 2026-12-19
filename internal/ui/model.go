@@ -128,7 +128,7 @@ type Updates interface {
 	On() bool
 	State() update.State
 	Check(ctx context.Context) (*update.Artifact, error)
-	Download(ctx context.Context) (string, error)
+	Download(ctx context.Context, progress func(done, total int64)) (string, error)
 }
 
 // Diag is the local diagnostics log: diag.Log.
@@ -233,6 +233,7 @@ type Model struct {
 	// upd is the update state shown, updBusy a check or download under
 	// way, updErr why the last failed, autoUpd the setting.
 	upd        *ui.Signal[update.State]
+	updDone    *ui.Signal[float64] // share of the download, -1 unknown
 	updBusy    *ui.Signal[string]
 	updErr     *ui.Signal[string]
 	autoUpd    *ui.Signal[bool]
@@ -300,6 +301,7 @@ func newModel(d Deps) *Model {
 		detail:      ui.NewSignal(0),
 		missing:     ui.NewSignalFunc(map[string]bool{}, nil),
 		upd:         ui.NewSignalFunc(update.State{}, nil),
+		updDone:     ui.NewSignal(-1.0),
 		updBusy:     ui.NewSignal(""),
 		updErr:      ui.NewSignal(""),
 		autoUpd:     ui.NewSignal(st.AutoUpdates()),
@@ -1298,19 +1300,15 @@ func (m *Model) checkUpdate(download bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
 		a, err := m.d.Updates.Check(ctx)
+		stage := "check"
 		if err == nil && a != nil && download {
+			stage = "fetch"
 			c.Post(func() { m.updBusy.Set("settings.update.downloading") })
 			dctx, dcancel := context.WithTimeout(context.Background(), 30*time.Minute)
-			_, err = m.d.Updates.Download(dctx)
+			_, err = m.d.Updates.Download(dctx, m.updProgress)
 			dcancel()
 		}
-		c.Post(func() {
-			m.updBusy.Set("")
-			m.upd.Set(m.d.Updates.State())
-			if err != nil {
-				m.updErr.Set("settings.update.failed")
-			}
-		})
+		c.Post(func() { m.updEnded(err, stage) })
 	}()
 }
 
@@ -1325,14 +1323,8 @@ func (m *Model) downloadUpdate() {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 		defer cancel()
-		_, err := m.d.Updates.Download(ctx)
-		c.Post(func() {
-			m.updBusy.Set("")
-			m.upd.Set(m.d.Updates.State())
-			if err != nil {
-				m.updErr.Set("settings.update.failed")
-			}
-		})
+		_, err := m.d.Updates.Download(ctx, m.updProgress)
+		c.Post(func() { m.updEnded(err, "fetch") })
 	}()
 }
 
@@ -1357,5 +1349,29 @@ func (m *Model) setAutoUpdate(on bool) {
 func (a *App) AutoCheck(due bool) {
 	if a.m.autoUpd.Peek() && due {
 		a.m.checkUpdate(true)
+	}
+}
+
+// updProgress hears a download's bytes, from its goroutine.
+func (m *Model) updProgress(done, total int64) {
+	if total <= 0 {
+		return
+	}
+	share := float64(done) / float64(total)
+	m.ctx.Post(func() { m.updDone.Set(share) })
+}
+
+// updEnded shows where a check or download ended, and keeps a diagnostic
+// of a failure (PRD 10.3).
+func (m *Model) updEnded(err error, stage string) {
+	m.updBusy.Set("")
+	m.updDone.Set(-1)
+	m.upd.Set(m.d.Updates.State())
+	if err == nil {
+		return
+	}
+	m.updErr.Set("settings.update.failed")
+	if m.d.Diag != nil {
+		_ = m.d.Diag.Record(diag.Event{Kind: "update", Code: "update_failed", Platform: "keepin", Stage: stage, Version: m.d.Version})
 	}
 }

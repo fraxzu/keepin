@@ -431,7 +431,7 @@ func (f *fakeUpdates) Check(ctx context.Context) (*update.Artifact, error) {
 	f.st.Available = f.offer
 	return f.offer, nil
 }
-func (f *fakeUpdates) Download(ctx context.Context) (string, error) {
+func (f *fakeUpdates) Download(ctx context.Context, progress func(done, total int64)) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.downloads++
@@ -516,5 +516,34 @@ func TestAutoCheck(t *testing.T) {
 	h.tt.Frame()
 	if up.checks != 1 {
 		t.Errorf("checked by itself while turned off: %d checks", up.checks)
+	}
+}
+
+// A check that failed or was refused never reads as up to date, also
+// after a restart, and leaves a diagnostic (review of Phase 5 groundwork).
+func TestFailedCheckIsShownAsFailed(t *testing.T) {
+	up := &fakeUpdates{on: true, st: update.State{CheckedAt: p4Now.Add(-48 * time.Hour), FailedAt: p4Now.Add(-time.Hour), Failure: "refused"}}
+	if err := RegisterFonts(); err != nil {
+		t.Fatal(err)
+	}
+	dg := &fakeDiag{}
+	hs := &harness{t: t, looker: &fakeLooker{}, jobs: &fakeJobs{}}
+	d := Deps{Looker: hs.looker, Jobs: hs.jobs, Settings: &settings.Store{Path: filepath.Join(t.TempDir(), "settings.json")},
+		Initial: settings.Defaults(), DefaultDir: `C:\x`, Version: "0.5.0-test", Clock: func() time.Time { return p4Now }, Updates: up, Diag: dg}
+	hs.tt = ui.NewTesterWith(View(d, func(a *App) { hs.app = a }, nil), 960, 2400, ui.TesterOptions{Now: p4Now})
+	t.Cleanup(hs.tt.Close)
+	hs.tt.Key(ui.Cmd, ui.KeyComma)
+	hs.until("settings", func() bool { return hs.tt.HasText("Pembaruan terakhir ditolak") })
+	if hs.tt.HasText("Keepin sudah versi terbaru") {
+		t.Error("a refused check reads as up to date")
+	}
+	up.mu.Lock()
+	up.err = errors.New("offline")
+	up.mu.Unlock()
+	hs.tt.Click("Periksa sekarang")
+	hs.until("failed", func() bool { return hs.tt.HasText("Versi ini tetap dipakai.") })
+	ev, _ := dg.Events()
+	if len(ev) == 0 || ev[len(ev)-1].Kind != "update" || ev[len(ev)-1].Code != "update_failed" || ev[len(ev)-1].Stage != "check" {
+		t.Errorf("diagnostics: %+v", ev)
 	}
 }

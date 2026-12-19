@@ -7,14 +7,11 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"encoding/base64"
 	"fmt"
 	"image/png"
 	"log"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -212,7 +209,11 @@ func main() {
 	}
 	var updates *update.Checker
 	if dataDir != "" {
-		updates = update.New(update.Config{URL: updateURL, Keys: updateKeySet(), Channel: "stable", Running: version,
+		keys, kerr := update.ParseKeys(updateKeys, updateThreshold)
+		if kerr != nil && (updateURL != "" || updateKeys != "") {
+			log.Printf("keepin: updates off: %v", kerr) // a doubtful build checks nothing
+		}
+		updates = update.New(update.Config{URL: updateURL, Keys: keys, Channel: "stable", Running: version,
 			Dir: filepath.Join(dataDir, "updates"), Replace: hostfs.Replace})
 		deps.Updates = updates
 	}
@@ -240,13 +241,23 @@ func main() {
 		})
 		// The day's update check, once the window shows: it never holds
 		// up the start (PRD 9.4).
+		// Then hourly while open, each running only when due: at most a
+		// day apart, an hour after a failure (PRD 9.4).
 		if updates != nil && updates.On() {
-			due := updates.Due()
-			win.Update(func() {
-				if app != nil {
-					app.AutoCheck(due)
+			check := func() {
+				due := updates.Due()
+				win.Update(func() {
+					if app != nil {
+						app.AutoCheck(due)
+					}
+				})
+			}
+			check()
+			go func() {
+				for range time.Tick(time.Hour) {
+					check()
 				}
-			})
+			}()
 		}
 		mygo.App.OnSecondInstance(func(args []string, workingDir string) {
 			win.Update(func() {
@@ -346,22 +357,4 @@ func uiComponents(c *components.Manager) kui.Components {
 		return nil
 	}
 	return c
-}
-
-// updateKeySet reads the build's update keys; malformed ones count for
-// nothing, so a bad build checks nothing rather than trusting a wrong key.
-func updateKeySet() update.Keys {
-	k := update.Keys{Public: map[string]ed25519.PublicKey{}, Threshold: 1}
-	if n, err := strconv.Atoi(updateThreshold); err == nil && n > 0 {
-		k.Threshold = n
-	}
-	for _, raw := range strings.Split(updateKeys, ",") {
-		b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(raw))
-		if err != nil || len(b) != ed25519.PublicKeySize {
-			continue
-		}
-		pub := ed25519.PublicKey(b)
-		k.Public[update.KeyID(pub)] = pub
-	}
-	return k
 }
