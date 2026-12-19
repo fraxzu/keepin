@@ -20,6 +20,7 @@ var core = []string{
 	"components",
 	"engine",
 	"fsutil",
+	"history",
 	"i18n",
 	"jobs",
 	"link",
