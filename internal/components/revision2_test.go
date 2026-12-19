@@ -361,12 +361,21 @@ func TestNewerRecordKeyedInAnotherCaseIsHeld(t *testing.T) {
 func TestFailedReplacementOfTheSameVersionKeepsIt(t *testing.T) {
 	e, r, st := ffmpegEnv(t)
 	editRecord(t, e.dir, func(inst *Installed) { inst.Asset = "other.zip" })
+	// A file only the installation in use has: it is back afterwards, so
+	// what returned is that folder, not the new one left in place.
+	marker := filepath.Join(e.dir, st.Installed.Dir, "marker.txt")
+	if err := os.WriteFile(marker, []byte("in use"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	m := e.manager(t, r)
 	m.cfg.Replace = func(src, dst string) error { return os.ErrPermission }
 	if err := m.Install(FFmpeg); err != nil {
 		t.Fatal(err)
 	}
 	s := settle(t, m, FFmpeg)
+	if !exists(marker) {
+		t.Error("the folder in use did not come back")
+	}
 	if s.Err == nil || s.Phase != Ready || s.Installed.Asset != "other.zip" {
 		t.Fatalf("after the failed replacement = %v %+v %v", s, s.Installed, s.Err)
 	}
@@ -389,5 +398,93 @@ func TestFailedReplacementOfTheSameVersionKeepsIt(t *testing.T) {
 	}
 	if s := settle(t, m, FFmpeg); s.Phase != Ready || s.UpdateAvailable() || s.Err != nil {
 		t.Errorf("retry = %v %v", s, s.Err)
+	}
+}
+
+// When the folder in use cannot come back whole, because Windows holds a
+// file of the new one, the component is broken and not run on the
+// strength of its earlier check; Coba lagi installs it anew (second review
+// of Revision 2).
+func TestLostReplacementIsBrokenNotReady(t *testing.T) {
+	e, r, st := ffmpegEnv(t)
+	editRecord(t, e.dir, func(inst *Installed) { inst.Asset = "other.zip" })
+	dir := filepath.Join(e.dir, st.Installed.Dir)
+	m := e.manager(t, r)
+	l, err := m.Acquire(FFmpeg) // checked
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Release()
+	var held *os.File
+	m.cfg.Replace = func(src, dst string) error {
+		held, _ = os.Open(filepath.Join(dir, "avcodec.dll")) // a file of the new folder
+		return os.ErrPermission
+	}
+	if err := m.Install(FFmpeg); err != nil {
+		t.Fatal(err)
+	}
+	s := settle(t, m, FFmpeg)
+	if held != nil {
+		held.Close()
+	}
+	whole := exists(filepath.Join(dir, "ffmpeg.exe")) && exists(filepath.Join(dir, "avutil.dll"))
+	if l, err := m.Acquire(FFmpeg); err == nil {
+		ok := exists(l.Exe)
+		l.Release()
+		if !whole || !ok {
+			t.Fatalf("Ready and run with the folder gone: %v", s)
+		}
+	} else if s.Phase != Broken || s.Err == nil {
+		t.Errorf("status = %v %v", s, s.Err)
+	}
+	m.cfg.Replace = nil
+	if err := m.Install(FFmpeg); err != nil {
+		t.Fatal(err)
+	}
+	if s := settle(t, m, FFmpeg); s.Phase != Ready || s.UpdateAvailable() {
+		t.Errorf("Coba lagi = %v %v", s, s.Err)
+	}
+	l, err = m.Acquire(FFmpeg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Release()
+}
+
+// A failed first check while a transaction runs leaves the phase to it,
+// falls back to Broken should it fail, and ignores a record that has
+// replaced the one checked, even of the same folder.
+func TestFailedCheckDuringATransaction(t *testing.T) {
+	bad := errors.New("changed")
+	rec := &Installed{Dir: "bin/ffmpeg/9.1"}
+	it := &item{inst: rec, phase: Fetching, prev: Ready, checked: true}
+	it.failCheck(rec, bad)
+	if it.phase != Fetching || it.prev != Broken || it.checked {
+		t.Errorf("during a transaction: %+v", it)
+	}
+	it = &item{inst: rec, phase: Ready, checked: true}
+	it.failCheck(rec, bad)
+	if it.phase != Broken || it.err != bad || it.checked {
+		t.Errorf("idle: %+v", it)
+	}
+	it = &item{inst: &Installed{Dir: rec.Dir}, phase: Ready, checked: true}
+	it.failCheck(rec, bad)
+	if it.phase != Ready || !it.checked {
+		t.Errorf("a newer record of the same folder was marked: %+v", it)
+	}
+}
+
+// A null schemaVersion changes nothing, as in encoding/json: the newer
+// one before it still counts.
+func TestNewerRecordWithANullDuplicateIsHeld(t *testing.T) {
+	e, r, _, _ := installedEnv(t)
+	body := `{"schemaVersion":2,"components":[],"schemaVersion":null}`
+	writeState(t, e.dir, body)
+	m := e.manager(t, r)
+	if !errors.Is(m.Problem(), ErrNewerState) {
+		t.Fatalf("problem = %v", m.Problem())
+	}
+	if b, _ := os.ReadFile(filepath.Join(e.dir, stateFile)); string(b) != body {
+		t.Error("rewritten")
 	}
 }

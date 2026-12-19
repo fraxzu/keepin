@@ -697,7 +697,7 @@ func (m *Manager) Acquire(name Name) (*Lease, error) {
 		m.mu.Unlock()
 		return nil, apperr.NeedTool(string(name), "%s is not installed", name)
 	}
-	inst, checked := *it.inst, it.checked
+	inst, checked, rec := *it.inst, it.checked, it.inst
 	it.users++
 	m.mu.Unlock()
 	release := func() {
@@ -717,9 +717,7 @@ func (m *Manager) Acquire(name Name) (*Lease, error) {
 		if err := m.checkFiles(&inst, it.rel); err != nil {
 			release()
 			m.mu.Lock()
-			if it.inst != nil && it.inst.Dir == inst.Dir {
-				it.phase, it.err = Broken, err
-			}
+			it.failCheck(rec, err)
 			m.mu.Unlock()
 			m.notify(name)
 			return nil, err
@@ -730,6 +728,22 @@ func (m *Manager) Acquire(name Name) (*Lease, error) {
 	}
 	dir := m.abs(inst.Dir)
 	return &Lease{Exe: filepath.Join(dir, filepath.FromSlash(it.rel.Exe)), Dir: dir, Version: inst.Version, release: release}, nil
+}
+
+// failCheck records a failed first check of the installation rec, unless
+// another record has replaced it meanwhile, even one of the same folder. A transaction running now
+// decides the phase; should it fail, the component falls back to Broken
+// rather than to the Ready it started from (second review of Revision 2).
+func (it *item) failCheck(rec *Installed, err error) {
+	if it.inst != rec {
+		return
+	}
+	it.checked = false
+	if it.phase == Fetching || it.phase == Checking {
+		it.prev = Broken
+		return
+	}
+	it.phase, it.err = Broken, err
 }
 
 // checkFiles compares every installed file with its recorded hash, and
@@ -886,9 +900,18 @@ func (m *Manager) install(ctx context.Context, rel Release, it *item) error {
 		}
 	}
 	restore := func() {
-		m.removeVersion(rel.Name, rel.Version)
-		if _, err := os.Stat(aside); err == nil {
-			os.Rename(aside, final)
+		if _, err := os.Stat(final); err == nil && os.Rename(final, filepath.Join(stage, "failed")) != nil {
+			m.removeVersion(rel.Name, rel.Version) // what Windows keeps open stays
+		}
+		if _, err := os.Stat(aside); err != nil {
+			return // nothing was moved aside
+		}
+		if err := os.Rename(aside, final); err != nil && it.inst != nil && it.inst.Dir == inst.Dir {
+			// The installation in use could not come back whole, and
+			// staging goes with this transaction: it is broken, is not run
+			// on the strength of an earlier check, and Coba lagi installs
+			// it anew (second review of Revision 2).
+			it.prev, it.checked = Broken, false
 		}
 	}
 	if err := os.MkdirAll(filepath.Dir(final), 0o755); err != nil {
