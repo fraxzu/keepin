@@ -102,8 +102,9 @@ func TestAudioEsdsIDCheck(t *testing.T) {
 
 func TestRejectsSingleSyncLongVideo(t *testing.T) {
 	dir := t.TempDir()
+	// 40 s with one key frame: lost sync flags.
 	longV := mp4test.Track{
-		Video: true, Timescale: 30000, Samples: 180, Dur: 1001, GOP: 300, SampleSize: 100, PerFragment: 30,
+		Video: true, Timescale: 30000, Samples: 1200, Dur: 1001, GOP: 1300, SampleSize: 100, PerFragment: 30,
 	}
 	in := filepath.Join(dir, "in.mp4")
 	if err := mp4test.WriteFragmented(in, longV); err != nil {
@@ -115,12 +116,12 @@ func TestRejectsSingleSyncLongVideo(t *testing.T) {
 	}
 	_, err := mp4check.File(out, mp4check.Expect{Video: true})
 	if !errors.Is(err, mp4check.ErrInvalid) || !strings.Contains(err.Error(), "sync sample") {
-		t.Fatalf("single sync on 6s video: err = %v, want ErrInvalid mentioning sync sample", err)
+		t.Fatalf("single sync on 40s video: err = %v, want ErrInvalid mentioning sync sample", err)
 	}
 
-	// Short clip (3s, 90 samples, 1 sync) stays allowed.
+	// A 6 s clip with one key frame (a long GOP) is valid and taken.
 	shortV := longV
-	shortV.Samples = 90
+	shortV.Samples, shortV.GOP = 180, 300
 	inShort := filepath.Join(dir, "short.mp4")
 	if err := mp4test.WriteFragmented(inShort, shortV); err != nil {
 		t.Fatal(err)

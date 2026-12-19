@@ -338,11 +338,18 @@ func checkTrak(trak *mp4.TrakBox, movieTS uint32, mdatStart, mdatEnd int64) (Tra
 	}
 	t.Duration = dur(tkhdDur, movieTS)
 	t.Start = start
-	if t.Handler == "vide" && t.SyncCount <= 1 && t.Duration > 5*time.Second && t.Samples > 30 {
+	// One sync sample over a long video is the sign of lost sync flags,
+	// which players such as WhatsApp's cannot seek. A single key frame is
+	// valid in a short clip (x264's default GOP is 250 frames, 10 s at
+	// 25 fps), so only a video far longer than any GOP is refused.
+	if t.Handler == "vide" && t.SyncCount <= 1 && t.Duration > maxSingleSync && t.Samples > 30 {
 		return t, 0, invalid("video track %d has only %d sync sample(s) over %v", t.ID, t.SyncCount, t.Duration.Round(time.Millisecond))
 	}
 	return t, tkhdDur, nil
 }
+
+// maxSingleSync is the longest video taken with a single sync sample.
+const maxSingleSync = 30 * time.Second
 
 // checkOffsets verifies that the chunks hold exactly the samples and that
 // every sample's data lies inside the mdat.
