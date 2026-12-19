@@ -175,3 +175,52 @@ func TestFailedUpdateChangesNothing(t *testing.T) {
 		t.Errorf("memory changed: %+v", c)
 	}
 }
+
+// A newer Keepin may give any member another shape: the file is still
+// recognised as newer and never overwritten, and what still reads is used
+// (review P3-R1-01).
+func TestNewerFileOfAnotherShapeIsNeverOverwritten(t *testing.T) {
+	for _, body := range []string{
+		`{"schemaVersion": 2, "language": "en", "components": [{"name": "yt-dlp", "decision": "granted"}]}`,
+		`{"schemaVersion": 2, "language": "en", "maxActive": "four", "theme": {"mode": "dark"}}`,
+		`{"schemaVersion": 2.5, "language": "en"}`,
+		"\xef\xbb\xbf" + `{"language": "en", "schemaVersion": 1e999, "quality": ["720"]}`,
+	} {
+		t.Run(body, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "settings.json")
+			os.WriteFile(p, []byte(body), 0o644)
+			st := &Store{Path: p}
+			s, err := st.Load()
+			if !errors.Is(err, ErrNewer) || s.Language != "en" {
+				t.Fatalf("newer: %+v, %v", s, err)
+			}
+			if s.MaxActive != Defaults().MaxActive || s.Components != nil {
+				t.Errorf("a member of another shape was not left at its default: %+v", s)
+			}
+			if err := st.Save(Defaults()); !errors.Is(err, ErrNewer) {
+				t.Errorf("Save over a newer file: %v", err)
+			}
+			if _, err := st.Update(func(s *Settings) { s.Theme = ThemeDark }); !errors.Is(err, ErrNewer) {
+				t.Errorf("Update over a newer file: %v", err)
+			}
+			if b, _ := os.ReadFile(p); string(b) != body {
+				t.Fatal("newer file overwritten")
+			}
+		})
+	}
+}
+
+// A file without a schema is still read as this one's: settings from
+// before the schema existed keep working.
+func TestFileWithoutSchemaIsRead(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "settings.json")
+	os.WriteFile(p, []byte(`{"language": "en", "maxActive": 3}`), 0o644)
+	st := &Store{Path: p}
+	s, err := st.Load()
+	if err != nil || s.Language != "en" || s.MaxActive != 3 {
+		t.Fatalf("%+v, %v", s, err)
+	}
+	if err := st.Save(s); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -16,6 +16,7 @@ import (
 	"sync"
 
 	"keepin.my.id/desktop/internal/apperr"
+	"keepin.my.id/desktop/internal/fsutil"
 	"keepin.my.id/desktop/internal/planner"
 )
 
@@ -139,14 +140,20 @@ func (st *Store) load() (Settings, error) {
 	}
 	// Editors such as Notepad may save the file with a UTF-8 byte order
 	// mark, which JSON does not allow: it is not damage.
-	raw = bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf"))
+	raw = fsutil.TrimBOM(raw)
+	// The schema is read first, alone: a newer Keepin may have given the
+	// other members another shape, and its file must still be recognised
+	// and never overwritten (review P3-R1-01). What still reads as this
+	// schema's is used; the rest keeps its default.
+	if v, err := fsutil.SchemaOf(raw); err == nil && v > SchemaVersion {
+		st.readOnly = true
+		s := Defaults()
+		_ = json.Unmarshal(raw, &s) // a type error skips only that member
+		return s.Normalize(), ErrNewer
+	}
 	var s Settings
 	if err := json.Unmarshal(raw, &s); err != nil {
 		return Defaults(), apperr.Wrap(apperr.StateWriteFailed, err, "settings.json is damaged; defaults are used")
-	}
-	if s.SchemaVersion > SchemaVersion {
-		st.readOnly = true
-		return s.Normalize(), ErrNewer
 	}
 	return s.Normalize(), nil
 }
