@@ -723,7 +723,9 @@ func (m *Manager) Acquire(name Name) (*Lease, error) {
 			return nil, err
 		}
 		m.mu.Lock()
-		it.checked = true
+		if it.inst == rec {
+			it.checked = true // the check was of the record still in use
+		}
 		m.mu.Unlock()
 	}
 	dir := m.abs(inst.Dir)
@@ -899,8 +901,9 @@ func (m *Manager) install(ctx context.Context, rel Release, it *item) error {
 			return apperr.Wrap(apperr.ToolIntegrity, err, "the component is in use; try again when it is done")
 		}
 	}
+	placed := false // only then is the folder at final the new one
 	restore := func() {
-		if _, err := os.Stat(final); err == nil && os.Rename(final, filepath.Join(stage, "failed")) != nil {
+		if placed && os.Rename(final, filepath.Join(stage, "failed")) != nil {
 			m.removeVersion(rel.Name, rel.Version) // what Windows keeps open stays
 		}
 		if _, err := os.Stat(aside); err != nil {
@@ -922,6 +925,7 @@ func (m *Manager) install(ctx context.Context, rel Release, it *item) error {
 		restore()
 		return apperr.Wrap(apperr.FolderDenied, err, "activating the component")
 	}
+	placed = true
 	old := it.inst
 	it.inst = inst
 	if err := m.writeStateLocked(); err != nil {

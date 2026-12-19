@@ -101,7 +101,7 @@ func schemaNumber(s string) (int, error) {
 		}
 		e := 0
 		if len(exp) > 9 {
-			e = 1 << 40 // beyond any number of digits a file can hold
+			e = 1 << 30 // beyond any number of digits a state file holds, and a 32-bit int
 		} else if exp != "" {
 			e, _ = strconv.Atoi(exp)
 		}
