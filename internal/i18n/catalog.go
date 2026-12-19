@@ -248,7 +248,7 @@ var catalog = map[string][2]string{
 	"detail.attempt":        {"Percobaan", "Attempt"},
 	"detail.reason":         {"Alasan", "Reason"},
 	"detail.code":           {"Kode", "Code"},
-	"detail.nopause":        {"Jeda tidak tersedia: transfer lewat yt-dlp dimulai ulang bila dihentikan.", "Pause is not available: a transfer through yt-dlp starts over when stopped."},
+	"detail.nopause":        {"Jeda tidak tersedia selama mengunduh: transfer lewat yt-dlp dimulai ulang bila dihentikan.", "Pause is not available while downloading: a transfer through yt-dlp starts over when stopped."},
 	"detail.restartcost":    {"Mengunduh dari awal memakai sekitar %s data lagi. Bagian yang tersimpan baru dihapus setelah Anda memilihnya.", "Starting over uses about %s of data again. The saved part goes only once you choose it."},
 	"pending.title":         {"%d unduhan tertunda", "Downloads waiting: %d"},
 	"pending.body":          {"Keepin ditutup sebelum unduhan ini selesai. Yang sudah tersimpan dilanjutkan dari posisi terakhir bila sumbernya masih sama.", "Keepin closed before these downloads finished. What was saved goes on from its last position if the source is still the same."},

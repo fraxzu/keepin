@@ -85,3 +85,23 @@ func TestLeftoversInAPathWithBrackets(t *testing.T) {
 		t.Errorf("left: %v", names)
 	}
 }
+
+// Held by another program while read, free when written: still never
+// written over this session (the case the review found).
+func TestHeldStateFileIsNeverWrittenLater(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "queue.json")
+	os.WriteFile(p, []byte(`{"schemaVersion":1,"text":"kept"}`), 0o644)
+	f := &StateFile{Path: p, Schema: 1, readFile: func(string) ([]byte, error) {
+		return nil, errors.New("the process cannot access the file because it is being used by another process")
+	}}
+	var d doc
+	if err := f.Load(&d); !errors.Is(err, ErrUnreadableFile) {
+		t.Fatalf("load: %v", err)
+	}
+	if err := f.Save(doc{1, "empty"}); err == nil {
+		t.Error("saved over a file that could not be read")
+	}
+	if b, _ := os.ReadFile(p); string(b) != `{"schemaVersion":1,"text":"kept"}` {
+		t.Errorf("file = %s", b)
+	}
+}

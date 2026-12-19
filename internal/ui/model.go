@@ -60,6 +60,8 @@ type History interface {
 	Entries() []history.Entry
 	Remove(key string) error
 	Clear() error
+	// OnChange sets what runs after each change, from any goroutine.
+	OnChange(fn func())
 }
 
 // Components manages the optional components (PRD 9): the component
@@ -276,6 +278,11 @@ func newModel(d Deps) *Model {
 		m.known[j.ID] = j.State // put back: not new
 	}
 	c := m.ctx
+	if d.History != nil {
+		// Read again after each change, whoever made it (second review of
+		// Phase 4: a finished job could show before its entry).
+		d.History.OnChange(func() { c.Post(m.reloadHistory) })
+	}
 	d.Jobs.OnChange(func(js []jobs.Job) {
 		c.Post(func() { m.jobsChanged(js) })
 	})
@@ -747,6 +754,11 @@ func (m *Model) inQueue(opt planner.Option) bool {
 func (m *Model) jobsChanged(js []jobs.Job) {
 	m.jobs.Set(js)
 	m.queueErr.Set(queueErrText(cmp.Or(m.d.Jobs.SaveErr(), m.d.QueueErr))) // a load notice stays
+	if !slices.ContainsFunc(js, func(j jobs.Job) bool {
+		return j.Err == apperr.DiskFull && j.State == jobs.NeedsAction || j.Err == apperr.FolderDenied && j.State == jobs.Failed
+	}) {
+		m.dirErr.Set("") // no job asks for another folder any more
+	}
 	for _, j := range js {
 		if prev, seen := m.known[j.ID]; j.State == jobs.Done && (!seen || prev != jobs.Done) {
 			m.reloadHistory() // a new entry, unless history is off

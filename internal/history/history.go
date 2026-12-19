@@ -46,10 +46,29 @@ type file struct {
 // Store is history.json's single writer. Its methods are safe for
 // concurrent use. A store without a path keeps entries in memory only.
 type Store struct {
-	f       fsutil.StateFile
-	mu      sync.Mutex
-	entries []Entry
-	loaded  bool
+	f        fsutil.StateFile
+	mu       sync.Mutex
+	entries  []Entry
+	loaded   bool
+	listener func()
+}
+
+// OnChange sets the function called, outside the lock, after each change
+// of the history: a view reads it again then, whatever told it a job
+// finished (second review of Phase 4).
+func (s *Store) OnChange(fn func()) {
+	s.mu.Lock()
+	s.listener = fn
+	s.mu.Unlock()
+}
+
+func (s *Store) changed() {
+	s.mu.Lock()
+	fn := s.listener
+	s.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
 }
 
 // New returns the store of path, replacing files with replace (os.Rename
@@ -109,6 +128,12 @@ func (s *Store) Add(e Entry) error {
 	if e.Key == "" {
 		return errors.New("history: an entry needs its job's key")
 	}
+	didChange := false
+	defer func() {
+		if didChange {
+			s.changed() // after the lock is let go
+		}
+	}()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, old := range s.entries {
@@ -124,11 +149,18 @@ func (s *Store) Add(e Entry) error {
 		return err
 	}
 	s.entries = next
+	didChange = true
 	return nil
 }
 
 // Remove deletes the entry of key, never its file.
 func (s *Store) Remove(key string) error {
+	didChange := false
+	defer func() {
+		if didChange {
+			s.changed() // after the lock is let go
+		}
+	}()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := make([]Entry, 0, len(s.entries))
@@ -144,12 +176,19 @@ func (s *Store) Remove(key string) error {
 		return err
 	}
 	s.entries = next
+	didChange = true
 	return nil
 }
 
 // Clear deletes every entry, and the copy of a damaged history too
 // (PRD 10.3); the media stay.
 func (s *Store) Clear() error {
+	didChange := false
+	defer func() {
+		if didChange {
+			s.changed() // after the lock is let go
+		}
+	}()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.f.Path != "" {
@@ -158,6 +197,7 @@ func (s *Store) Clear() error {
 		}
 	}
 	s.entries = nil
+	didChange = true
 	return nil
 }
 

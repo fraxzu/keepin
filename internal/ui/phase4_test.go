@@ -45,6 +45,7 @@ func (f *fakeHistory) Remove(key string) error {
 	f.entries = slices.DeleteFunc(f.entries, func(e history.Entry) bool { return e.Key == key })
 	return f.err
 }
+func (f *fakeHistory) OnChange(fn func()) {}
 func (f *fakeHistory) Clear() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -823,19 +823,21 @@ func (m *Manager) lookup(ctx context.Context, e *entry, gen int) {
 		return
 	}
 	e.netTries = 0
-	e.media = lk.Media
 	if e.canceling || e.pausing || e.stopping {
-		// The answer came after the user paused or canceled: it is kept
-		// for later, and nothing starts.
+		// The answer came after the user paused or canceled: nothing
+		// starts, and the link is read again when the job goes on, for
+		// URLs of the moment (second review of Phase 4).
 		e.job.Title = lk.Media.Title
 		if e.canceling {
 			e.job.State = Canceled
+			m.discardLocked(e)
 		} else {
 			e.job.State, e.job.Interrupted = Paused, e.stopping
 		}
 		e.canceling, e.pausing, e.stopping = false, false, false
 		return
 	}
+	e.media = lk.Media
 	e.job.Title = lk.Media.Title
 	if e.job.HasOption {
 		// Read again to go on: the format chosen before, if still offered.
@@ -912,8 +914,8 @@ func (m *Manager) checkpoint(e *entry, gen int, cp engine.Checkpoint) {
 	m.mu.Unlock()
 	if finalizing {
 		// The name claimed for the result is on disk before the result
-		// moves into it, and its release before the claim goes: a stop in
-		// between is settled without a second copy (PRD 10.2, U16).
+		// moves into it, and a failed move's release is saved too: a stop
+		// in between is settled without a second copy (PRD 10.2, U16).
 		m.saveNow()
 		return
 	}

@@ -198,8 +198,13 @@ func (d *Downloader) Fetch(ctx context.Context, src Source, dst *os.File, start 
 				if rerr != nil {
 					return off, rerr
 				}
-				if next.Size != src.Size || next.Identity != src.Identity {
+				// A platform that states no size (0) is not a change of size:
+				// the size learned stays (second review of Phase 4).
+				if next.Size != 0 && next.Size != src.Size || next.Identity != src.Identity {
 					return off, apperr.New(apperr.RestartNeeded, "the refreshed source is another version")
+				}
+				if next.Size == 0 {
+					next.Size = src.Size
 				}
 				// The renewed URL must serve the same representation.
 				next.Chunk, next.Validators, next.Saved = src.Chunk, src.Validators, src.Saved

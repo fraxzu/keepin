@@ -160,6 +160,43 @@ func TestPartialThatCannotGoOnStartsOver(t *testing.T) {
 				return true
 			}
 		}},
+		// A server that ignores If-Range and sends another version's bytes
+		// at the right position: refused by its entity tag.
+		{"206 of another representation", func(h *rangeHost) {
+			h.answer = func(w http.ResponseWriter, r *http.Request) bool {
+				if r.Header.Get("Range") == "" {
+					return false
+				}
+				var from int
+				fmt.Sscanf(r.Header.Get("Range"), "bytes=%d-", &from)
+				other := bytes.ToUpper(bigTool("1")) // another version, different throughout
+				w.Header().Set("ETag", `"v2"`)
+				w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", from, len(other)-1, len(other)))
+				w.Header().Set("Content-Length", fmt.Sprint(len(other)-from))
+				w.WriteHeader(http.StatusPartialContent)
+				w.Write(other[from:])
+				return true
+			}
+		}},
+		// A whole, self-consistent answer, but from the first byte rather
+		// than the stored position: refused by its position alone.
+		{"206 from the start", func(h *rangeHost) {
+			h.answer = func(w http.ResponseWriter, r *http.Request) bool {
+				if r.Header.Get("Range") == "" {
+					return false
+				}
+				var from int
+				fmt.Sscanf(r.Header.Get("Range"), "bytes=%d-", &from)
+				body := bigTool("1")
+				n := len(body) - from
+				w.Header().Set("ETag", `"v1"`)
+				w.Header().Set("Content-Range", fmt.Sprintf("bytes 0-%d/%d", n-1, len(body)))
+				w.Header().Set("Content-Length", fmt.Sprint(n))
+				w.WriteHeader(http.StatusPartialContent)
+				w.Write(body[:n])
+				return true
+			}
+		}},
 		{"416", func(h *rangeHost) {
 			h.answer = func(w http.ResponseWriter, r *http.Request) bool {
 				w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)

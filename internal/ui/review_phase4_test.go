@@ -20,7 +20,7 @@ import (
 // U1: a TikTok (yt-dlp) job waiting its turn: the row offers Jeda while its
 // Detail says Jeda is not available.
 func TestNoJedaWherePauseIsNotAvailable(t *testing.T) {
-	tk := p4Job(1, "Unduhan TikTok", jobs.Waiting)
+	tk := p4Job(1, "Unduhan TikTok", jobs.Downloading)
 	tk.Option, tk.Platform = p4Opt("yt-dlp"), "tiktok"
 	h := newP4Harness(t, p4Opts{jobs: []jobs.Job{tk}})
 	h.tt.Key(ui.Cmd, ui.KeyJ)
@@ -28,8 +28,16 @@ func TestNoJedaWherePauseIsNotAvailable(t *testing.T) {
 	h.tt.Click("Detail Unduhan TikTok.mp4")
 	h.tt.Frame()
 	_, jeda := h.tt.AccessNamed("Jeda Unduhan TikTok.mp4")
-	if jeda && h.tt.HasText("Jeda tidak tersedia") {
-		t.Error("Jeda offered while the Detail says Jeda is not available")
+	if jeda || !h.tt.HasText("Jeda tidak tersedia") {
+		t.Errorf("downloading through yt-dlp: Jeda offered=%v, or no note why not", jeda)
+	}
+	// Waiting for its turn, pausing loses nothing: Jeda is offered, and
+	// the Detail says nothing against it.
+	tk.State = jobs.Waiting
+	h.jobs.set([]jobs.Job{tk})
+	h.tt.Frame()
+	if _, ok := h.tt.AccessNamed("Jeda Unduhan TikTok.mp4"); !ok || h.tt.HasText("Jeda tidak tersedia") {
+		t.Errorf("waiting: Jeda offered=%v", ok)
 	}
 }
 

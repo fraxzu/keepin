@@ -336,10 +336,9 @@ func jobActions(m *Model, id int, get func() jobs.Job) {
 	ui.Show(func() bool {
 		j := get()
 		switch {
-		case j.HasOption && !jobPausable(j):
-			return false // a yt-dlp transfer starts over: no Jeda (PRD 8.2.4)
 		case j.State == jobs.Downloading:
-			return j.Pausable
+			// A yt-dlp transfer would start over: no Jeda (PRD 8.2.4).
+			return j.Pausable && jobPausable(j)
 		case j.State == jobs.Waiting, j.State == jobs.Looking, j.State == jobs.WaitingNetwork, j.State == jobs.WaitingTool:
 			return true
 		}
@@ -499,7 +498,7 @@ func jobDetail(m *Model, id int) {
 				return ""
 			})
 			row("detail.code", func() string { return string(get().Err) })
-			ui.Show(func() bool { j := get(); return j.HasOption && !jobPausable(j) && !j.State.Finished() }, func() {
+			ui.Show(func() bool { j := get(); return j.HasOption && !jobPausable(j) && j.State == jobs.Downloading }, func() {
 				ui.Text(m.t("detail.nopause")).Style(metaText)
 			})
 			ui.Show(func() bool { j := get(); return j.State == jobs.NeedsAction && j.Err == apperr.RestartNeeded }, func() {

@@ -29,6 +29,9 @@ func TestOneEntryPerJob(t *testing.T) {
 		}
 	}
 	s.Add(entry(2))
+	if s.Len() != 2 {
+		t.Fatalf("%d entries for two jobs", s.Len())
+	}
 	again := New(p, nil)
 	if err := again.Load(); err != nil {
 		t.Fatal(err)
@@ -126,5 +129,22 @@ func TestMatch(t *testing.T) {
 		if got := e.Match(tc.q, tc.p); got != tc.want {
 			t.Errorf("Match(%q, %q) = %v", tc.q, tc.p, got)
 		}
+	}
+}
+
+// Each change tells the listener, after the store's lock is let go: it
+// may read the history at once (second review of Phase 4).
+func TestChangesAreAnnounced(t *testing.T) {
+	s := New(filepath.Join(t.TempDir(), "history.json"), nil)
+	s.Load()
+	var seen []int
+	s.OnChange(func() { seen = append(seen, s.Len()) })
+	s.Add(entry(1))
+	s.Add(entry(1)) // no change
+	s.Add(entry(2))
+	s.Remove("k0001")
+	s.Clear()
+	if fmt.Sprint(seen) != "[1 2 1 0]" {
+		t.Errorf("announced lengths %v", seen)
 	}
 }

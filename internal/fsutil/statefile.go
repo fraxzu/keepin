@@ -42,6 +42,8 @@ type StateFile struct {
 	// unread is why a file that exists could not be read (held by another
 	// program, access refused): it is never written over this session.
 	unread error
+	// readFile reads the file; tests make it fail as a held file does.
+	readFile func(string) ([]byte, error)
 }
 
 // Load reads the file into v, which must decode schema-Schema content. A
@@ -65,7 +67,11 @@ func (f *StateFile) Load(v any) error {
 	var raw []byte
 	var err error
 	for try := 0; ; try++ {
-		raw, err = os.ReadFile(f.Path)
+		read := f.readFile
+		if read == nil {
+			read = os.ReadFile
+		}
+		raw, err = read(f.Path)
 		if err == nil || errors.Is(err, fs.ErrNotExist) || try == 2 {
 			break
 		}

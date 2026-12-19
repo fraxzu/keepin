@@ -204,3 +204,59 @@ func TestHistoryIsWrittenBeforeTheJobShowsDone(t *testing.T) {
 	default:
 	}
 }
+
+// A lookup's late answer after a pause is not kept: going on reads the
+// link again, with URLs of the moment (second review of Phase 4).
+func TestLateLookupAnswerIsNotUsed(t *testing.T) {
+	a := &reviewEngine{fakeEngine: newFake(), lookupGo: make(chan struct{})}
+	a.options = []planner.Option{optWithURL()}
+	var mu sync.Mutex
+	var urls []string
+	a.runResult = func(ctx context.Context, job engine.Job) (*engine.Result, error) {
+		mu.Lock()
+		urls = append(urls, job.Option.Streams[0].URL)
+		mu.Unlock()
+		return &engine.Result{Path: filepath.Join(job.Dir, "x.mp4"), Size: 1}, nil
+	}
+	m := New(a, 1)
+	dir := t.TempDir()
+	opt := stripped(optWithURL())
+	m.Restore(Saved{SchemaVersion: 1, Jobs: []Record{{ID: 1, Key: "ff0001", PageURL: "https://youtu.be/latelookup1", MediaID: "latelookup1",
+		Option: &opt, Dir: dir, State: Paused, Interrupted: true,
+		Resume: &engine.Checkpoint{OptionID: opt.ID, Tracks: []engine.Track{{File: "src0.mp4", Size: 1000, Stored: 10}}}}}})
+	m.Resume(1)
+	waitFor(t, m, "looking", func(js []Job) bool { return js[0].State == Looking })
+	m.Pause(1)
+	close(a.lookupGo) // the answer still comes
+	waitFor(t, m, "paused", func(js []Job) bool { return js[0].State == Paused })
+	a.lookupGo = nil
+	m.Resume(1)
+	waitFor(t, m, "done", func(js []Job) bool { return js[0].State == Done })
+	mu.Lock()
+	defer mu.Unlock()
+	if len(urls) != 1 || urls[0] == "" {
+		t.Errorf("ran with stream URLs %q", urls)
+	}
+}
+
+// A cancel during a lookup whose answer still comes removes the job's
+// files (second review of Phase 4).
+func TestCancelDuringALateLookupClears(t *testing.T) {
+	a := &reviewEngine{fakeEngine: newFake(), lookupGo: make(chan struct{})}
+	m := New(a, 1)
+	dir := t.TempDir()
+	opt := stripped(optWithURL())
+	m.Restore(Saved{SchemaVersion: 1, Jobs: []Record{{ID: 1, Key: "ff0002", PageURL: "https://youtu.be/latelookup2", Option: &opt,
+		Dir: dir, State: Paused, Interrupted: true,
+		Resume: &engine.Checkpoint{OptionID: opt.ID, Tracks: []engine.Track{{File: "src0.mp4", Size: 1000, Stored: 10}}}}}})
+	work := engine.WorkDir(dir, "ff0002")
+	os.MkdirAll(work, 0o755)
+	m.Resume(1)
+	waitFor(t, m, "looking", func(js []Job) bool { return js[0].State == Looking })
+	m.Cancel(1)
+	close(a.lookupGo)
+	waitFor(t, m, "canceled", func(js []Job) bool { return js[0].State == Canceled })
+	if _, err := os.Stat(work); err == nil {
+		t.Error("the canceled job's files stayed")
+	}
+}
