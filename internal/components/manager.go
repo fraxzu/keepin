@@ -1,6 +1,7 @@
 package components
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -88,6 +89,9 @@ type Status struct {
 	// RemoveWhenIdle: removal waits for the runs using it; no new run
 	// may start.
 	RemoveWhenIdle bool
+	// RemoveErr is why the last removal failed: the component stays as it
+	// was, and Remove may be tried again.
+	RemoveErr error
 }
 
 // UpdateAvailable reports an installed version other than the approved.
@@ -122,18 +126,43 @@ type Manager struct {
 	items     map[Name]*item
 	order     []Name
 	listeners []func(Status)
+	// problem is why components.json could not be used as it is: written
+	// by a newer Keepin (held) or damaged. Nil for a fresh or valid file.
+	problem error
+	// held refuses every change to components.json and the component
+	// folders: the file belongs to a newer Keepin (PRD 10.2).
+	held bool
+	// damaged: the file is kept as it was until the first change, which
+	// first moves it aside as components.json.damaged.
+	damaged bool
+	// unknown keeps the records of components this Keepin does not know,
+	// written back unchanged.
+	unknown map[string]json.RawMessage
+	// repaired: a write just replaced a damaged record (announceRepair).
+	repaired bool
 }
 
+// ErrNewerState marks a components.json written by a newer Keepin: this
+// one neither uses nor changes it, nor anything it names.
+var ErrNewerState = errors.New("components: components.json was written by a newer Keepin")
+
+// ErrDamagedState marks a components.json that cannot be read: what it
+// names is not used and nothing is cleaned up; the first change keeps a
+// copy of it.
+var ErrDamagedState = errors.New("components: components.json is damaged")
+
 type item struct {
-	rel     Release
-	inst    *Installed
-	phase   Phase
-	done    int64
-	err     error
-	cancel  context.CancelFunc
-	users   int
-	remove  bool
-	checked bool // the installed files' hashes were checked this session
+	rel    Release
+	inst   *Installed
+	phase  Phase
+	done   int64
+	err    error
+	cancel context.CancelFunc
+	users  int
+	remove bool
+	// removeErr is why the last removal failed.
+	removeErr error
+	checked   bool // the installed files' hashes were checked this session
 	// prev is the phase before the running transaction, restored when it
 	// fails or is canceled.
 	prev   Phase
@@ -176,84 +205,234 @@ func New(cfg Config) (*Manager, error) {
 		m.items[r.Name] = &item{rel: r, phase: Absent}
 		m.order = append(m.order, r.Name)
 	}
-	state, err := m.readState()
-	if err != nil {
+	if err := m.readState(); err != nil {
 		return nil, err
 	}
-	for name, inst := range state {
-		it, ok := m.items[name]
-		if !ok {
-			continue // a component this Keepin no longer knows stays untouched
-		}
-		it.inst = inst
-		it.phase = Ready
-		for f := range inst.Files {
-			if _, err := os.Stat(filepath.Join(m.abs(inst.Dir), filepath.FromSlash(f))); err != nil {
-				it.phase = Broken
-				it.err = apperr.New(apperr.ToolIntegrity, "%s is missing a file", name)
-				break
-			}
-		}
+	// Only a record this Keepin fully understands lets it clean up: with a
+	// newer or damaged one, nothing on disk is removed (PRD 10.2).
+	if !m.held && !m.damaged {
+		m.sweep()
 	}
-	m.sweep()
 	return m, nil
 }
 
 func (m *Manager) abs(rel string) string { return filepath.Join(m.cfg.Dir, filepath.FromSlash(rel)) }
 
+// versionDir is the folder of one version of a component, relative to
+// the data folder: the only kind of folder Keepin installs or removes.
+func versionDir(name Name, version string) string { return "bin/" + string(name) + "/" + version }
+
+// safeSegment accepts a version as one plain folder name.
+func safeSegment(s string) bool {
+	if s == "" || s == "." || s == ".." || len(s) > 128 {
+		return false
+	}
+	for _, r := range s {
+		ok := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("._+-", r)
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// removeVersion deletes one version folder of a component, and refuses
+// any other path: whatever a record says, removal stays inside
+// bin\<component>\ (review P3-01).
+func (m *Manager) removeVersion(name Name, version string) {
+	if _, known := m.items[name]; !known || !safeSegment(version) {
+		return
+	}
+	os.RemoveAll(m.abs(versionDir(name, version))) // what Windows keeps open goes at the next start
+}
+
 // sweep removes staging leftovers and version folders not in use.
 func (m *Manager) sweep() {
 	os.RemoveAll(filepath.Join(m.cfg.Dir, "staging"))
 	for name, it := range m.items {
-		dir := filepath.Join(m.cfg.Dir, "bin", string(name))
-		entries, _ := os.ReadDir(dir)
+		entries, _ := os.ReadDir(m.abs("bin/" + string(name)))
 		for _, e := range entries {
-			if it.inst != nil && filepath.Join(dir, e.Name()) == m.abs(it.inst.Dir) {
+			if it.inst != nil && e.Name() == it.inst.Version {
 				continue
 			}
-			os.RemoveAll(filepath.Join(dir, e.Name())) // a version still running stays until the next start
+			m.removeVersion(name, e.Name())
 		}
 	}
 }
 
-func (m *Manager) readState() (map[Name]*Installed, error) {
+// stateHeader is components.json's outer shape.
+type stateHeader struct {
+	SchemaVersion int                        `json:"schemaVersion"`
+	Components    map[string]json.RawMessage `json:"components"`
+}
+
+// readState reads components.json and validates every record before any
+// is used. A missing file is a fresh profile. A file of a newer schema is
+// held: nothing it names is used, changed or removed. A file that cannot
+// be read leaves every component absent; a record that is incomplete or
+// points outside its own folder leaves that component broken. Either way
+// the file stays as it is until the user acts.
+func (m *Manager) readState() error {
 	raw, err := os.ReadFile(filepath.Join(m.cfg.Dir, stateFile))
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return nil
 	}
 	if err != nil {
-		return nil, apperr.Wrap(apperr.StateWriteFailed, err, "reading components.json")
+		return apperr.Wrap(apperr.StateWriteFailed, err, "reading components.json")
 	}
-	var st struct {
-		SchemaVersion int                 `json:"schemaVersion"`
-		Components    map[Name]*Installed `json:"components"`
+	raw = bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf"))
+	var st stateHeader
+	if err := json.Unmarshal(raw, &st); err != nil {
+		m.markDamaged("components.json is not valid JSON")
+		return nil
 	}
-	if err := json.Unmarshal(raw, &st); err != nil || st.SchemaVersion != 1 {
-		// Nothing recorded can be trusted: every component counts as
-		// absent, and installing again replaces the record.
-		return nil, nil
+	switch {
+	case st.SchemaVersion > 1:
+		m.held = true
+		m.problem = apperr.Wrap(apperr.StateWriteFailed, ErrNewerState, "components.json has schema %d", st.SchemaVersion)
+		for _, it := range m.items {
+			it.err = m.problem
+		}
+		return nil
+	case st.SchemaVersion < 1 || st.Components == nil:
+		m.markDamaged("components.json has no schema or no components")
+		return nil
 	}
-	return st.Components, nil
+	for key, rec := range st.Components {
+		it, ok := m.items[Name(key)]
+		if !ok {
+			// A component this Keepin no longer knows: its record and its
+			// files stay untouched.
+			if m.unknown == nil {
+				m.unknown = map[string]json.RawMessage{}
+			}
+			m.unknown[key] = rec
+			continue
+		}
+		var inst *Installed
+		if err := json.Unmarshal(rec, &inst); err != nil || inst == nil || inst.validate(Name(key), it.rel) != nil {
+			m.markDamaged("a component record is incomplete")
+			it.phase = Broken
+			it.err = apperr.New(apperr.ToolIntegrity, "the record of %s is damaged", key)
+			continue
+		}
+		it.inst, it.phase = inst, Ready
+		for f := range inst.Files {
+			if _, err := os.Stat(filepath.Join(m.abs(inst.Dir), filepath.FromSlash(f))); err != nil {
+				it.phase = Broken
+				it.err = apperr.New(apperr.ToolIntegrity, "%s is missing a file", key)
+				break
+			}
+		}
+	}
+	return nil
+}
+
+func (m *Manager) markDamaged(why string) {
+	m.damaged = true
+	m.problem = apperr.Wrap(apperr.ToolIntegrity, ErrDamagedState, "%s", why)
+}
+
+// validate accepts a record only when it names its own version folder,
+// at least the executable, and a SHA-256 for every file: anything less is
+// never Ready, and never decides what is removed.
+func (inst *Installed) validate(name Name, rel Release) error {
+	bad := func(what string) error { return fmt.Errorf("components: %s record: %s", name, what) }
+	switch {
+	case !safeSegment(inst.Version):
+		return bad("version")
+	case inst.Publisher == "" || inst.Asset == "":
+		return bad("publisher and asset are required")
+	case inst.Dir != versionDir(name, inst.Version):
+		return bad("folder")
+	case len(inst.Files) == 0 || inst.Size < 0:
+		return bad("files")
+	}
+	for f, h := range inst.Files {
+		if !safeRel(f) || len(h) != 64 || strings.Trim(h, "0123456789abcdef") != "" {
+			return bad("file " + f)
+		}
+	}
+	if _, ok := inst.Files[rel.Exe]; !ok {
+		return bad("the executable is not listed")
+	}
+	return nil
+}
+
+// Problem says why components.json could not be used as it is, nil when
+// it could. The interface shows it with its recovery.
+func (m *Manager) Problem() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.problem
 }
 
 func (m *Manager) writeStateLocked() error {
+	if m.held {
+		return m.problem
+	}
 	st := struct {
-		SchemaVersion int                 `json:"schemaVersion"`
-		Components    map[Name]*Installed `json:"components"`
-	}{1, map[Name]*Installed{}}
+		SchemaVersion int                        `json:"schemaVersion"`
+		Components    map[string]json.RawMessage `json:"components"`
+	}{1, map[string]json.RawMessage{}}
+	for key, rec := range m.unknown {
+		st.Components[key] = rec
+	}
 	for name, it := range m.items {
 		if it.inst != nil {
-			st.Components[name] = it.inst
+			b, err := json.Marshal(it.inst)
+			if err != nil {
+				return apperr.Wrap(apperr.StateWriteFailed, err, "encoding components.json")
+			}
+			st.Components[string(name)] = b
 		}
 	}
 	data, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
-		return err
+		return apperr.Wrap(apperr.StateWriteFailed, err, "encoding components.json")
 	}
-	if err := fsutil.WriteAtomic(filepath.Join(m.cfg.Dir, stateFile), append(data, '\n'), m.cfg.Replace); err != nil {
+	file := filepath.Join(m.cfg.Dir, stateFile)
+	if m.damaged {
+		// The user's first change replaces a damaged record: a copy of it
+		// stays beside it, for recovery by hand.
+		if err := fsutil.WriteAtomic(file+".damaged", mustRead(file), m.cfg.Replace); err != nil {
+			return apperr.Wrap(apperr.StateWriteFailed, err, "keeping a copy of components.json")
+		}
+	}
+	if err := fsutil.WriteAtomic(file, append(data, '\n'), m.cfg.Replace); err != nil {
 		return apperr.Wrap(apperr.StateWriteFailed, err, "writing components.json")
 	}
+	if m.damaged {
+		// Repaired: a component whose record could not be read is now
+		// absent, as it will be after a restart.
+		m.damaged, m.problem, m.repaired = false, nil, true
+		for _, it := range m.items {
+			if it.inst == nil && it.phase == Broken {
+				it.phase, it.err = Absent, nil
+			}
+		}
+	}
 	return nil
+}
+
+// announceRepair tells the listeners about every component once a write
+// has repaired a damaged record; call it without the lock.
+func (m *Manager) announceRepair() {
+	m.mu.Lock()
+	repaired := m.repaired
+	m.repaired = false
+	m.mu.Unlock()
+	if repaired {
+		for _, name := range m.order {
+			m.notify(name)
+		}
+	}
+}
+
+// mustRead returns a file's bytes, or none when it cannot be read.
+func mustRead(p string) []byte {
+	b, _ := os.ReadFile(p)
+	return b
 }
 
 // OnChange adds a listener of status changes.
@@ -296,7 +475,7 @@ func (m *Manager) All() []Status {
 }
 
 func (m *Manager) statusLocked(name Name, it *item) Status {
-	s := Status{Name: name, Release: it.rel, Phase: it.phase, Err: it.err, Users: it.users, RemoveWhenIdle: it.remove}
+	s := Status{Name: name, Release: it.rel, Phase: it.phase, Err: it.err, Users: it.users, RemoveWhenIdle: it.remove, RemoveErr: it.removeErr}
 	if it.inst != nil {
 		c := *it.inst
 		s.Installed = &c
@@ -346,12 +525,17 @@ func (m *Manager) Install(name Name) error {
 		m.mu.Unlock()
 		return errNotFound
 	}
-	pub := it.rel.Publisher
+	pub, held := it.rel.Publisher, m.held
 	m.mu.Unlock()
+	if held {
+		// Installing would overwrite a newer Keepin's record.
+		return m.problem
+	}
 	if err := m.setDecision(name, Granted, pub); err != nil {
 		return err
 	}
 	m.mu.Lock()
+	it.removeErr = nil
 	switch {
 	case it.phase == Fetching || it.phase == Checking:
 		m.mu.Unlock()
@@ -385,21 +569,27 @@ func (m *Manager) Cancel(name Name) {
 // Remove deletes Keepin's copy of a component and withdraws the consent,
 // so it is not installed again without a new decision (PRD 9.3). While a
 // run uses it, removal waits, and no new run may start. The user's media
-// are never touched.
+// are never touched. The component counts as removed only once
+// components.json says so: if that cannot be written, it stays as it
+// was, with RemoveErr, and the consent stays withdrawn.
 func (m *Manager) Remove(name Name) error {
-	m.Cancel(name)
 	m.mu.Lock()
 	it, ok := m.items[name]
 	if !ok {
 		m.mu.Unlock()
 		return errNotFound
 	}
-	pub := it.rel.Publisher
+	pub, held := it.rel.Publisher, m.held
 	m.mu.Unlock()
+	if held {
+		return m.problem
+	}
+	m.Cancel(name)
 	if err := m.setDecision(name, Undecided, pub); err != nil {
 		return err
 	}
 	m.mu.Lock()
+	it.removeErr = nil
 	if it.users > 0 {
 		it.remove = true
 		m.mu.Unlock()
@@ -409,24 +599,32 @@ func (m *Manager) Remove(name Name) error {
 	err := m.deleteLocked(name, it)
 	m.mu.Unlock()
 	m.notify(name)
+	m.announceRepair()
 	return err
 }
 
+// deleteLocked records the component as gone, then deletes its folder.
+// A failed write changes nothing but RemoveErr.
 func (m *Manager) deleteLocked(name Name, it *item) error {
-	it.remove, it.checked, it.err = false, false, nil
+	it.remove = false
 	if it.phase == Fetching || it.phase == Checking {
 		return nil // the canceled transaction cleans up after itself
 	}
-	it.phase = Absent
-	if it.inst == nil {
-		return nil
+	old := it.inst
+	// A broken record (no usable installation) is cleared from the file
+	// too, so the component is absent after a restart as well.
+	if old != nil || it.phase == Broken {
+		it.inst = nil
+		if err := m.writeStateLocked(); err != nil {
+			it.inst = old
+			it.removeErr = err
+			return err
+		}
 	}
-	dir := m.abs(it.inst.Dir)
-	it.inst = nil
-	if err := m.writeStateLocked(); err != nil {
-		return err
+	it.phase, it.checked, it.err, it.removeErr = Absent, false, nil, nil
+	if old != nil {
+		m.removeVersion(name, old.Version)
 	}
-	os.RemoveAll(dir) // what Windows keeps open goes at the next start
 	return nil
 }
 
@@ -474,6 +672,7 @@ func (m *Manager) Acquire(name Name) (*Lease, error) {
 		m.mu.Unlock()
 		if removing {
 			m.notify(name)
+			m.announceRepair()
 		}
 	}
 	if !checked {
@@ -528,6 +727,7 @@ func (m *Manager) transact(ctx context.Context, name Name, it *item) {
 	}
 	m.mu.Unlock()
 	m.notify(name)
+	m.announceRepair()
 }
 
 func (m *Manager) install(ctx context.Context, rel Release, it *item) error {
@@ -599,7 +799,7 @@ func (m *Manager) install(ctx context.Context, rel Release, it *item) error {
 		}
 	}
 	inst := &Installed{Version: rel.Version, Publisher: rel.Publisher, Asset: rel.Asset,
-		Dir: "bin/" + string(rel.Name) + "/" + rel.Version, Files: map[string]string{}, At: m.cfg.Now().UTC()}
+		Dir: versionDir(rel.Name, rel.Version), Files: map[string]string{}, At: m.cfg.Now().UTC()}
 	for _, f := range rel.Files {
 		h, n, err := hashFile(filepath.Join(place, filepath.FromSlash(f.To)))
 		if err != nil {
@@ -629,7 +829,10 @@ func (m *Manager) install(ctx context.Context, rel Release, it *item) error {
 			return apperr.New(apperr.ToolIntegrity, "the component is in use; try again when it is done")
 		}
 	}
-	os.RemoveAll(final)
+	if m.held {
+		return m.problem
+	}
+	m.removeVersion(rel.Name, rel.Version)
 	if err := os.MkdirAll(filepath.Dir(final), 0o755); err != nil {
 		return apperr.Wrap(apperr.FolderDenied, err, "creating the component folder")
 	}
@@ -640,11 +843,11 @@ func (m *Manager) install(ctx context.Context, rel Release, it *item) error {
 	it.inst = inst
 	if err := m.writeStateLocked(); err != nil {
 		it.inst = old
-		os.RemoveAll(final)
+		m.removeVersion(rel.Name, rel.Version)
 		return err
 	}
 	if old != nil && old.Dir != inst.Dir && it.users == 0 {
-		os.RemoveAll(m.abs(old.Dir))
+		m.removeVersion(rel.Name, old.Version)
 	}
 	return nil
 }
@@ -677,21 +880,42 @@ func (m *Manager) probe(ctx context.Context, exe string, p Probe) error {
 	return nil
 }
 
-// get fetches a small file over HTTPS.
+// get fetches a small file over HTTPS: the checksum list or its
+// signature. Like the package, it ends as offline when nothing arrives
+// for stallTimeout, also after part of it came (review P3-04).
 func (m *Manager) get(ctx context.Context, u string, limit int64) ([]byte, error) {
+	ctx, kick, stop := watchdog(ctx)
+	defer stop()
 	res, err := m.fetch(ctx, u)
 	if err != nil {
-		return nil, err
+		return nil, stalled(ctx, err)
 	}
 	defer res.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
-	if err != nil {
-		return nil, netErr(ctx, err)
+	var b []byte
+	buf := make([]byte, 16<<10)
+	for {
+		n, rerr := res.Body.Read(buf)
+		kick()
+		b = append(b, buf[:n]...)
+		if int64(len(b)) > limit {
+			return nil, apperr.New(apperr.ToolIntegrity, "the checksum file is too large")
+		}
+		if rerr == io.EOF {
+			return b, nil
+		}
+		if rerr != nil {
+			return nil, stalled(ctx, netErr(ctx, rerr))
+		}
 	}
-	if int64(len(b)) > limit {
-		return nil, apperr.New(apperr.ToolIntegrity, "the checksum file is too large")
-	}
-	return b, nil
+}
+
+// watchdog returns a context that ends, with errStalled as its cause,
+// once nothing has arrived for stallTimeout; kick reports progress, stop
+// releases it.
+func watchdog(parent context.Context) (ctx context.Context, kick, stop func()) {
+	ctx, cancel := context.WithCancelCause(parent)
+	t := time.AfterFunc(stallTimeout, func() { cancel(errStalled) })
+	return ctx, func() { t.Reset(stallTimeout) }, func() { t.Stop(); cancel(nil) }
 }
 
 func (m *Manager) fetch(ctx context.Context, u string) (*http.Response, error) {
@@ -742,10 +966,8 @@ func netErr(ctx context.Context, err error) error {
 // throttled progress.
 func (m *Manager) download(ctx context.Context, rel Release, it *item, dst string) error {
 	// A transfer that stalls ends as offline rather than hanging.
-	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-	stall := time.AfterFunc(stallTimeout, func() { cancel(errStalled) })
-	defer stall.Stop()
+	ctx, kick, stop := watchdog(ctx)
+	defer stop()
 	res, err := m.fetch(ctx, rel.URL)
 	if err != nil {
 		return stalled(ctx, err)
@@ -760,7 +982,7 @@ func (m *Manager) download(ctx context.Context, rel Release, it *item, dst strin
 	var done int64
 	for {
 		n, rerr := res.Body.Read(buf)
-		stall.Reset(stallTimeout)
+		kick()
 		if n > 0 {
 			if done+int64(n) > rel.Size {
 				return apperr.New(apperr.ToolIntegrity, "the package is larger than approved")
@@ -799,7 +1021,8 @@ func (m *Manager) progress(name Name, it *item, done int64) {
 	}
 }
 
-// stallTimeout ends a package download that receives nothing this long.
+// stallTimeout ends a download (package, checksum list or signature) that
+// receives nothing this long.
 var stallTimeout = 60 * time.Second
 
 var errStalled = errors.New("components: the download stalled")

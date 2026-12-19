@@ -127,6 +127,8 @@ func (r Release) validate() error {
 	switch {
 	case r.Name == "" || r.Publisher == "" || r.Version == "":
 		return bad("name, publisher and version are required")
+	case !safeSegment(r.Version):
+		return bad("the version must be a plain folder name")
 	case !httpsURL(r.URL) || !httpsURL(r.Sums.URL) || (r.Sums.Signature != "" && !httpsURL(r.Sums.Signature)):
 		return bad("every address must be HTTPS")
 	case path.Base(r.URL) != r.Asset:
