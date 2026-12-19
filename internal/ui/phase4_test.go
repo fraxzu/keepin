@@ -2,6 +2,7 @@ package ui
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -293,4 +294,28 @@ func TestHistorySwitchSaves(t *testing.T) {
 	if !strings.Contains(strings.Join(h.tt.Texts(), "\n"), "Jalan sore") {
 		t.Error("turning history off hid the history kept")
 	}
+}
+
+// A full history of 500 entries makes only the rows in view: found by the
+// idle benchmark, where drawing them all took the History screen to
+// 84-86 MB (PRD 12.1).
+func TestFullHistoryMakesOnlyRowsInView(t *testing.T) {
+	hist := &fakeHistory{}
+	for i := 0; i < history.Limit; i++ {
+		hist.entries = append(hist.entries, history.Entry{Key: fmt.Sprint("k", i), Title: fmt.Sprint("Unduhan ", i), Platform: "youtube",
+			Format: "MP4 · 720p", Size: 1e6, Path: fmt.Sprint(`C:\x\u`, i, ".mp4"), At: p4Now.Add(-time.Duration(i) * time.Hour)})
+	}
+	h := newP4Harness(t, p4Opts{hist: hist})
+	h.tt.Key(ui.Cmd, ui.KeyH)
+	h.until("history", func() bool { return h.tt.HasText("Unduhan 0") })
+	rows := 0
+	for _, a := range h.tt.AccessAll() {
+		if strings.HasPrefix(a.Name, "Hapus catatan Unduhan ") {
+			rows++
+		}
+	}
+	if rows == 0 || rows > 40 {
+		t.Errorf("%d rows made for %d entries", rows, history.Limit)
+	}
+	h.shot("68-riwayat-500-terang")
 }

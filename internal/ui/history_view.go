@@ -56,31 +56,22 @@ func historyScreen(m *Model) {
 				})
 			})
 		})
-		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.PaddingX(contentPad), s.PaddingBottom(contentPad), s.Gap(4)).
-				Role(ui.RoleList).Label(m.t("history.list")).Children(func() {
-				ui.Show(func() bool { return len(m.hist.Get()) == 0 }, func() {
-					ui.Column().Style(s.Width(s.Fill), s.PaddingY(48), s.Align(s.Center), s.Gap(10)).Children(func() {
-						ui.Icon(iconHistory).Style(s.Width(36), s.Height(36), s.TextColor(s.Palette.TextMuted))
-						ui.Text(m.t("history.empty")).Style(subText).Role(ui.RoleHeading).Level(2)
-					})
-				})
-				ui.Show(func() bool { return len(m.hist.Get()) > 0 && len(shownHistory(m)) == 0 }, func() {
-					ui.Text(m.t("history.none")).Style(mutedText, s.PaddingY(24))
-				})
-				// One item per entry, a day's heading before its first one;
-				// keyed by the job's key, so a row keeps its focus.
-				ui.For(func() []string {
-					var keys []string
-					for _, e := range shownHistory(m) {
-						keys = append(keys, e.Key)
-					}
-					return keys
-				}, func(k string) string { return k }, func(key string) {
-					historyItem(m, key)
-				})
+		ui.Show(func() bool { return len(m.hist.Get()) == 0 }, func() {
+			ui.Column().Style(s.Width(s.Fill), s.PaddingY(48), s.Align(s.Center), s.Gap(10)).Children(func() {
+				ui.Icon(iconHistory).Style(s.Width(36), s.Height(36), s.TextColor(s.Palette.TextMuted))
+				ui.Text(m.t("history.empty")).Style(subText).Role(ui.RoleHeading).Level(2)
 			})
 		})
+		ui.Show(func() bool { return len(m.hist.Get()) > 0 && len(shownHistory(m)) == 0 }, func() {
+			ui.Text(m.t("history.none")).Style(mutedText, s.PaddingY(24), s.PaddingX(contentPad))
+		})
+		// A virtual list: only the rows in view are made, so 500 entries
+		// cost what a screenful does (PRD 12.1 with a full history). Each
+		// row carries its day's heading when it is the first of that day.
+		ui.List(func() []history.Entry { return shownHistory(m) }, func(e history.Entry) string { return e.Key },
+			func(e history.Entry, r ui.ListRow) { historyItem(m, e.Key) }).
+			Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.PaddingX(contentPad), s.PaddingBottom(contentPad)).
+			Label(m.t("history.list"))
 		ui.AlertDialog(m.askClear, m.t("history.clear.title"),
 			func() string { return i18n.F(m.lang.Get(), "history.clear.body", len(m.hist.Get())) },
 			ui.AlertButton{Label: m.now("history.clear.cancel"), OnClick: func() { m.askClear.Set(false) }},
