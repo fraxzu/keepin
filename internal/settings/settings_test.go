@@ -232,6 +232,7 @@ func TestNewerFileKeyedInAnotherCaseIsNeverOverwritten(t *testing.T) {
 		`{"SchemaVersion": 2, "language": "en"}`,
 		`{"SCHEMAVERSION": 2, "language": "en"}`,
 		`{"schemaVersion": 1, "SchemaVersion": 2, "language": "en"}`,
+		`{"schemaVersion": 2, "language": "en", "schemaVersion": null}`,
 	} {
 		t.Run(body, func(t *testing.T) {
 			p := filepath.Join(t.TempDir(), "settings.json")
