@@ -197,6 +197,11 @@ type Model struct {
 	queueErr    *ui.Signal[string]
 	pendingSeen *ui.Signal[bool]
 	detail      *ui.Signal[int]
+	// missing holds the history's files not found, checked off the
+	// window's thread (a network drive may be slow); dirErr is a folder
+	// chosen for a job that takes no files.
+	missing *ui.Signal[map[string]bool]
+	dirErr  *ui.Signal[string]
 
 	inputEl  ui.Element
 	hasInput bool
@@ -255,6 +260,8 @@ func newModel(d Deps) *Model {
 		queueErr:    ui.NewSignal(""),
 		pendingSeen: ui.NewSignal(false),
 		detail:      ui.NewSignal(0),
+		missing:     ui.NewSignalFunc(map[string]bool{}, nil),
+		dirErr:      ui.NewSignal(""),
 		starting:    map[components.Name]bool{},
 		held:        map[components.Name]bool{},
 	}
@@ -739,7 +746,7 @@ func (m *Model) inQueue(opt planner.Option) bool {
 // arrival at done or failed once, never every byte (PRD 5.8).
 func (m *Model) jobsChanged(js []jobs.Job) {
 	m.jobs.Set(js)
-	m.queueErr.Set(queueErrText(m.d.Jobs.SaveErr()))
+	m.queueErr.Set(queueErrText(cmp.Or(m.d.Jobs.SaveErr(), m.d.QueueErr))) // a load notice stays
 	for _, j := range js {
 		if prev, seen := m.known[j.ID]; j.State == jobs.Done && (!seen || prev != jobs.Done) {
 			m.reloadHistory() // a new entry, unless history is off
@@ -1011,15 +1018,33 @@ func queueErrText(err error) string {
 		return "queue.newer"
 	case errors.Is(err, fsutil.ErrDamagedFile):
 		return "queue.damaged"
+	case errors.Is(err, fsutil.ErrUnreadableFile):
+		return "queue.unread"
 	}
 	return "queue.savefailed"
 }
 
-// reloadHistory reads the history kept.
+// reloadHistory reads the history kept, then checks which of its files
+// are gone, off the window's thread.
 func (m *Model) reloadHistory() {
-	if m.d.History != nil {
-		m.hist.Set(m.d.History.Entries())
+	if m.d.History == nil {
+		return
 	}
+	entries := m.d.History.Entries()
+	m.hist.Set(entries)
+	if m.d.Exists == nil {
+		return
+	}
+	c := m.ctx
+	go func() {
+		gone := map[string]bool{}
+		for _, e := range entries {
+			if !m.d.Exists(e.Path) {
+				gone[e.Path] = true
+			}
+		}
+		c.Post(func() { m.missing.Set(gone) })
+	}()
 }
 
 // pending counts the jobs put back after Keepin closed that wait to go on.
@@ -1041,13 +1066,9 @@ func (m *Model) clock() time.Time {
 	return time.Now()
 }
 
-// exists reports whether a file the history names is still there.
-func (m *Model) exists(path string) bool {
-	if m.d.Exists == nil {
-		return true
-	}
-	return m.d.Exists(path)
-}
+// exists reports whether a file the history names is still there, as
+// last checked.
+func (m *Model) exists(path string) bool { return !m.missing.Get()[path] }
 
 // setKeepHistory saves whether finished downloads are recorded.
 func (m *Model) setKeepHistory(on bool) {
@@ -1098,6 +1119,8 @@ func histErrText(err error) string {
 		return "history.newer"
 	case errors.Is(err, fsutil.ErrDamagedFile):
 		return "history.damaged"
+	case errors.Is(err, fsutil.ErrUnreadableFile):
+		return "history.unread"
 	}
 	return "history.failed"
 }
@@ -1109,11 +1132,22 @@ func (m *Model) changeJobDir(id int) {
 		return
 	}
 	j, _ := jobByID(m, id)
+	c := m.ctx
 	go func() {
 		dir, err := m.d.ChooseFolder(j.Dir)
 		if err != nil || dir == "" {
 			return
 		}
-		m.d.Jobs.ChangeDir(id, dir)
+		if m.d.Writable != nil {
+			err = m.d.Writable(dir) // the same check as the destination's
+		}
+		c.Post(func() {
+			if err != nil {
+				m.dirErr.Set("settings.folder.denied")
+				return
+			}
+			m.dirErr.Set("")
+			m.d.Jobs.ChangeDir(id, dir)
+		})
 	}()
 }

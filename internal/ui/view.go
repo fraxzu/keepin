@@ -335,10 +335,12 @@ func jobActions(m *Model, id int, get func() jobs.Job) {
 	name := func() []any { return []any{jobName(get())} }
 	ui.Show(func() bool {
 		j := get()
-		switch j.State {
-		case jobs.Downloading:
+		switch {
+		case j.HasOption && !jobPausable(j):
+			return false // a yt-dlp transfer starts over: no Jeda (PRD 8.2.4)
+		case j.State == jobs.Downloading:
 			return j.Pausable
-		case jobs.Waiting, jobs.Looking, jobs.WaitingNetwork, jobs.WaitingTool:
+		case j.State == jobs.Waiting, j.State == jobs.Looking, j.State == jobs.WaitingNetwork, j.State == jobs.WaitingTool:
 			return true
 		}
 		return false
@@ -433,6 +435,11 @@ func stateBanners(m *Model) {
 						m.goTo(scrQueue)
 					}).Style(smallPill)
 				})
+		})
+	})
+	ui.Show(func() bool { return m.dirErr.Get() != "" }, func() {
+		ui.Column().Style(s.Width(s.Fill), s.PaddingX(contentPad), s.PaddingTop(16)).Children(func() {
+			banner(kindError, func() string { return i18n.T(m.lang.Get(), m.dirErr.Get()) }, nil, nil)
 		})
 	})
 	ui.Show(func() bool { return m.queueErr.Get() != "" }, func() {
