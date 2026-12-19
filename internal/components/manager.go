@@ -1,7 +1,6 @@
 package components
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -260,10 +259,10 @@ func (m *Manager) sweep() {
 	}
 }
 
-// stateHeader is components.json's outer shape.
-type stateHeader struct {
-	SchemaVersion int                        `json:"schemaVersion"`
-	Components    map[string]json.RawMessage `json:"components"`
+// stateBody is components.json's schema 1 content; fsutil.SchemaOf has
+// read its schemaVersion first.
+type stateBody struct {
+	Components map[string]json.RawMessage `json:"components"`
 }
 
 // readState reads components.json and validates every record before any
@@ -280,22 +279,27 @@ func (m *Manager) readState() error {
 	if err != nil {
 		return apperr.Wrap(apperr.StateWriteFailed, err, "reading components.json")
 	}
-	raw = bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf"))
-	var st stateHeader
-	if err := json.Unmarshal(raw, &st); err != nil {
-		m.markDamaged("components.json is not valid JSON")
-		return nil
-	}
+	// The schema comes first, alone: a newer Keepin may have given the
+	// rest any shape, and its file is still held (review P3-R1-01).
+	schema, err := fsutil.SchemaOf(raw)
 	switch {
-	case st.SchemaVersion > 1:
+	case err != nil:
+		m.markDamaged("components.json is not a JSON object with a schema")
+		return nil
+	case schema > 1:
 		m.held = true
-		m.problem = apperr.Wrap(apperr.StateWriteFailed, ErrNewerState, "components.json has schema %d", st.SchemaVersion)
+		m.problem = apperr.Wrap(apperr.StateWriteFailed, ErrNewerState, "components.json has schema %d", schema)
 		for _, it := range m.items {
 			it.err = m.problem
 		}
 		return nil
-	case st.SchemaVersion < 1 || st.Components == nil:
-		m.markDamaged("components.json has no schema or no components")
+	case schema < 1:
+		m.markDamaged("components.json has no valid schema")
+		return nil
+	}
+	var st stateBody
+	if err := json.Unmarshal(fsutil.TrimBOM(raw), &st); err != nil || st.Components == nil {
+		m.markDamaged("components.json has no readable components")
 		return nil
 	}
 	for key, rec := range st.Components {
@@ -356,7 +360,30 @@ func (inst *Installed) validate(name Name, rel Release) error {
 	if _, ok := inst.Files[rel.Exe]; !ok {
 		return bad("the executable is not listed")
 	}
+	for _, f := range inst.required(rel) {
+		if _, ok := inst.Files[f]; !ok {
+			return bad("a required file is not listed: " + f)
+		}
+	}
 	return nil
+}
+
+// required names the files an installation must have to be Ready. For the
+// approved release, that is every file the manifest keeps, such as
+// FFmpeg's DLLs (review P3-R1-02): a record that leaves one out is not
+// complete, whatever it lists. An earlier version, kept until its update
+// succeeds, was installed from that version's own manifest, which this
+// Keepin no longer has: its record, checked above for the executable, is
+// the only list there is.
+func (inst *Installed) required(rel Release) []string {
+	if inst.Version != rel.Version || inst.Asset != rel.Asset || inst.Publisher != rel.Publisher {
+		return []string{rel.Exe}
+	}
+	names := make([]string, 0, len(rel.Files))
+	for _, f := range rel.Files {
+		names = append(names, f.To)
+	}
+	return names
 }
 
 // Problem says why components.json could not be used as it is, nil when
@@ -676,7 +703,7 @@ func (m *Manager) Acquire(name Name) (*Lease, error) {
 		}
 	}
 	if !checked {
-		if err := m.checkFiles(&inst); err != nil {
+		if err := m.checkFiles(&inst, it.rel); err != nil {
 			release()
 			m.mu.Lock()
 			if it.inst != nil && it.inst.Dir == inst.Dir {
@@ -694,8 +721,14 @@ func (m *Manager) Acquire(name Name) (*Lease, error) {
 	return &Lease{Exe: filepath.Join(dir, filepath.FromSlash(it.rel.Exe)), Dir: dir, Version: inst.Version, release: release}, nil
 }
 
-// checkFiles compares every installed file with its recorded hash.
-func (m *Manager) checkFiles(inst *Installed) error {
+// checkFiles compares every installed file with its recorded hash, and
+// refuses a record without every file the release requires.
+func (m *Manager) checkFiles(inst *Installed, rel Release) error {
+	for _, f := range inst.required(rel) {
+		if _, ok := inst.Files[f]; !ok {
+			return apperr.New(apperr.ToolIntegrity, "a required file of the component is not recorded (%s)", f)
+		}
+	}
 	for f, want := range inst.Files {
 		got, _, err := hashFile(filepath.Join(m.abs(inst.Dir), filepath.FromSlash(f)))
 		if err != nil || got != want {
