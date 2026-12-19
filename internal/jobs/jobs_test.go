@@ -391,8 +391,11 @@ func TestShutdownStopsEverything(t *testing.T) {
 	if err := m.Shutdown(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if js := m.Snapshot(); count(js, Canceled) != 3 {
-		t.Fatalf("after shutdown: %+v", js)
+	// Closing stops every job to go on at the next start (PRD 4.4).
+	for _, j := range m.Snapshot() {
+		if j.State != Paused || !j.Interrupted {
+			t.Fatalf("after shutdown: %+v", j)
+		}
 	}
 	if _, err := m.AddChosen(media("hhhhhhhhhh4"), opt1080, "D:/out"); err == nil {
 		t.Fatal("a closed manager took a job")

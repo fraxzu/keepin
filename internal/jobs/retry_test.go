@@ -77,7 +77,7 @@ func TestRetryAsksSilentConsentAgain(t *testing.T) {
 // fails and is retried; it is not asked twice, and not widened.
 func TestRetryKeepsGivenConsent(t *testing.T) {
 	f := newFake()
-	f.fail["run:silentaaaaa"] = apperr.New(apperr.Offline, "reset")
+	f.fail["run:silentaaaaa"] = apperr.New(apperr.MediaInvalid, "broken") // a failure that is not the network's
 	m := New(f, 1)
 	defer m.Shutdown(context.Background())
 	j, _ := m.AddChosen(media("silentaaaaa"), silentOptions(t)[0], "D:/out")
@@ -226,7 +226,7 @@ func TestConfirmThenFormat(t *testing.T) {
 func TestRetryAfterFailedLookup(t *testing.T) {
 	f := newFake()
 	f.byID = map[string][]planner.Option{"silentccccc": silentOptions(t)}
-	f.fail["lookup:https://www.youtube.com/watch?v=silentccccc"] = apperr.New(apperr.Offline, "offline")
+	f.fail["lookup:https://www.youtube.com/watch?v=silentccccc"] = apperr.New(apperr.Unavailable, "gone")
 	m := New(f, 1)
 	defer m.Shutdown(context.Background())
 	m.AddLines(link.Lines("https://youtu.be/silentccccc"), planner.Auto, "D:/out")

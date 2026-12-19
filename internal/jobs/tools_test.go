@@ -120,7 +120,7 @@ func TestEngineNeedWaits(t *testing.T) {
 // A Retry of a TikTok job while yt-dlp is missing waits for it.
 func TestRetryWaitsForMissingTool(t *testing.T) {
 	f := newFake()
-	f.fail["lookup:https://www.tiktok.com/@a/video/1111111111111111111"] = apperr.New(apperr.Offline, "x")
+	f.fail["lookup:https://www.tiktok.com/@a/video/1111111111111111111"] = apperr.New(apperr.Unavailable, "x")
 	m := New(f, 1)
 	defer m.Shutdown(context.Background())
 	miss := &missing{m: map[string]bool{}}
