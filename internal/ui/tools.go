@@ -43,6 +43,9 @@ func toolPhase(l i18n.Lang, st components.Status) (string, string) {
 		return i18n.T(l, "tool.failed"), kindError
 	case st.RemoveWhenIdle:
 		return i18n.T(l, "tool.removing"), kindWarning
+	case st.Phase == components.Ready && st.UpdateAvailable() && st.Installed.Version == st.Release.Version:
+		// The same version from another publisher or asset.
+		return i18n.F(l, "tool.update.source", st.Release.Version), kindWarning
 	case st.Phase == components.Ready && st.UpdateAvailable():
 		return i18n.F(l, "tool.update.to", st.Release.Version), kindWarning
 	case st.Phase == components.Ready:

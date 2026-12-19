@@ -174,6 +174,7 @@ var catalog = map[string][2]string{
 	"tool.removing":       {"Dihapus setelah pekerjaan selesai", "Removed when the jobs are done"},
 	"tool.installed.v":    {"Terpasang %s", "Installed %s"},
 	"tool.update.to":      {"Versi %s tersedia", "Version %s available"},
+	"tool.update.source":  {"Versi %s dari sumber resmi tersedia", "Version %s from the approved source available"},
 	"tool.progress":       {"Progres pemasangan %s", "%s installation progress"},
 	"tool.purpose.ytdlp":  {"Membaca TikTok, Instagram, Facebook dan X, serta cadangan YouTube.", "Reads TikTok, Instagram, Facebook and X, and the YouTube fallback."},
 	"tool.purpose.ffmpeg": {"Hanya untuk mengonversi audio ke MP3.", "Only to convert audio to MP3."},

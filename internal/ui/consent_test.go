@@ -211,3 +211,24 @@ func TestFailedSaveOverNewerSettingsGoesBack(t *testing.T) {
 		t.Error("the newer settings.json was overwritten")
 	}
 }
+
+// The same version from another publisher or asset is offered as the
+// approved source, not as a version already installed (second review of
+// Revision 2).
+func TestSameVersionFromAnotherSourceSaysSo(t *testing.T) {
+	rel := components.Release{Version: "9.1", Publisher: "BtbN/FFmpeg-Builds", Asset: "a.zip"}
+	for _, tc := range []struct {
+		inst components.Installed
+		want string
+	}{
+		{components.Installed{Version: "9.1", Publisher: "BtbN/FFmpeg-Builds", Asset: "a.zip"}, "Siap"},
+		{components.Installed{Version: "9.1", Publisher: "someone/else", Asset: "a.zip"}, "Versi 9.1 dari sumber resmi tersedia"},
+		{components.Installed{Version: "9.0", Publisher: "BtbN/FFmpeg-Builds", Asset: "a.zip"}, "Versi 9.1 tersedia"},
+	} {
+		inst := tc.inst
+		st := components.Status{Release: rel, Installed: &inst, Phase: components.Ready}
+		if got, _ := toolPhase("id", st); got != tc.want {
+			t.Errorf("%+v: %q, want %q", tc.inst, got, tc.want)
+		}
+	}
+}
