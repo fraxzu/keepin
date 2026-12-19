@@ -48,8 +48,9 @@ SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayIcon={app}\Keepin.exe
 UninstallDisplayName=Keepin
-; A running Keepin is asked to close (it saves its queue), never killed.
-CloseApplications=yes
+; A running Keepin is asked to close by [Code] (it saves its queue), never
+; killed; MyGo apps do not answer the Restart Manager, so it is not used.
+CloseApplications=no
 RestartApplications=no
 ; Never restart Windows (PRD 9.4).
 RestartIfNeededByRun=no
@@ -96,13 +97,63 @@ begin
     Result := ExpandConstant('{localappdata}\Keepin');
 end;
 
-// Keepin's window is open: it is still running.
+// KeepinRuns reports a Keepin.exe of this installation still running,
+// window or not (it may still be saving its queue or putting an update in
+// place), found by its path through WMI.
 function KeepinRuns: Boolean;
+var
+  Locator, Service, Items: Variant;
+  Path: String;
 begin
-  Result := FindWindowByWindowName('Keepin') <> 0;
+  Result := False;
+  Path := ExpandConstant('{app}\Keepin.exe');
+  StringChangeEx(Path, '\', '\\', True);
+  StringChangeEx(Path, '''', '\''', True);
+  try
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    Service := Locator.ConnectServer('.', 'root\CIMV2');
+    Items := Service.ExecQuery('SELECT ProcessId FROM Win32_Process WHERE ExecutablePath = ''' + Path + '''');
+    Result := Items.Count > 0;
+  except
+    Result := FindWindowByWindowName('Keepin') <> 0;
+  end;
 end;
 
-// Keepin is closed first, never killed: it saves its queue as it closes.
+// WaitClosed waits up to Seconds for Keepin to end.
+function WaitClosed(Seconds: Integer): Boolean;
+var
+  I: Integer;
+begin
+  for I := 1 to Seconds * 5 do
+  begin
+    if not KeepinRuns then
+    begin
+      Result := True;
+      Exit;
+    end;
+    Sleep(200);
+  end;
+  Result := not KeepinRuns;
+end;
+
+// Before files are replaced, a running Keepin is closed the way the user
+// closes it (WM_CLOSE): it saves its queue. One that asks first, as with
+// downloads running, or does not end, stops the setup with a message.
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  W: HWND;
+begin
+  Result := '';
+  if not KeepinRuns then
+    Exit;
+  W := FindWindowByWindowName('Keepin');
+  if W <> 0 then
+    PostMessage(W, $0010, 0, 0);
+  if not WaitClosed(60) then
+    Result := CustomMessage('CloseKeepin');
+end;
+
+// The uninstaller asks to close a running Keepin; a silent one stops.
 function InitializeUninstall: Boolean;
 begin
   Result := True;
