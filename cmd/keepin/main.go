@@ -7,10 +7,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"image/png"
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -19,16 +21,18 @@ import (
 
 	"keepin.my.id/desktop/internal/components"
 	"keepin.my.id/desktop/internal/engine"
+	"keepin.my.id/desktop/internal/history"
 	"keepin.my.id/desktop/internal/hostexec"
 	"keepin.my.id/desktop/internal/hostfs"
 	"keepin.my.id/desktop/internal/jobs"
+	"keepin.my.id/desktop/internal/planner"
 	"keepin.my.id/desktop/internal/platform/ytdlp"
 	"keepin.my.id/desktop/internal/settings"
 	kui "keepin.my.id/desktop/internal/ui"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
-var version = "0.3.0-phase3-dev"
+var version = "0.4.0-phase4-dev"
 
 func main() {
 	// One instance controls the queue of a profile (PRD 10.2): a second
@@ -63,6 +67,30 @@ func main() {
 	eng := engine.New(hostfs.Local{})
 	mgr := jobs.New(eng, initial.MaxActive)
 
+	// The queue and the history kept between runs (PRD 10.1). A newer
+	// Keepin's file is never written; a damaged one is kept beside the
+	// first save.
+	var hist *history.Store
+	var histErr, queueErr error
+	var saved jobs.Saved
+	if dataDir != "" {
+		hist = history.New(filepath.Join(dataDir, "history.json"), hostfs.Replace)
+		histErr = hist.Load()
+		queue := jobs.NewFileStore(filepath.Join(dataDir, "queue.json"), hostfs.Replace)
+		saved, queueErr = queue.Load()
+		mgr.Store = queue
+	}
+	mgr.OnDone = func(j jobs.Job) {
+		// Once per job, and only while history is on (PRD 5.5, 10.2).
+		if hist == nil || !store.Current().KeepHistory() {
+			return
+		}
+		if err := hist.Add(history.Entry{Key: j.Key, Title: j.Title, Platform: j.Platform, Format: formatName(j),
+			Ext: filepath.Ext(j.Path), Size: j.Size, Path: j.Path, At: time.Now().UTC()}); err != nil {
+			log.Printf("keepin: history: %v", err)
+		}
+	}
+
 	// The optional components live in the data folder; nothing of them is
 	// installed or fetched at start (PRD 9.1).
 	var comps *components.Manager
@@ -89,13 +117,17 @@ func main() {
 		}
 	}
 
+	// Put back what an earlier run left, before the window shows it: it
+	// waits for the user before using the network (PRD 4.4).
+	mgr.Restore(saved)
+
 	var win *mygo.Window
 	var app *kui.App
 	quit := func() {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			_ = mgr.Shutdown(ctx) // temporary files of each job go with it
+			_ = mgr.Shutdown(ctx) // each job stops to go on at the next start
 			win.Update(func() { win.Destroy() })
 		}()
 	}
@@ -121,6 +153,15 @@ func main() {
 		Writable:   writable,
 		Appearance: appearance,
 		Version:    version,
+		HistoryErr: histErr,
+		QueueErr:   queueErr,
+		Exists: func(path string) bool {
+			_, err := os.Stat(path)
+			return err == nil
+		},
+	}
+	if hist != nil {
+		deps.History = hist
 	}
 	appearance(initial.Theme) // the first frame already in it
 
@@ -154,6 +195,21 @@ func main() {
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}
+	// The window is gone: the queue is written once more, so its last
+	// change is kept whatever closed the window.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = mgr.Shutdown(ctx)
+}
+
+// formatName describes a result for the history, the same in every
+// language: "MP4 · 1080p", "MP3".
+func formatName(j jobs.Job) string {
+	name := strings.ToUpper(strings.TrimPrefix(filepath.Ext(j.Path), "."))
+	if j.Option.Kind == planner.Video && j.Option.Class > 0 {
+		name += fmt.Sprintf(" · %dp", j.Option.Class)
+	}
+	return name
 }
 
 // writable checks that a folder takes new files.
