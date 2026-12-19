@@ -38,16 +38,19 @@ type Record struct {
 	// Pref is the quality preference a pasted link was queued with.
 	Pref string `json:"pref,omitempty"`
 	// Option is the chosen format, its streams without URLs or headers.
-	Option    *planner.Option    `json:"option,omitempty"`
-	Dir       string             `json:"dir"`
-	State     State              `json:"state"`
-	Attempt   int                `json:"attempt"`
-	Err       apperr.Code        `json:"err,omitempty"`
-	Duplicate bool               `json:"duplicate,omitempty"`
-	QuietOK   string             `json:"quietOk,omitempty"`
-	Done      int64              `json:"done,omitempty"`
-	Total     int64              `json:"total,omitempty"`
-	Resume    *engine.Checkpoint `json:"resume,omitempty"`
+	Option    *planner.Option `json:"option,omitempty"`
+	Dir       string          `json:"dir"`
+	State     State           `json:"state"`
+	Attempt   int             `json:"attempt"`
+	Err       apperr.Code     `json:"err,omitempty"`
+	Duplicate bool            `json:"duplicate,omitempty"`
+	// Interrupted marks a job that stopped because Keepin closed, not
+	// because the user paused it.
+	Interrupted bool               `json:"interrupted,omitempty"`
+	QuietOK     string             `json:"quietOk,omitempty"`
+	Done        int64              `json:"done,omitempty"`
+	Total       int64              `json:"total,omitempty"`
+	Resume      *engine.Checkpoint `json:"resume,omitempty"`
 }
 
 // Store keeps the queue between runs.
@@ -95,7 +98,8 @@ func (m *Manager) recordLocked(e *entry) (Record, bool) {
 	}
 	r := Record{ID: j.ID, Key: j.Key, Group: j.Group, Line: j.Line, Title: j.Title, Platform: j.Platform,
 		PageURL: j.PageURL, MediaID: j.MediaID, Pref: string(e.pref), Dir: j.Dir, State: j.State,
-		Attempt: j.Attempt, Err: j.Err, Duplicate: j.Duplicate, QuietOK: e.quietOK, Done: j.Done, Total: j.Total}
+		Attempt: j.Attempt, Err: j.Err, Duplicate: j.Duplicate, QuietOK: e.quietOK, Done: j.Done, Total: j.Total,
+		Interrupted: j.State != Paused || j.Interrupted}
 	if j.HasOption {
 		opt := stripped(j.Option)
 		r.Option = &opt
@@ -171,6 +175,9 @@ func (m *Manager) Restore(q Saved) {
 			e.job.State = NeedsAction
 		case r.State == NeedsAction && (r.Err == apperr.RestartNeeded || r.Err == apperr.DiskFull):
 			e.job.State, e.job.Err = NeedsAction, r.Err
+		case r.State == Paused && !r.Interrupted:
+			// Paused by the user: it stays so (PRD 4.4).
+			e.job.State = Paused
 		default:
 			e.job.State, e.job.Interrupted = Paused, true
 		}

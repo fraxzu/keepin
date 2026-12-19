@@ -425,12 +425,14 @@ func (m *Manager) Pause(id int) {
 	m.schedule()
 }
 
-// Resume goes on with a paused job, or tries a job waiting for the
-// network now, from what it saved where that still holds.
+// Resume goes on with a paused job, tries a job waiting for the network
+// now, or tries again in the same folder after its disk was full, from
+// what it saved where that still holds.
 func (m *Manager) Resume(id int) {
 	m.mu.Lock()
 	e := m.find(id)
-	if e == nil || e.busy || (e.job.State != Paused && e.job.State != WaitingNetwork) {
+	full := e != nil && e.job.State == NeedsAction && e.job.Err == apperr.DiskFull
+	if e == nil || e.busy || (e.job.State != Paused && e.job.State != WaitingNetwork && !full) {
 		m.mu.Unlock()
 		return
 	}

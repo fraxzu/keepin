@@ -458,3 +458,39 @@ func TestQueueFileRules(t *testing.T) {
 		t.Errorf("after the save: %+v %v", q, err)
 	}
 }
+
+// A job the user paused stays paused after a restart, and Lanjutkan for
+// the jobs Keepin's closing stopped leaves it (PRD 4.4).
+func TestUserPauseOutlastsARestart(t *testing.T) {
+	c := newCP()
+	st := &memStore{}
+	m := New(c, 2)
+	m.Store = st
+	dir := t.TempDir()
+	j, _ := m.AddChosen(media("userpause01"), optWithURL(), dir)
+	m.AddChosen(media("closedrun01"), optWithURL(), dir)
+	c.inRun(t, 2)
+	m.Pause(j.ID)
+	waitFor(t, m, "paused", func(js []Job) bool { return js[0].State == Paused })
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	m.Shutdown(ctx)
+	q := st.saved(t)
+	if q.Jobs[0].Interrupted || !q.Jobs[1].Interrupted {
+		t.Fatalf("saved: %s", st.raw())
+	}
+	m2 := New(c, 2)
+	m2.Restore(q)
+	if js := m2.Snapshot(); js[0].State != Paused || js[0].Interrupted || !js[1].Interrupted {
+		t.Fatalf("restored: %+v", js)
+	}
+	if m2.Pending() != 1 {
+		t.Errorf("pending = %d", m2.Pending())
+	}
+	m2.ResumeAll()
+	c.inRun(t, 1)
+	if js := m2.Snapshot(); js[0].State != Paused {
+		t.Errorf("Lanjutkan went on with a job the user paused: %v", js[0].State)
+	}
+	c.release <- struct{}{}
+}
