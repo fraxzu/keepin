@@ -28,8 +28,9 @@ CPU idle         < 1%     0%                                                    
 Installer        < 15 MB  —                                                              Belum terukur (Phase 5)
 Belum diuji      Narrator didengar langsung, Windows 10, cold start setelah reboot, profil 500
                  riwayat (Phase 4), Deno yang benar-benar dipicu cadangan YouTube (§10),
-                 race detector (tanpa cgo di mesin ini), pemasangan BARU FFmpeg dan Deno dari
-                 penerbit pada kode Revisi 2 (unduhan GitHub ~24–45 kB/s, §R2.5)
+                 race detector (tanpa cgo di mesin ini)
+Uji nyata        Pemasangan baru yt-dlp, FFmpeg dan Deno dari penerbit, MP3 dan lima platform
+                 lulus pada kode Revisi 2 (unduhan GitHub ~24–45 kB/s, §R2.5)
 ```
 
 ## R2. Revisi 2 — tanggapan atas re-review Codex dan review subagen
@@ -206,11 +207,22 @@ secara deterministik. Keduanya tidak tercakup uji mutasi.
     mengonversi dan FFmpeg asli mendekodekan hasilnya (`10-…`).
   - Pemasangan baru yt-dlp dari penerbit lulus, termasuk tanda tangan
     OpenPGP dan probe. Unduhan 23,7 MB itu butuh 8 mnt 36 dtk.
-  - **Pemasangan baru FFmpeg dan Deno tidak selesai.** Unduhan GitHub hanya
-    sekitar 24–45 kB/s, sementara TikTok pada menit yang sama cepat. Dua
-    percobaan dihentikan (`11-…`, `12-…`). Sweep membuang staging yang
-    terputus saat pembukaan berikutnya. Percobaan ketiga dengan batas
-    90 menit masih berjalan saat laporan ini ditulis.
+  - Pemasangan baru FFmpeg dan Deno dari penerbit juga lulus, ke folder yang
+    sama, meskipun unduhan GitHub hanya sekitar 24–45 kB/s (TikTok pada
+    menit yang sama cepat):
+    - Dua percobaan pertama dihentikan karena batas waktunya tidak cukup
+      (`11-…`, `12-…`). Sweep membuang staging yang terputus saat pembukaan
+      berikutnya.
+    - Pada percobaan ketiga (`13-…`), GitHub memutus unduhan FFmpeg setelah
+      sekitar 32 menit (HTTP/2 `PROTOCOL_ERROR`, sama dengan §V). Keepin
+      menanganinya dengan benar: `offline`, Belum dipasang, staging
+      dibersihkan. `TestRealMP3` di run yang sama lalu memasang FFmpeg baru
+      dalam 24 mnt 9 dtk (9 berkas), dan konversi MP3 lulus.
+    - `TestRealPlatforms` lulus, dengan penolakan platform yang sama seperti
+      sebelumnya: dua format TikTok dan satu sampel Instagram `offline`.
+    - Percobaan keempat (`14-…`) memasang Deno 2.9.9 dalam 26 mnt 23 dtk.
+      `TestRealComponents` lulus untuk ketiga komponen.
+    - Melanjutkan unduhan yang terputus tetap pekerjaan Phase 4.
 - Race detector tidak dijalankan (tanpa cgo).
 
 ### R2.6 Benchmark pada build final `edd45a9`
@@ -290,7 +302,7 @@ disamarkan:
 - uji mutasi (`05`–`07`);
 - perintah Codex sesudah (`08`);
 - suite penuh (`09`);
-- uji nyata (`10`–`12`);
+- uji nyata (`10`–`14`);
 - build (`20`);
 - idle, startup dan beban, termasuk sampel pohon proses mentah (`21`–`29`).
 
