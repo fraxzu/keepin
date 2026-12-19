@@ -738,7 +738,7 @@ func TestDynamicQualityU22(t *testing.T) {
 	if !h.tt.HasText("3840 × 2160 · AV1 · 60 fps") || !h.tt.HasText("1280 × 720 · H.264 · 30 fps") {
 		t.Error("the rows lack the real dimensions, codec and frame rate")
 	}
-	if _, ok := h.tt.AccessNamed("Unduh MP4 · 2160p (4K), 3840 × 2160, AV1"); !ok {
+	if _, ok := h.tt.AccessNamed("Unduh MP4 · 2160p (4K), 3840 × 2160, AV1, belum tentu diputar di semua perangkat"); !ok {
 		t.Error("the chosen quality's Download is not named by it")
 	}
 	h.shot("42-hasil-4k-terang")
@@ -837,7 +837,7 @@ func TestDynamicQualityU22English(t *testing.T) {
 			t.Errorf("%s: no button named %q", title, download)
 		}
 	}
-	find("https://youtu.be/uhd2160aaaa", "Sungai 4K", "MP4 · 2160p (4K)", "Download MP4 · 2160p (4K), 3840 × 2160, AV1")
+	find("https://youtu.be/uhd2160aaaa", "Sungai 4K", "MP4 · 2160p (4K)", "Download MP4 · 2160p (4K), 3840 × 2160, AV1, may not play on every device")
 	h.shot("44-hasil-4k-inggris")
 	find("https://youtu.be/hd720bbbbbb", "Kelas keramik", "MP4 · 720p", "Download MP4 · 720p, 1280 × 720, H.264")
 	find("https://www.youtube.com/shorts/short1080cc", "Pasar pagi", "MP4 · 1080p", "Download MP4 · 1080p, 1080 × 1920, H.264")

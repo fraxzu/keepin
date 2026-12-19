@@ -96,6 +96,9 @@ func ClassLabel(class int) string {
 	return fmt.Sprintf("%dp", class)
 }
 
+// IsAV1 reports an AV1 video codec string.
+func IsAV1(codec string) bool { return strings.HasPrefix(codec, "av01") }
+
 // CodecName names a codec string for people.
 func CodecName(codec string) string {
 	switch {

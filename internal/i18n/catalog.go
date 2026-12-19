@@ -45,6 +45,7 @@ var catalog = map[string][2]string{
 	"tabs.label":           {"Jenis unduhan", "Kind of download"},
 	"format.class":         {"MP4 · %s", "MP4 · %s"},
 	"format.fps":           {"%d fps", "%d fps"},
+	"format.av1.note":      {"belum tentu diputar di semua perangkat", "may not play on every device"},
 	"pick.label":           {"Kualitas", "Quality"},
 	"pick.a11y":            {"Kualitas untuk video ini", "Quality for this video"},
 	"pick.none":            {"Pilih kualitas", "Choose a quality"},

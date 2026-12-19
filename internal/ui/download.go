@@ -80,7 +80,11 @@ func optionName(l i18n.Lang, o planner.Option) string {
 // dimensions and codec, as "MP4 · 1080p, 1080 × 1920, H.264".
 func optionSpoken(l i18n.Lang, o planner.Option) string {
 	if o.Kind == planner.Video {
-		return fmt.Sprintf("%s, %d × %d, %s", optionName(l, o), o.Width, o.Height, planner.CodecName(o.VideoCodec))
+		spoken := fmt.Sprintf("%s, %d × %d, %s", optionName(l, o), o.Width, o.Height, planner.CodecName(o.VideoCodec))
+		if planner.IsAV1(o.VideoCodec) {
+			spoken += ", " + i18n.T(l, "format.av1.note")
+		}
+		return spoken
 	}
 	if o.Container == planner.MP3 {
 		return fmt.Sprintf("%s, %s", optionName(l, o), i18n.T(l, "format.mp3.note"))
@@ -404,6 +408,11 @@ func optionDetails(l i18n.Lang, o planner.Option) []string {
 		out := []string{fmt.Sprintf("%d × %d", o.Width, o.Height), planner.CodecName(o.VideoCodec)}
 		if o.FPS > 0 {
 			out = append(out, i18n.F(l, "format.fps", o.FPS))
+		}
+		// AV1 is offered where H.264 has no such class; not every device
+		// plays it (owner, 2026-12-20).
+		if planner.IsAV1(o.VideoCodec) {
+			out = append(out, i18n.T(l, "format.av1.note"))
 		}
 		return out
 	}
