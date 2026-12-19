@@ -617,3 +617,18 @@ func TestStopWhileSavingKeepsAWholeQueue(t *testing.T) {
 		t.Errorf("left beside the queue: %v", names)
 	}
 }
+
+// A paused job shows the bytes confirmed on disk, not those of a range
+// that was under way (found in the real window).
+func TestPausedShowsOnlyWhatIsKept(t *testing.T) {
+	c := newCP()
+	m := New(c, 2)
+	j, _ := m.AddChosen(media("keptkept001"), optWithURL(), t.TempDir())
+	c.inRun(t, 1)
+	m.progress(m.find(j.ID), m.find(j.ID).gen, engine.Progress{Stage: engine.StageDownloading, Done: 900, Total: 1000})
+	m.Pause(j.ID)
+	js := waitFor(t, m, "paused", func(js []Job) bool { return js[0].State == Paused })
+	if js[0].Done != 500 {
+		t.Errorf("shows %d bytes kept; 500 are on disk", js[0].Done)
+	}
+}

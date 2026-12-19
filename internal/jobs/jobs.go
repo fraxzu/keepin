@@ -898,6 +898,13 @@ func (m *Manager) checkpoint(e *entry, gen int, cp engine.Checkpoint) {
 
 func (m *Manager) failLocked(e *entry, err error) {
 	code := apperr.CodeOf(err)
+	defer func() {
+		// What shows as kept is what is confirmed on disk: a range under
+		// way when the run stopped is not kept (PRD 4.4).
+		if e.cp != nil && !e.job.State.Finished() {
+			e.job.Done = stored(e.cp)
+		}
+	}()
 	if e.pausing || e.stopping {
 		// Stopped to go on later; what it saved stays.
 		e.job.State, e.job.Interrupted = Paused, e.stopping
@@ -1061,4 +1068,13 @@ func pausable(opt planner.Option) bool {
 		}
 	}
 	return true
+}
+
+// stored counts the bytes a resume point holds on disk.
+func stored(cp *engine.Checkpoint) int64 {
+	var n int64
+	for _, t := range cp.Tracks {
+		n += t.Stored
+	}
+	return n
 }
