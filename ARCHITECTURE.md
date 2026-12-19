@@ -29,8 +29,7 @@ run time. The comparison that preceded the decision is kept in
 │   transfer · media/mp4mux · media/mp4check · media/mp4probe   │
 │   media/mp3check · media/webm · components · tool             │
 │   link · fsutil · apperr · platform                           │
-│   jobs (queue) · settings · i18n                              │
-│   later: queue and history persistence (Phase 4)              │
+│   jobs (queue, queue.json) · history · settings · i18n        │
 └───────────────────────────────────────────────────────────────┘
 ```
 
