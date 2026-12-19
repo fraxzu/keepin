@@ -24,6 +24,7 @@ import (
 
 	"keepin.my.id/desktop/internal/apperr"
 	"keepin.my.id/desktop/internal/components"
+	"keepin.my.id/desktop/internal/dataclean"
 	"keepin.my.id/desktop/internal/diag"
 	"keepin.my.id/desktop/internal/engine"
 	"keepin.my.id/desktop/internal/history"
@@ -57,6 +58,11 @@ func main() {
 	if len(os.Args) == 2 && os.Args[1] == selfupdate.ProbeArg {
 		fmt.Println(version)
 		return
+	}
+	// The uninstaller's clean-up, asked for by the user: only the files
+	// Keepin manages in its data folder go (PRD 9.4, U18).
+	if len(os.Args) == 3 && os.Args[1] == removeDataArg {
+		os.Exit(removeData(os.Args[2]))
 	}
 	// Started by a Keepin that is closing (after an update, or taking one
 	// back): it holds the single-instance lock until it ends.
@@ -373,6 +379,26 @@ func main() {
 	if restart.Load() && !ending.Load() {
 		_ = apply.Restart()
 	}
+}
+
+// removeDataArg asks Keepin to remove its managed data and exit.
+const removeDataArg = "-keepin-remove-data"
+
+// removeData removes the files Keepin manages in dir, refusing a path
+// that cannot be a data folder (empty, relative, a drive's root).
+func removeData(dir string) int {
+	clean := filepath.Clean(dir)
+	if dir == "" || !filepath.IsAbs(clean) || filepath.Dir(clean) == clean {
+		fmt.Fprintln(os.Stderr, "keepin: not a data folder:", dir)
+		return 2
+	}
+	rep, err := dataclean.Remove(clean)
+	fmt.Printf("removed %d files, kept %d\n", len(rep.Removed), len(rep.Kept))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "keepin:", err)
+		return 1
+	}
+	return 0
 }
 
 // queueDone reports whether no job is left to finish.

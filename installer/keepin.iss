@@ -62,7 +62,8 @@ SignedUninstaller=yes
 Name: "en"; MessagesFile: "compiler:Default.isl"
 
 [CustomMessages]
-en.RemoveData=Also remove Keepin's data on this PC?%n%n%1%n%nThis removes settings, history, the queue kept between runs, diagnostics and the optional components (yt-dlp, FFmpeg, Deno) Keepin installed.%n%nYour downloaded videos and music are NOT removed.%n%n(Hapus juga data Keepin di PC ini? Pengaturan, riwayat, antrean, diagnostik dan komponen tambahan dihapus. Video dan musik hasil unduhan TIDAK dihapus.)
+en.RemoveData=Also remove Keepin's data on this PC?%n%n%1%n%nOnly the files Keepin manages there are removed: settings, history, the queue kept between runs, diagnostics, update downloads and the components it installed (yt-dlp, FFmpeg, Deno). Any other file stays, videos and music included, even inside that folder.%n%n(Hapus juga data Keepin di PC ini? Hanya berkas yang dikelola Keepin yang dihapus. Berkas lain, termasuk video dan musik, tetap ada.)
+en.CloseKeepin=Keepin is still open. Close it, then choose Retry.%n%n(Keepin masih terbuka. Tutup Keepin, lalu pilih Retry.)
 en.DesktopIcon=Create a desktop shortcut
 
 [Tasks]
@@ -86,23 +87,56 @@ Type: files; Name: "{app}\Keepin.exe.bad"
 Type: dirifempty; Name: "{app}"
 
 [Code]
-// After the app is removed, the data folder is offered for removal too,
-// "No" chosen by default and never in a silent uninstall (PRD 10.1: the
-// uninstaller explains what can go, and never removes the user's media).
+// The data folder: {localappdata}\Keepin, or /KeepinData=<folder> (tests
+// on an isolated profile).
+function DataDir: String;
+begin
+  Result := ExpandConstant('{param:KeepinData|}');
+  if Result = '' then
+    Result := ExpandConstant('{localappdata}\Keepin');
+end;
+
+// Keepin's window is open: it is still running.
+function KeepinRuns: Boolean;
+begin
+  Result := FindWindowByWindowName('Keepin') <> 0;
+end;
+
+// Keepin is closed first, never killed: it saves its queue as it closes.
+function InitializeUninstall: Boolean;
+begin
+  Result := True;
+  while Result and KeepinRuns do
+  begin
+    if UninstallSilent then
+      Result := False
+    else
+      Result := SuppressibleMsgBox(CustomMessage('CloseKeepin'), mbError, MB_RETRYCANCEL, IDCANCEL) = IDRETRY;
+  end;
+end;
+
+// Before Keepin.exe goes, its data stays unless the user asks otherwise:
+// "No" is the default, and a silent uninstall keeps it unless
+// /KeepinRemoveData=yes is given. Keepin itself then removes only the
+// files it manages; the user's files stay, media included, wherever they
+// are in the folder (PRD 9.4, U18).
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  DataDir: String;
+  Dir: String;
+  Remove: Boolean;
+  Code: Integer;
 begin
-  if CurUninstallStep <> usPostUninstall then
+  if CurUninstallStep <> usUninstall then
     Exit;
-  DataDir := ExpandConstant('{localappdata}\Keepin');
-  if UninstallSilent or not DirExists(DataDir) then
+  Dir := DataDir;
+  if not DirExists(Dir) then
     Exit;
-  // Keepin.exe still there means Keepin still runs: its data is in use and
-  // is not offered for removal.
-  if FileExists(ExpandConstant('{app}\Keepin.exe')) then
-    Exit;
-  if SuppressibleMsgBox(FmtMessage(CustomMessage('RemoveData'), [DataDir]),
-      mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then
-    DelTree(DataDir, True, True, True);
+  if UninstallSilent then
+    Remove := CompareText(ExpandConstant('{param:KeepinRemoveData|no}'), 'yes') = 0
+  else
+    Remove := SuppressibleMsgBox(FmtMessage(CustomMessage('RemoveData'), [Dir]),
+      mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES;
+  if Remove then
+    Exec(ExpandConstant('{app}\Keepin.exe'), '-keepin-remove-data "' + Dir + '"', '',
+      SW_HIDE, ewWaitUntilTerminated, Code);
 end;
