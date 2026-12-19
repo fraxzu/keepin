@@ -12,8 +12,10 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -30,6 +32,7 @@ import (
 	"keepin.my.id/desktop/internal/jobs"
 	"keepin.my.id/desktop/internal/planner"
 	"keepin.my.id/desktop/internal/platform/ytdlp"
+	"keepin.my.id/desktop/internal/selfupdate"
 	"keepin.my.id/desktop/internal/settings"
 	kui "keepin.my.id/desktop/internal/ui"
 	"keepin.my.id/desktop/internal/update"
@@ -49,6 +52,19 @@ var version = "0.5.0-phase5-dev"
 var updateURL, updateKeys, updateThreshold string
 
 func main() {
+	// A Keepin that is about to replace this one asks it only to start and
+	// tell its version; nothing is read or written (PRD 9.4).
+	if len(os.Args) == 2 && os.Args[1] == selfupdate.ProbeArg {
+		fmt.Println(version)
+		return
+	}
+	// Started by a Keepin that is closing (after an update, or taking one
+	// back): it holds the single-instance lock until it ends.
+	if len(os.Args) == 3 && os.Args[1] == selfupdate.WaitArg {
+		if pid, err := strconv.Atoi(os.Args[2]); err == nil {
+			selfupdate.WaitFor(pid, 15*time.Second)
+		}
+	}
 	// One instance controls the queue of a profile (PRD 10.2): a second
 	// launch brings the first window forward and exits.
 	if !mygo.App.RequestSingleInstanceLock() {
@@ -67,6 +83,27 @@ func main() {
 	}
 	if dataDir != "" {
 		store.Path = filepath.Join(dataDir, "settings.json")
+	}
+
+	// A new version is put in place when Keepin closes and taken back if
+	// it does not start (PRD 9.4). That is settled first: a version taken
+	// back ends here, before it reads anything.
+	var apply *selfupdate.Updater
+	var notice *selfupdate.Notice
+	if dataDir != "" {
+		exe, err := os.Executable()
+		if err == nil {
+			exe, err = filepath.EvalSymlinks(exe)
+		}
+		if err != nil {
+			exe = ""
+		}
+		apply = selfupdate.New(selfupdate.Config{Exe: exe, Dir: filepath.Join(dataDir, "updates"), Running: version,
+			Replace: hostfs.Replace, Probe: selfupdate.RunProbe, Launch: selfupdate.Launch})
+		var exit bool
+		if exit, notice = apply.Begin(); exit {
+			return // the earlier version is starting in this one's place
+		}
 	}
 	initial, loadErr := settings.Defaults(), error(nil)
 	if store.Path != "" {
@@ -208,14 +245,28 @@ func main() {
 		deps.Diag = diagLog
 	}
 	var updates *update.Checker
+	var restart atomic.Bool
 	if dataDir != "" {
 		keys, kerr := update.ParseKeys(updateKeys, updateThreshold)
 		if kerr != nil && (updateURL != "" || updateKeys != "") {
 			log.Printf("keepin: updates off: %v", kerr) // a doubtful build checks nothing
 		}
+		updDir := filepath.Join(dataDir, "updates")
+		if notice != nil {
+			deps.RolledBack = [2]string{notice.Failed, notice.Back}
+			if diagLog != nil {
+				_ = diagLog.Record(diag.Event{Kind: "update", Code: string(apperr.Internal), Stage: "apply", Version: notice.Failed})
+			}
+		}
 		updates = update.New(update.Config{URL: updateURL, Keys: keys, Channel: "stable", Running: version,
-			Dir: filepath.Join(dataDir, "updates"), Replace: hostfs.Replace})
+			Dir: updDir, Replace: hostfs.Replace, Skip: func(a update.Artifact) bool { return apply.Refused(a.SHA256) }})
 		deps.Updates = updates
+		if updates.On() && apply.Exe() != "" {
+			deps.Restart = func() {
+				restart.Store(true)
+				win.Close()
+			}
+		}
 	}
 	appearance(initial.Theme) // the first frame already in it
 
@@ -231,10 +282,16 @@ func main() {
 		if icon := appIcon(); icon != nil {
 			_ = win.SetIcon(icon)
 		}
+		// A new version that showed its window a while came up.
+		if apply != nil {
+			time.AfterFunc(10*time.Second, apply.MarkHealthy)
+		}
 		// Closing with jobs running asks first, the safe choice focused
 		// (PRD 4.4).
 		win.OnClose(func(e *mygo.CloseEvent) {
 			if app != nil && app.Running() {
+				// A restart is only for a close with no job running.
+				restart.Store(false)
 				e.PreventDefault()
 				win.Update(app.AskClose)
 			}
@@ -273,7 +330,30 @@ func main() {
 	// change is kept whatever closed the window.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_ = mgr.Shutdown(ctx)
+	stopped := mgr.Shutdown(ctx) == nil
+	if apply == nil {
+		return
+	}
+	apply.MarkHealthy() // closed normally
+	// A verified download is put in place now that every job stopped and
+	// the queue is saved (PRD 9.4); a job still stopping keeps it for the
+	// next close.
+	if st := updates.State(); stopped && st.Available != nil && st.Ready != "" {
+		actx, acancel := context.WithTimeout(context.Background(), time.Minute)
+		err := apply.Apply(actx, filepath.Join(dataDir, "updates", st.Ready), *st.Available)
+		acancel()
+		if err != nil {
+			log.Printf("keepin: update not applied: %v", err)
+			if diagLog != nil {
+				_ = diagLog.Record(diag.Event{Kind: "update", Code: string(apperr.Internal), Stage: "apply", Version: st.Available.Version})
+			}
+		}
+	}
+	// Mulai ulang sekarang starts Keepin again: the new version, or this
+	// one when the update could not be put in place.
+	if restart.Load() {
+		_ = apply.Restart()
+	}
 }
 
 // formatName describes a result for the history, the same in every

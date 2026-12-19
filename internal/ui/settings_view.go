@@ -223,6 +223,15 @@ func updatesGroup(m *Model) {
 		ui.Show(func() bool { st := m.upd.Get(); return st.Available != nil && st.Ready == "" && m.updBusy.Get() == "" }, func() {
 			button("primary", iconDownload, m.t("settings.update.download"), m.downloadUpdate).Style(smallPill)
 		})
+		// Restarting is offered while no job runs: the queue is never
+		// cut for an update (PRD 9.4).
+		ui.Show(func() bool {
+			st := m.upd.Get()
+			m.jobs.Get()
+			return m.d.Restart != nil && st.Available != nil && st.Ready != "" && m.updBusy.Get() == "" && !m.d.Jobs.Running()
+		}, func() {
+			button("primary", iconRetry, m.t("settings.update.restart"), m.d.Restart).Style(smallPill)
+		})
 		ui.Show(func() bool { return m.updBusy.Get() == "" }, func() {
 			button("secondary", iconRetry, m.t("settings.update.check"), func() { m.checkUpdate(false) }).Style(smallPill)
 		})

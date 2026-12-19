@@ -121,6 +121,13 @@ type Deps struct {
 	SaveFile func(name string) (string, error)
 	// Updates is nil where none are checked (tests of other parts).
 	Updates Updates
+	// Restart closes Keepin to put the downloaded update in place and
+	// starts it again; nil where updates are not applied.
+	Restart func()
+	// RolledBack names an update taken back at this start because it did
+	// not start (PRD 9.4), to tell once: the failed version and the one
+	// running again.
+	RolledBack [2]string
 }
 
 // Updates checks for and downloads new versions: update.Checker.
@@ -221,6 +228,7 @@ type Model struct {
 	askClear    *ui.Signal[bool]
 	keepHist    *ui.Signal[bool]
 	queueErr    *ui.Signal[string]
+	rolledBack  *ui.Signal[[2]string]
 	pendingSeen *ui.Signal[bool]
 	detail      *ui.Signal[int]
 	// missing holds the history's files not found, checked off the
@@ -297,6 +305,7 @@ func newModel(d Deps) *Model {
 		askClear:    ui.NewSignal(false),
 		keepHist:    ui.NewSignal(st.KeepHistory()),
 		queueErr:    ui.NewSignal(""),
+		rolledBack:  ui.NewSignal(d.RolledBack),
 		pendingSeen: ui.NewSignal(false),
 		detail:      ui.NewSignal(0),
 		missing:     ui.NewSignalFunc(map[string]bool{}, nil),

@@ -43,6 +43,9 @@ type Config struct {
 	HTTP    *http.Client
 	Replace func(src, dst string) error
 	Now     func() time.Time
+	// Skip names releases never offered: one taken back after it did not
+	// start here (PRD 9.4). Optional.
+	Skip func(Artifact) bool
 }
 
 // State is update.json: the last manifest taken, when it was checked, and
@@ -100,6 +103,12 @@ func New(cfg Config) *Checker {
 		if c.st.Available != nil && c.st.Available.valid() != nil {
 			c.st.Available, c.st.Ready = nil, ""
 		}
+		// An offer no longer newer (it is the version now running) or
+		// skipped is withdrawn, and its download removed.
+		if c.st.Available != nil && !c.offered(*c.st.Available) {
+			c.st.Available, c.st.Ready = nil, ""
+			c.removeStaleLocked()
+		}
 		// The last valid manifest kept stays the floor of what is taken,
 		// should update.json be lost or damaged (PRD 9.4).
 		if v := c.keptVersion(); v > c.st.Last.Version {
@@ -126,11 +135,17 @@ func (c *Checker) State() State {
 	if st.Available != nil {
 		a := *st.Available
 		st.Available = &a
-		if !c.newer(a) {
+		if !c.offered(a) {
 			st.Available, st.Ready = nil, ""
 		}
 	}
 	return st
+}
+
+// offered reports whether a is offered: newer than the running app, and
+// not skipped.
+func (c *Checker) offered(a Artifact) bool {
+	return c.newer(a) && (c.cfg.Skip == nil || !c.cfg.Skip(a))
 }
 
 // newer reports whether a is newer than the running app.
@@ -211,7 +226,7 @@ func (c *Checker) Check(ctx context.Context) (*Artifact, error) {
 	}
 	next.CheckedAt, next.FailedAt, next.Failure = c.cfg.Now().UTC(), time.Time{}, ""
 	next.Last = Last{Version: m.Version}
-	if newer {
+	if newer && c.offered(m.App) {
 		if next.Available == nil || *next.Available != m.App {
 			next.Ready = "" // another release: an earlier download is not it
 		}

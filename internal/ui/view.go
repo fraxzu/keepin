@@ -441,6 +441,16 @@ func stateBanners(m *Model) {
 			banner(kindError, func() string { return i18n.T(m.lang.Get(), m.dirErr.Get()) }, nil, nil)
 		})
 	})
+	ui.Show(func() bool { return m.rolledBack.Get()[0] != "" }, func() {
+		ui.Column().Style(s.Width(s.Fill), s.PaddingX(contentPad), s.PaddingTop(16)).Children(func() {
+			banner(kindWarning, func() string {
+				v := m.rolledBack.Get()
+				return i18n.F(m.lang.Get(), "update.rolledback", v[0], v[1])
+			}, m.t("update.rolledback.body"), func() {
+				button("ghost", nil, m.t("update.rolledback.ok"), func() { m.rolledBack.Set([2]string{}) }).Style(smallPill)
+			})
+		})
+	})
 	ui.Show(func() bool { return m.queueErr.Get() != "" }, func() {
 		ui.Column().Style(s.Width(s.Fill), s.PaddingX(contentPad), s.PaddingTop(16)).Children(func() {
 			banner(kindWarning, func() string { return i18n.T(m.lang.Get(), m.queueErr.Get()) }, nil, nil)
