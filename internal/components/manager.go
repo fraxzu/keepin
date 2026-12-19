@@ -253,7 +253,11 @@ func (m *Manager) removeVersion(name Name, version string) {
 func (m *Manager) sweep() {
 	staging := filepath.Join(m.cfg.Dir, "staging")
 	keep := map[string]bool{}
-	for _, it := range m.items {
+	for name, it := range m.items {
+		// Kept only to go on with: consent given, the release not yet in.
+		if d, pub := m.decision(name); d != Granted || pub != it.rel.Publisher || it.inst.Is(it.rel) {
+			continue
+		}
 		p := filepath.Base(m.partPath(it.rel))
 		keep[p], keep[p+".json"] = true, true
 	}
@@ -554,8 +558,17 @@ func (m *Manager) Later(name Name) error {
 	if err := m.setDecision(name, Later, it.rel.Publisher); err != nil {
 		return err
 	}
+	m.dropPartial(it.rel) // no consent: nothing of it is kept
 	m.notify(name)
 	return nil
+}
+
+// decision is the user's decision about name and its publisher.
+func (m *Manager) decision(name Name) (Decision, string) {
+	if m.cfg.Decisions == nil {
+		return Undecided, ""
+	}
+	return m.cfg.Decisions.Decision(name)
 }
 
 func (m *Manager) setDecision(name Name, d Decision, publisher string) error {
@@ -639,6 +652,7 @@ func (m *Manager) Remove(name Name) error {
 	if err := m.setDecision(name, Undecided, pub); err != nil {
 		return err
 	}
+	m.dropPartial(it.rel)
 	m.mu.Lock()
 	it.removeErr = nil
 	if it.users > 0 {
@@ -1180,15 +1194,28 @@ func (m *Manager) downloadFrom(ctx context.Context, rel Release, it *item, pt *p
 	ctx, kick, stop := watchdog(ctx)
 	defer stop()
 	start := pt.Stored
+	if start == rel.Size {
+		// All of it is on disk already: the whole SHA-256 decides.
+		m.progress(rel.Name, it, start)
+		return nil
+	}
+	// Going on needs a validator that names the stored bytes'
+	// representation: a strong entity tag, or a date where the server
+	// gave no entity tag at all (RFC 9110 13.1.5). Without one, the bytes
+	// cannot be told to belong together, and the download starts over.
+	validator := ""
+	switch {
+	case pt.ETag != "" && !strings.HasPrefix(pt.ETag, "W/"):
+		validator = pt.ETag
+	case pt.ETag == "" && pt.LastModified != "":
+		validator = pt.LastModified
+	}
+	if validator == "" {
+		start = 0
+	}
 	var header http.Header
 	if start > 0 {
-		header = http.Header{"Range": {fmt.Sprintf("bytes=%d-", start)}}
-		// If-Range takes a strong validator only (RFC 9110 13.1.5).
-		if pt.ETag != "" && !strings.HasPrefix(pt.ETag, "W/") {
-			header.Set("If-Range", pt.ETag)
-		} else if pt.LastModified != "" {
-			header.Set("If-Range", pt.LastModified)
-		}
+		header = http.Header{"Range": {fmt.Sprintf("bytes=%d-", start)}, "If-Range": {validator}}
 	}
 	res, err := m.request(ctx, rel.URL, header)
 	if err != nil {
@@ -1208,6 +1235,11 @@ func (m *Manager) downloadFrom(ctx context.Context, rel Release, it *item, pt *p
 			return errRestart // another representation
 		}
 	case res.StatusCode == http.StatusOK:
+		if res.ContentLength >= 0 && res.ContentLength != rel.Size {
+			// Another package than approved: refused at once (PRD 9.2.4).
+			m.dropPartial(rel)
+			return apperr.New(apperr.ToolIntegrity, "the publisher serves %d bytes, %d approved", res.ContentLength, rel.Size)
+		}
 		start = 0 // the whole package: from its first byte
 	case res.StatusCode == http.StatusRequestedRangeNotSatisfiable || res.StatusCode == http.StatusPartialContent:
 		return errRestart
@@ -1290,7 +1322,8 @@ func (m *Manager) downloadFrom(ctx context.Context, rel Release, it *item, pt *p
 // contentRange reads "bytes first-last/total".
 func contentRange(v string) (first, last, total int64, ok bool) {
 	var a, b, c int64
-	if n, err := fmt.Sscanf(v, "bytes %d-%d/%d", &a, &b, &c); err != nil || n != 3 || a < 0 || b < a || c <= b {
+	if n, err := fmt.Sscanf(v, "bytes %d-%d/%d", &a, &b, &c); err != nil || n != 3 || a < 0 || b < a || c <= b ||
+		v != fmt.Sprintf("bytes %d-%d/%d", a, b, c) { // nothing more, no other spelling
 		return 0, 0, 0, false
 	}
 	return a, b, c, true
