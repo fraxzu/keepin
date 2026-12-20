@@ -516,3 +516,27 @@ func TestWriterConfirmsEarly(t *testing.T) {
 		t.Error("the opened mark did not move with the file")
 	}
 }
+
+// Third independent review of RC3-01: a record entered for a rewrite and
+// stopped before the replace is still proven, in the next run, by the
+// content it replaces; that run rewrites it, and nothing is set aside.
+func TestEarlierRewriteProvenByOldContent(t *testing.T) {
+	const rel = "staging/a.part.json"
+	dir := t.TempDir()
+	if err := Open(dir, nil).WriteFile(rel, []byte("A"), nil); err != nil {
+		t.Fatal(err)
+	}
+	l := Open(dir, nil)
+	if err := l.Reserve(rel); err != nil { // entered, then stopped
+		t.Fatal(err)
+	}
+	if err := Open(dir, nil).WriteFile(rel, []byte("B"), nil); err != nil {
+		t.Fatalf("the next run's write was refused: %v", err)
+	}
+	if read(dir, rel) != "B" {
+		t.Fatal("not rewritten")
+	}
+	if kept, _ := os.ReadDir(filepath.Join(dir, "staging", "kept")); len(kept) != 0 {
+		t.Error("Keepin's own record was set aside")
+	}
+}

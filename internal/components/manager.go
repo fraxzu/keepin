@@ -1008,6 +1008,9 @@ func (m *Manager) install(ctx context.Context, rel Release, it *item) error {
 		}
 		written[dst] = rel.SHA256 // the package, verified above
 	}
+	if afterPlace != nil {
+		afterPlace(place)
+	}
 	inst := &Installed{Version: rel.Version, Publisher: rel.Publisher, Asset: rel.Asset,
 		Dir: versionDir(rel.Name, rel.Version), Files: map[string]string{}, At: m.cfg.Now().UTC()}
 	for _, f := range rel.Files {
@@ -1375,6 +1378,10 @@ func (m *Manager) download(ctx context.Context, rel Release, it *item) error {
 	}
 	return err
 }
+
+// afterPlace, set by tests only, runs once the files are in staging and
+// before they are checked against what was written.
+var afterPlace func(place string)
 
 // errRestart asks for the download to start over from nothing.
 var errRestart = errors.New("components: the partial download cannot go on")

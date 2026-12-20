@@ -45,6 +45,10 @@ var ErrForeign = errors.New("owned: a file that is not Keepin's is in the way")
 // ErrLink is a link or junction on the way, which Keepin never follows.
 var ErrLink = errors.New("owned: a link or junction")
 
+// ErrNotRecorded marks bytes written and synced whose proof the ledger
+// could not save: a state-file failure, not the data's.
+var ErrNotRecorded = errors.New("owned: the bytes written could not be recorded")
+
 // Entry is what the ledger knows of one file.
 type Entry struct {
 	// Open: entered, being written or not yet sealed.
@@ -305,7 +309,10 @@ func (w *Writer) Confirm() error {
 		return err
 	}
 	w.pending, w.confirmed = 0, true
-	return w.p.Confirm()
+	if err := w.p.Confirm(); err != nil {
+		return fmt.Errorf("%w: %v", ErrNotRecorded, err)
+	}
+	return nil
 }
 
 // Write adds bytes just written to the file, after the ones before.
@@ -764,10 +771,7 @@ func (l *Ledger) WriteFile(rel string, data []byte, replace func(src, dst string
 		_, _ = l.Remove(tmp)
 		return werr
 	}
-	if replace == nil {
-		replace = os.Rename
-	}
-	if err := replace(l.abs(tmp), l.abs(rel)); err != nil {
+	if err := fsutil.Replace(replace, l.abs(tmp), l.abs(rel)); err != nil {
 		_, _ = l.Remove(tmp)
 		return err
 	}

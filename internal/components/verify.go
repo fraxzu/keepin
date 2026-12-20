@@ -203,6 +203,9 @@ func copyEntry(zf *zip.File, dst string, limit int64, prove func(path string, f 
 	if cerr := w.Close(); err == nil {
 		err = cerr
 	}
+	if errors.Is(err, owned.ErrNotRecorded) {
+		return "", 0, apperr.Wrap(apperr.StateWriteFailed, err, "recording %s", zf.Name)
+	}
 	if err != nil {
 		return "", 0, apperr.Wrap(apperr.ToolIntegrity, err, "extracting %s", zf.Name)
 	}

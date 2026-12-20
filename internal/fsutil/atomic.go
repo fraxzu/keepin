@@ -65,14 +65,18 @@ func WriteAtomic(path string, data []byte, replace func(src, dst string) error) 
 	if !bytes.Equal(back, data) {
 		return fmt.Errorf("fsutil: %s did not read back as written", filepath.Base(path))
 	}
+	return Replace(replace, tmpPath, path)
+}
+
+// Replace moves src over dst with replace (os.Rename when nil). A scanner,
+// indexer or backup may hold dst a moment: the move is tried again a few
+// times before it fails; src stays until then, so trying again is safe.
+func Replace(replace func(src, dst string) error, src, dst string) error {
 	if replace == nil {
 		replace = os.Rename
 	}
-	// A scanner, indexer or backup may hold the file a moment: the move is
-	// tried again a few times before the write fails (the copy stays until
-	// then, so trying again is safe).
 	for try := 0; ; try++ {
-		err = replace(tmpPath, path)
+		err := replace(src, dst)
 		if err == nil || try == len(replaceWaits) {
 			return err
 		}
