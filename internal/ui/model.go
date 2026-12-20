@@ -419,6 +419,15 @@ func (m *Model) compChanged(st components.Status) {
 			m.ctx.Announce(toolErrText(l, st))
 		}
 	}
+	// The component a shown result named as finding better (Deno) can be
+	// used: the same link is looked up again, once, through search and so
+	// through the yt-dlp gate (PR #7 with PRD v1.4).
+	if st.Usable() && !prev.Usable() && m.state.Peek() == lkResult {
+		if lk := m.result.Peek(); lk != nil && lk.Needs == string(st.Name) {
+			m.search()
+			return
+		}
+	}
 	// The request that waited for the component goes on, exactly once, as
 	// soon as the component can be used (PRD 4.3.4).
 	if st.Usable() && !prev.Usable() && m.state.Peek() == lkTool && m.need.Peek() == st.Name {

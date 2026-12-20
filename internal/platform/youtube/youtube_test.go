@@ -1,19 +1,23 @@
 package youtube
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"keepin.my.id/desktop/internal/apperr"
+	"keepin.my.id/desktop/internal/planner"
 )
 
 const id = "jNQXAC9IVRw"
@@ -81,7 +85,7 @@ func TestFetchParses(t *testing.T) {
 	for _, s := range m.Streams {
 		ids = append(ids, s.ID)
 	}
-	if strings.Join(ids, ",") != "18,133,140" {
+	if strings.Join(ids, ",") != "18,133,140,140" {
 		t.Fatalf("streams = %v", ids)
 	}
 	if s := m.Streams[0]; !s.HasVideo() || !s.HasAudio() || s.Fragmented {
@@ -89,6 +93,9 @@ func TestFetchParses(t *testing.T) {
 	}
 	if s := m.Streams[1]; !s.Fragmented || s.Size != 433081 || s.Header.Get("User-Agent") == "" {
 		t.Errorf("adaptive stream = %+v", s)
+	}
+	if !m.Streams[2].IsDrc || m.Streams[3].IsDrc {
+		t.Errorf("DRC flags = [%v, %v], want [true, false]", m.Streams[2].IsDrc, m.Streams[3].IsDrc)
 	}
 }
 
@@ -210,5 +217,219 @@ func TestMediaAllowed(t *testing.T) {
 func TestRejectsMalformedID(t *testing.T) {
 	if _, err := New().Fetch(context.Background(), "../../etc"); apperr.CodeOf(err) != apperr.InvalidLink {
 		t.Fatal(err)
+	}
+}
+
+func TestFallbackWhenAdaptiveHDDroppedLeaving360p(t *testing.T) {
+	cases := []struct {
+		name string
+		hd   map[string]any
+	}{
+		{"n-param", map[string]any{
+			"itag": 136, "url": "https://rr1.googlevideo.com/videoplayback?itag=136&n=challenge",
+			"mimeType": `video/mp4; codecs="avc1.4D401F"`, "width": 1280, "height": 720,
+		}},
+		{"ciphered", map[string]any{
+			"itag": 137, "signatureCipher": "s=abc&url=https://rr1.googlevideo.com/x",
+			"mimeType": `video/mp4; codecs="avc1.640028"`, "width": 1920, "height": 1080,
+		}},
+		{"otf", map[string]any{
+			"itag": 298, "url": "https://rr1.googlevideo.com/videoplayback?itag=298",
+			"mimeType": `video/mp4; codecs="avc1.4D4020"`, "width": 1280, "height": 720,
+			"type": "FORMAT_STREAM_TYPE_OTF",
+		}},
+		{"target-duration", map[string]any{
+			"itag": 299, "url": "https://rr1.googlevideo.com/videoplayback?itag=299",
+			"mimeType": `video/mp4; codecs="avc1.64002A"`, "width": 1920, "height": 1080,
+			"targetDurationSec": 5,
+		}},
+		{"portrait-short-1080", map[string]any{
+			"itag": 137, "url": "https://rr1.googlevideo.com/videoplayback?itag=137&n=xyz",
+			"mimeType": `video/mp4; codecs="avc1.640028"`, "width": 1080, "height": 1920,
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ans := map[string]any{
+				"responseContext":   map[string]any{"visitorData": "v"},
+				"playabilityStatus": map[string]any{"status": "OK"},
+				"videoDetails":      map[string]any{"videoId": id, "title": "t", "lengthSeconds": "60"},
+				"streamingData": map[string]any{
+					"formats": []any{map[string]any{
+						"itag": 18, "url": "https://rr1.googlevideo.com/videoplayback?itag=18",
+						"mimeType": `video/mp4; codecs="avc1.42001E, mp4a.40.2"`,
+						"width":    640, "height": 360, "bitrate": 500000,
+					}},
+					"adaptiveFormats": []any{
+						tc.hd,
+						map[string]any{
+							"itag": 140, "url": "https://rr1.googlevideo.com/videoplayback?itag=140",
+							"mimeType": `audio/mp4; codecs="mp4a.40.2"`, "bitrate": 128000,
+						},
+					},
+				},
+			}
+			c, _, _ := server(t, ans)
+			_, err := c.Fetch(context.Background(), id)
+			var ae *apperr.Error
+			if !errors.As(err, &ae) || ae.Code != apperr.NoFormat || !ae.Fallback {
+				t.Fatalf("%s: got %v, want NoFormat with Fallback=true", tc.name, err)
+			}
+		})
+	}
+}
+
+func TestFallbackWhenAllStandaloneAACDroppedWithAdaptiveHD(t *testing.T) {
+	ans := map[string]any{
+		"responseContext":   map[string]any{"visitorData": "v"},
+		"playabilityStatus": map[string]any{"status": "OK"},
+		"videoDetails":      map[string]any{"videoId": id, "title": "t", "lengthSeconds": "60"},
+		"streamingData": map[string]any{
+			"formats": []any{map[string]any{
+				"itag": 18, "url": "https://rr1.googlevideo.com/videoplayback?itag=18",
+				"mimeType": `video/mp4; codecs="avc1.42001E, mp4a.40.2"`,
+				"width":    640, "height": 360, "bitrate": 500000,
+			}},
+			"adaptiveFormats": []any{
+				map[string]any{
+					"itag": 136, "url": "https://rr1.googlevideo.com/videoplayback?itag=136",
+					"mimeType": `video/mp4; codecs="avc1.4D401F"`, "width": 1280, "height": 720, "bitrate": 1500000,
+				},
+				map[string]any{
+					"itag": 140, "url": "https://rr1.googlevideo.com/videoplayback?itag=140&n=abc",
+					"mimeType": `audio/mp4; codecs="mp4a.40.2"`, "bitrate": 128000,
+				},
+			},
+		},
+	}
+	c, _, _ := server(t, ans)
+	_, err := c.Fetch(context.Background(), id)
+	var ae *apperr.Error
+	if !errors.As(err, &ae) || ae.Code != apperr.NoFormat || !ae.Fallback {
+		t.Fatalf("got %v, want NoFormat with Fallback=true", err)
+	}
+}
+
+func TestAudioOriginalStrictlyBeatsDefaultAndLoudnessParsed(t *testing.T) {
+	ans := map[string]any{
+		"responseContext":   map[string]any{"visitorData": "v"},
+		"playabilityStatus": map[string]any{"status": "OK"},
+		"videoDetails":      map[string]any{"videoId": id, "title": "t", "lengthSeconds": "60"},
+		"playerConfig": map[string]any{
+			"audioConfig": map[string]any{"loudnessDb": -2.5},
+		},
+		"streamingData": map[string]any{
+			"adaptiveFormats": []any{
+				map[string]any{
+					"itag": 136, "url": "https://rr1.googlevideo.com/videoplayback?itag=136",
+					"mimeType": `video/mp4; codecs="avc1.4D401F"`, "width": 1280, "height": 720, "bitrate": 1500000,
+				},
+				// Auto-dub marked default with higher bitrate.
+				map[string]any{
+					"itag": 140, "url": "https://rr1.googlevideo.com/videoplayback?itag=140&track=dub",
+					"mimeType": `audio/mp4; codecs="mp4a.40.2"`, "bitrate": 131000,
+					"audioTrack": map[string]any{"id": "de-DE.0", "displayName": "German", "audioIsDefault": true},
+				},
+				// Explicit original track, NOT marked default, lower bitrate.
+				map[string]any{
+					"itag": 140, "url": "https://rr1.googlevideo.com/videoplayback?itag=140&track=orig",
+					"mimeType": `audio/mp4; codecs="mp4a.40.2"`, "bitrate": 128000, "loudnessDb": -1.2,
+					"audioTrack": map[string]any{"id": "en-US.7", "displayName": "English original", "audioIsDefault": false},
+				},
+				// DRC copy of original track.
+				map[string]any{
+					"itag": 140, "url": "https://rr1.googlevideo.com/videoplayback?itag=140&track=orig-drc",
+					"mimeType": `audio/mp4; codecs="mp4a.40.2"`, "bitrate": 129000, "isDrc": true,
+					"audioTrack": map[string]any{"id": "en-US.7", "displayName": "English original", "audioIsDefault": false},
+				},
+			},
+		},
+	}
+	c, _, _ := server(t, ans)
+	m, err := c.Fetch(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Verify flags on parsed streams.
+	dub, orig, origDrc := m.Streams[1], m.Streams[2], m.Streams[3]
+	if dub.AudioOriginal {
+		t.Errorf("default track must not be AudioOriginal when explicit original exists: %+v", dub)
+	}
+	if !orig.AudioOriginal || orig.IsDrc || orig.LoudnessDB != -1.2 {
+		t.Errorf("orig track = %+v", orig)
+	}
+	if dub.LoudnessDB != -2.5 {
+		t.Errorf("playerConfig loudnessDb fallback = %v, want -2.5", dub.LoudnessDB)
+	}
+	if !origDrc.AudioOriginal || !origDrc.IsDrc {
+		t.Errorf("orig DRC track = %+v", origDrc)
+	}
+	// The planner chooses the original track as mixed, not its DRC copy.
+	a, ok := planner.Find(planner.Options(m), "a-m4a")
+	if !ok || a.Streams[0].AudioTrack != "en-US.7" || a.Streams[0].IsDrc {
+		t.Fatalf("planner picked %+v, want en-US.7 without DRC", a)
+	}
+}
+
+func TestFallbackWhenOnlyVP9HDKeptAndH264HDDropped(t *testing.T) {
+	ans := map[string]any{
+		"responseContext":   map[string]any{"visitorData": "v"},
+		"playabilityStatus": map[string]any{"status": "OK"},
+		"videoDetails":      map[string]any{"videoId": id, "title": "t", "lengthSeconds": "60"},
+		"streamingData": map[string]any{
+			"formats": []any{map[string]any{
+				"itag": 18, "url": "https://rr1.googlevideo.com/videoplayback?itag=18",
+				"mimeType": `video/mp4; codecs="avc1.42001E, mp4a.40.2"`,
+				"width":    640, "height": 360, "bitrate": 500000,
+			}},
+			"adaptiveFormats": []any{
+				// H.264 720p dropped by n-param challenge.
+				map[string]any{
+					"itag": 136, "url": "https://rr1.googlevideo.com/videoplayback?itag=136&n=challenge",
+					"mimeType": `video/mp4; codecs="avc1.4D401F"`, "width": 1280, "height": 720, "bitrate": 1500000,
+				},
+				// VP9 720p is kept by youtube.go, but planner drops VP9 (videoRank == 0):
+				// must NOT trick hasKeptAdaptiveHD into suppressing yt-dlp fallback!
+				map[string]any{
+					"itag": 247, "url": "https://rr1.googlevideo.com/videoplayback?itag=247",
+					"mimeType": `video/webm; codecs="vp9"`, "width": 1280, "height": 720, "bitrate": 1400000,
+				},
+				map[string]any{
+					"itag": 140, "url": "https://rr1.googlevideo.com/videoplayback?itag=140",
+					"mimeType": `audio/mp4; codecs="mp4a.40.2"`, "bitrate": 128000,
+				},
+			},
+		},
+	}
+	c, _, _ := server(t, ans)
+	_, err := c.Fetch(context.Background(), id)
+	var ae *apperr.Error
+	if !errors.As(err, &ae) || ae.Code != apperr.NoFormat || !ae.Fallback {
+		t.Fatalf("got %v, want NoFormat with Fallback=true when only VP9 HD survives", err)
+	}
+}
+
+func TestTraceOutputHasNoURLs(t *testing.T) {
+	t.Setenv("KEEPIN_TRACE", "1")
+	origStderr := os.Stderr
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = w
+	defer func() { os.Stderr = origStderr }()
+
+	c, _, _ := server(t, answer("OK", "", "first"))
+	_, _ = c.Fetch(context.Background(), id)
+	w.Close()
+	var buf bytes.Buffer
+	io.Copy(&buf, r)
+	r.Close()
+	out := buf.String()
+	if !strings.Contains(out, "keepin-trace platform=youtube") {
+		t.Fatalf("missing trace line: %q", out)
+	}
+	if strings.Contains(out, "http") || strings.Contains(out, "googlevideo") || strings.Contains(out, "first") || strings.Contains(out, id) {
+		t.Fatalf("trace leaked URL, visitor token or video ID: %q", out)
 	}
 }

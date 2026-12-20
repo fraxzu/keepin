@@ -25,6 +25,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -35,6 +36,7 @@ import (
 	"keepin.my.id/desktop/internal/components"
 	"keepin.my.id/desktop/internal/link"
 	"keepin.my.id/desktop/internal/media/mp4probe"
+	"keepin.my.id/desktop/internal/planner"
 	"keepin.my.id/desktop/internal/platform"
 	"keepin.my.id/desktop/internal/tool"
 )
@@ -93,7 +95,7 @@ func (c *Client) Fetch(ctx context.Context, l link.Link) (*platform.Media, error
 	if err != nil {
 		return nil, err
 	}
-	if l.Platform == link.YouTube && deno == nil && needsJS(warn) && !hasVideo(m) {
+	if l.Platform == link.YouTube && deno == nil && needsJS(warn) && offeredClass(m) <= maxWithoutJS {
 		return nil, apperr.NeedTool(string(components.Deno), "the YouTube fallback needs a JavaScript runtime")
 	}
 	return m, nil
@@ -103,13 +105,35 @@ var jsNeed = regexp.MustCompile(`No supported JavaScript runtime|Signature solvi
 
 func needsJS(stderr []byte) bool { return jsNeed.Match(stderr) }
 
-func hasVideo(m *platform.Media) bool {
-	for _, s := range m.Streams {
-		if s.HasVideo() {
-			return true
+func traceEnabled() bool { return os.Getenv("KEEPIN_TRACE") == "1" }
+
+// maxWithoutJS is the highest class taken from a fallback that needed a
+// JavaScript runtime and had none: the same bound as the native route's
+// (480p) before it asks the fallback (owner, 2026-12-20).
+const maxWithoutJS = 480
+
+// offeredClass is the highest video class Keepin offers from m: a VP9 or
+// muxed HD it cannot save in MP4 does not count.
+func offeredClass(m *platform.Media) int {
+	best := 0
+	for _, o := range planner.Options(m) {
+		if o.Kind == planner.Video && o.Class > best {
+			best = o.Class
 		}
 	}
-	return false
+	return best
+}
+
+func maxVideoClass(m *platform.Media) int {
+	best := 0
+	for _, s := range m.Streams {
+		if s.HasVideo() {
+			if cls := s.ShortSide(); cls > best {
+				best = cls
+			}
+		}
+	}
+	return best
 }
 
 func (c *Client) run(ctx context.Context, exe string, deno *components.Lease, page string) ([]byte, []byte, error) {
@@ -220,24 +244,27 @@ type thumb struct {
 }
 
 type format struct {
-	ID         string            `json:"format_id"`
-	URL        string            `json:"url"`
-	Protocol   string            `json:"protocol"`
-	Ext        string            `json:"ext"`
-	VCodec     *string           `json:"vcodec"`
-	ACodec     *string           `json:"acodec"`
-	Width      int               `json:"width"`
-	Height     int               `json:"height"`
-	FPS        float64           `json:"fps"`
-	Filesize   int64             `json:"filesize"`
-	Approx     float64           `json:"filesize_approx"`
-	TBR        float64           `json:"tbr"`
-	Note       string            `json:"format_note"`
-	Headers    map[string]string `json:"http_headers"`
-	Cookies    string            `json:"cookies"`
-	HasDRM     any               `json:"has_drm"`
-	AudioChans int               `json:"audio_channels"`
-	ASR        int               `json:"asr"`
+	ID                 string            `json:"format_id"`
+	URL                string            `json:"url"`
+	Protocol           string            `json:"protocol"`
+	Ext                string            `json:"ext"`
+	VCodec             *string           `json:"vcodec"`
+	ACodec             *string           `json:"acodec"`
+	Width              int               `json:"width"`
+	Height             int               `json:"height"`
+	FPS                float64           `json:"fps"`
+	Filesize           int64             `json:"filesize"`
+	Approx             float64           `json:"filesize_approx"`
+	TBR                float64           `json:"tbr"`
+	ABR                float64           `json:"abr"`
+	IsDrc              bool              `json:"is_drc"`
+	LanguagePreference int               `json:"language_preference"`
+	Note               string            `json:"format_note"`
+	Headers            map[string]string `json:"http_headers"`
+	Cookies            string            `json:"cookies"`
+	HasDRM             any               `json:"has_drm"`
+	AudioChans         int               `json:"audio_channels"`
+	ASR                int               `json:"asr"`
 }
 
 func (c *Client) parse(ctx context.Context, raw []byte, l link.Link) (*platform.Media, error) {
@@ -298,14 +325,33 @@ func (c *Client) parse(ctx context.Context, raw []byte, l link.Link) (*platform.
 	if len(m.Thumbnails) == 0 && strings.HasPrefix(in.Thumbnail, "https://") {
 		m.Thumbnails = []platform.Thumbnail{{URL: in.Thumbnail, Width: 1, Height: 1}}
 	}
-	var probe []int
+	var (
+		probe                               []int
+		droppedProto, droppedDRM, droppedWM int
+		droppedExt, droppedCodec, droppedTT int
+		probeStats                          probeReport
+	)
 	for _, f := range in.Formats {
-		s, ok := stream(f, l.Platform, m.Duration)
+		s, reason := stream(f, l.Platform, m.Duration)
 		// A stated length is often rounded to the second (TikTok): it is
 		// shown, but the result is held to the sources' own lengths, read
 		// from their files (a probe, or the engine after the download).
 		s.Duration = 0
-		if !ok {
+		if reason != "" {
+			switch reason {
+			case "protocol":
+				droppedProto++
+			case "drm":
+				droppedDRM++
+			case "watermark":
+				droppedWM++
+			case "ext":
+				droppedExt++
+			case "codec":
+				droppedCodec++
+			case "tiktok_audio":
+				droppedTT++
+			}
 			continue
 		}
 		if needsProbe(s) {
@@ -314,16 +360,52 @@ func (c *Client) parse(ctx context.Context, raw []byte, l link.Link) (*platform.
 		m.Streams = append(m.Streams, s)
 	}
 	if len(probe) > 0 {
-		c.probeAll(ctx, m, probe)
+		probeStats = c.probeAll(ctx, m, probe)
 	}
-	// Formats whose probe failed, or that turned out unreadable, go.
+	// Formats whose probe failed without sufficient metadata, or that turned
+	// out unreadable, go.
+	droppedProbe := 0
 	kept := m.Streams[:0]
 	for _, s := range m.Streams {
 		if s.VideoCodec != unknown && s.AudioCodec != unknown {
 			kept = append(kept, s)
+		} else {
+			droppedProbe++
 		}
 	}
 	m.Streams = kept
+	// Every probe refused (401/403) and nothing left: the source refused
+	// Keepin, which is not a missing format (PRD 11, owner 2026-12-20).
+	if len(m.Streams) == 0 && probeStats.failed > 0 && probeStats.refused == probeStats.failed {
+		return nil, apperr.New(apperr.SourceRefused, "%s refused every format", l.Platform)
+	}
+	// Finalize AudioOriginal strictly across surviving audio-only streams:
+	// when any audio-only stream carries an explicit "original" marker, only
+	// those tracks get AudioOriginal = true. Otherwise promote neutral tracks
+	// with positive language_preference without letting dubbed/descriptive win.
+	anyExplicitOrig := false
+	for _, s := range m.Streams {
+		if !s.HasVideo() && s.HasAudio() && s.AudioOriginal {
+			anyExplicitOrig = true
+			break
+		}
+	}
+	if !anyExplicitOrig {
+		for i := range m.Streams {
+			s := &m.Streams[i]
+			if !s.HasVideo() && s.HasAudio() && !s.AudioDubbed && s.AudioLanguagePref > 0 {
+				s.AudioOriginal = true
+			}
+		}
+	}
+	if traceEnabled() {
+		fmt.Fprintf(os.Stderr,
+			"keepin-trace platform=%s route=yt-dlp total=%d kept=%d max_class=%d probes={ran:%d frag:%d failed:%d skipped_kept:%d skipped_dropped:%d} reasons={protocol:%d drm:%d watermark:%d ext:%d codec:%d tiktok_audio:%d probe_dropped:%d}\n",
+			l.Platform, len(in.Formats), len(m.Streams), maxVideoClass(m),
+			probeStats.ran, probeStats.fragmented, probeStats.failed, probeStats.skippedKept, probeStats.skippedDropped,
+			droppedProto, droppedDRM, droppedWM, droppedExt, droppedCodec, droppedTT, droppedProbe,
+		)
+	}
 	if m.Duration == 0 {
 		for _, s := range m.Streams {
 			m.Duration = max(m.Duration, s.Duration)
@@ -360,12 +442,16 @@ const unknown = "?"
 // manifests, which would need FFmpeg to join), no watermarked copies, and
 // for TikTok no separate audio, which is the catalog song rather than the
 // video's own sound (PRD 6.1).
-func stream(f format, p link.Platform, mediaDur time.Duration) (platform.Stream, bool) {
-	if f.Protocol != "https" || !strings.HasPrefix(f.URL, "https://") || drm(f.HasDRM) {
-		return platform.Stream{}, false
+func stream(f format, p link.Platform, mediaDur time.Duration) (platform.Stream, string) {
+	if drm(f.HasDRM) {
+		return platform.Stream{}, "drm"
 	}
-	if strings.Contains(strings.ToLower(f.Note), "watermark") {
-		return platform.Stream{}, false
+	if f.Protocol != "https" || !strings.HasPrefix(f.URL, "https://") {
+		return platform.Stream{}, "protocol"
+	}
+	noteLow := strings.ToLower(f.Note)
+	if strings.Contains(noteLow, "watermark") {
+		return platform.Stream{}, "watermark"
 	}
 	container := ""
 	switch f.Ext {
@@ -374,20 +460,26 @@ func stream(f format, p link.Platform, mediaDur time.Duration) (platform.Stream,
 	case "webm":
 		container = "webm"
 	default:
-		return platform.Stream{}, false
+		return platform.Stream{}, "ext"
 	}
 	v, a := codec(f.VCodec), codec(f.ACodec)
 	if v == "" && a == "" {
-		return platform.Stream{}, false
+		return platform.Stream{}, "codec"
 	}
 	if p == link.TikTok && v == "" {
-		return platform.Stream{}, false
+		return platform.Stream{}, "tiktok_audio"
 	}
 	s := platform.Stream{
 		ID: f.ID, URL: f.URL, Container: container,
 		VideoCodec: v, AudioCodec: a, Width: f.Width, Height: f.Height, FPS: int(f.FPS + 0.5),
 		Size: f.Filesize, AudioChannels: f.AudioChans, SampleRate: f.ASR,
-		Header: header(f), Duration: mediaDur, AudioOriginal: true,
+		Header: header(f), Duration: mediaDur,
+		AudioLanguagePref: f.LanguagePreference,
+		IsDrc:             f.IsDrc || strings.HasSuffix(strings.ToLower(f.ID), "-drc") || hasToken(noteLow, "drc"),
+	}
+	if v == "" && a != "" {
+		s.AudioDubbed = isDubbedNote(noteLow)
+		s.AudioOriginal = isExplicitOriginalNote(noteLow)
 	}
 	if p == link.TikTok {
 		// TikTok's media servers answer 403 to every client but yt-dlp's
@@ -395,12 +487,33 @@ func stream(f format, p link.Platform, mediaDur time.Duration) (platform.Stream,
 		// transfers the chosen format itself.
 		s.Fetcher = Route
 	}
-	if f.TBR > 0 {
+	if v == "" && f.ABR > 0 {
+		s.Bitrate = int64(f.ABR * 1000)
+	} else if f.TBR > 0 {
 		s.Bitrate = int64(f.TBR * 1000)
 	} else if f.Approx > 0 && mediaDur > 0 {
 		s.Bitrate = int64(f.Approx * 8 / mediaDur.Seconds())
 	}
-	return s, true
+	return s, ""
+}
+
+func isDubbedNote(noteLow string) bool {
+	return strings.Contains(noteLow, "dub") || strings.Contains(noteLow, "descriptive")
+}
+
+func isExplicitOriginalNote(noteLow string) bool {
+	return strings.Contains(noteLow, "original") && !isDubbedNote(noteLow)
+}
+
+func hasToken(s, tok string) bool {
+	for _, f := range strings.FieldsFunc(s, func(r rune) bool {
+		return !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'))
+	}) {
+		if f == tok {
+			return true
+		}
+	}
+	return false
 }
 
 // codec normalizes a yt-dlp codec name to the RFC 6381 form the planner
@@ -440,15 +553,152 @@ func needsProbe(s platform.Stream) bool {
 		(s.HasVideo() && (s.Width == 0 || s.Height == 0))
 }
 
+type probeReport struct {
+	ran, fragmented, failed, retried, refused, skippedKept, skippedDropped int
+}
+
+// hasSufficientMeta reports whether yt-dlp already gave enough metadata
+// (known codecs and video dimensions) to keep the stream even if a size
+// probe is skipped or fails.
+func hasSufficientMeta(s platform.Stream) bool {
+	if s.VideoCodec == unknown || s.AudioCodec == unknown {
+		return false
+	}
+	if s.HasVideo() && (s.Width <= 0 || s.Height <= 0) {
+		return false
+	}
+	return true
+}
+
+func probeCodecRank(c string) int {
+	switch {
+	case strings.HasPrefix(c, "avc1"), strings.HasPrefix(c, "avc3"):
+		return 2
+	case strings.HasPrefix(c, "av01"):
+		return 1
+	}
+	return 0
+}
+
+func prioritizeProbes(streams []platform.Stream, idx []int) []int {
+	var aud, vid []int
+	for _, i := range idx {
+		s := &streams[i]
+		if !s.HasVideo() && s.HasAudio() {
+			aud = append(aud, i)
+		} else {
+			vid = append(vid, i)
+		}
+	}
+	slices.SortFunc(aud, func(a, b int) int {
+		sa, sb := &streams[a], &streams[b]
+		if ma, mb := hasSufficientMeta(*sa), hasSufficientMeta(*sb); ma != mb {
+			if !ma {
+				return -1
+			}
+			return 1
+		}
+		if sa.AudioOriginal != sb.AudioOriginal {
+			if sa.AudioOriginal {
+				return -1
+			}
+			return 1
+		}
+		if sa.AudioDubbed != sb.AudioDubbed {
+			if !sa.AudioDubbed {
+				return -1
+			}
+			return 1
+		}
+		if sa.AudioLanguagePref != sb.AudioLanguagePref {
+			return sb.AudioLanguagePref - sa.AudioLanguagePref
+		}
+		if stereoA, stereoB := sa.AudioChannels <= 2, sb.AudioChannels <= 2; stereoA != stereoB {
+			if stereoA {
+				return -1
+			}
+			return 1
+		}
+		if ua, ub := sa.Bitrate >= 96_000, sb.Bitrate >= 96_000; ua != ub {
+			if ua {
+				return -1
+			}
+			return 1
+		}
+		if sa.IsDrc != sb.IsDrc {
+			if !sa.IsDrc {
+				return -1
+			}
+			return 1
+		}
+		if sa.Bitrate != sb.Bitrate {
+			if sa.Bitrate > sb.Bitrate {
+				return -1
+			}
+			return 1
+		}
+		return a - b
+	})
+	slices.SortFunc(vid, func(a, b int) int {
+		sa, sb := &streams[a], &streams[b]
+		if ma, mb := hasSufficientMeta(*sa), hasSufficientMeta(*sb); ma != mb {
+			if !ma {
+				return -1
+			}
+			return 1
+		}
+		if ca, cb := sa.ShortSide(), sb.ShortSide(); ca != cb {
+			return cb - ca
+		}
+		if ra, rb := probeCodecRank(sa.VideoCodec), probeCodecRank(sb.VideoCodec); ra != rb {
+			return rb - ra
+		}
+		if sa.FPS != sb.FPS {
+			return sb.FPS - sa.FPS
+		}
+		if sa.Bitrate != sb.Bitrate {
+			if sa.Bitrate > sb.Bitrate {
+				return -1
+			}
+			return 1
+		}
+		return a - b
+	})
+	// Reserve up to 2 slots for top AAC/audio candidates so HD video candidates
+	// cannot starve out standalone audio probing.
+	out := make([]int, 0, len(idx))
+	takeAud := min(2, len(aud))
+	out = append(out, aud[:takeAud]...)
+	aud = aud[takeAud:]
+	out = append(out, vid...)
+	out = append(out, aud...)
+	return out
+}
+
 // probeAll reads the moov of streams that need it, a few at a time.
-func (c *Client) probeAll(ctx context.Context, m *platform.Media, idx []int) {
+// Fragmented MP4s (YouTube DASH) are kept with Fragmented=true because
+// mp4mux handles them natively. Highest-resolution videos and best audio
+// tracks are prioritized within maxProbes; overflow streams that already
+// carry sufficient yt-dlp metadata are kept rather than dropped.
+func (c *Client) probeAll(ctx context.Context, m *platform.Media, idx []int) probeReport {
+	var rep probeReport
+	idx = prioritizeProbes(m.Streams, idx)
 	if len(idx) > maxProbes {
 		for _, i := range idx[maxProbes:] {
+			if hasSufficientMeta(m.Streams[i]) {
+				rep.skippedKept++
+				continue
+			}
 			m.Streams[i].VideoCodec = unknown // dropped
+			rep.skippedDropped++
 		}
 		idx = idx[:maxProbes]
 	}
-	var wg sync.WaitGroup
+	rep.ran = len(idx)
+	var (
+		wg sync.WaitGroup
+		mu sync.Mutex
+	)
 	sem := make(chan struct{}, 3)
 	for _, i := range idx {
 		wg.Add(1)
@@ -457,13 +707,52 @@ func (c *Client) probeAll(ctx context.Context, m *platform.Media, idx []int) {
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			s := &m.Streams[i]
-			pctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-			defer cancel()
-			info, err := mp4probe.Probe(pctx, c.reader(s))
-			if err != nil || info.Fragmented {
-				s.VideoCodec = unknown
+			probe := func() (*mp4probe.Info, error) {
+				pctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+				defer cancel()
+				return mp4probe.Probe(pctx, c.reader(s))
+			}
+			info, err := probe()
+			// A passing failure (a timeout, a reset, 408, 429, 5xx) is tried
+			// once more; a definite one is not (owner, 2026-12-20).
+			if err != nil && !definite(err) && !errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+				select {
+				case <-time.After(probeRetryWait):
+					mu.Lock()
+					rep.retried++
+					mu.Unlock()
+					info, err = probe()
+				case <-ctx.Done():
+				}
+			}
+			if err != nil {
+				var se *statusError
+				refused := errors.As(err, &se) && (se.code == http.StatusUnauthorized || se.code == http.StatusForbidden)
+				mu.Lock()
+				rep.failed++
+				if refused {
+					rep.refused++
+				}
+				mu.Unlock()
+				// Kept, marked unverified, only when the failure may pass and
+				// yt-dlp's metadata is complete (codec and dimensions); a file
+				// refused, gone or not an MP4 goes, so a valid alternative is
+				// chosen instead.
+				// A stream only yt-dlp's own client may fetch (TikTok) is
+				// refused to Keepin's probe by design: its metadata decides.
+				if (definite(err) && s.Fetcher == "") || !hasSufficientMeta(*s) {
+					s.VideoCodec = unknown
+				} else {
+					s.Unverified = true
+				}
 				return
 			}
+			if info.Fragmented {
+				mu.Lock()
+				rep.fragmented++
+				mu.Unlock()
+			}
+			s.Fragmented = info.Fragmented
 			s.VideoCodec, s.AudioCodec = "", ""
 			if info.Video != nil {
 				s.VideoCodec, s.Width, s.Height = info.Video.Codec, info.Video.Width, info.Video.Height
@@ -471,13 +760,16 @@ func (c *Client) probeAll(ctx context.Context, m *platform.Media, idx []int) {
 			if info.Audio != nil {
 				s.AudioCodec, s.SampleRate, s.AudioChannels = info.Audio.Codec, info.Audio.SampleRate, info.Audio.Channels
 			}
-			s.Size = info.Size
+			if info.Size > 0 {
+				s.Size = info.Size
+			}
 			if info.Duration > 0 {
 				s.Duration = info.Duration
 			}
 		}()
 	}
 	wg.Wait()
+	return rep
 }
 
 // reader reads ranges of a stream with its headers.
@@ -524,8 +816,27 @@ func (c *Client) reader(s *platform.Stream) mp4probe.ReadRange {
 		case http.StatusRequestedRangeNotSatisfiable:
 			return nil, -1, nil
 		}
-		return nil, 0, fmt.Errorf("probe answered %d", res.StatusCode)
+		return nil, 0, &statusError{res.StatusCode}
 	}
+}
+
+// statusError is an HTTP status a probe got instead of the file's bytes.
+type statusError struct{ code int }
+
+func (e *statusError) Error() string { return fmt.Sprintf("probe answered %d", e.code) }
+
+// probeRetryWait is the pause before a probe is tried once more.
+var probeRetryWait = 500 * time.Millisecond
+
+// definite reports a probe failure that another try cannot change: the
+// server refused or lost the file (4xx other than 408 and 429), or it is
+// not an MP4 Keepin can read.
+func definite(err error) bool {
+	var se *statusError
+	if errors.As(err, &se) {
+		return se.code >= 400 && se.code < 500 && se.code != http.StatusRequestTimeout && se.code != http.StatusTooManyRequests
+	}
+	return errors.Is(err, mp4probe.ErrNotMP4)
 }
 
 // header builds a format's request headers, with only the cookies yt-dlp

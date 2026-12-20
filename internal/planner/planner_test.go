@@ -74,16 +74,28 @@ func TestOptionsBunny(t *testing.T) {
 	}
 }
 
-func TestNoAV1BelowH264(t *testing.T) {
+func TestAV1DroppedOnlyWhenH264AtSameClass(t *testing.T) {
+	// Same class: H.264 wins over AV1 at 1080p.
+	// Distinct class without H.264: 720p AV1 is kept so Choose(Up720) picks
+	// 720p AV1 instead of silently downgrading to 360p H.264.
 	m := &platform.Media{Streams: []platform.Stream{
-		vid("137", 1080, 1920, 30, "avc1.640028", 2, 7),
-		vid("397", 608, 1080, 30, "av01.0.04M.08", 1, 3),
-		aud("140", "mp4a.40.2", 1, 1, true),
+		vid("137", 1920, 1080, 30, "avc1.640028", 2_000_000, 7_000_000),
+		vid("399", 1920, 1080, 30, "av01.0.09M.08", 3_000_000, 8_000_000),
+		vid("398", 1280, 720, 30, "av01.0.05M.08", 1_000_000, 3_000_000),
+		vid("134", 640, 360, 30, "avc1.4D401E", 500_000, 1_500_000),
+		aud("140", "mp4a.40.2", 128_000, 500_000, true),
 	}}
-	for _, o := range Options(m) {
-		if o.VideoCodec != "" && o.Class == 608 {
-			t.Fatalf("AV1 below the H.264 class offered: %+v", o)
-		}
+	opts := Options(m)
+	v1080, ok := Find(opts, "v1080-h264")
+	if !ok || v1080.Streams[0].ID != "137" {
+		t.Fatalf("expected H.264 at 1080p, got opts=%+v", opts)
+	}
+	if _, ok := Find(opts, "v1080-av1"); ok {
+		t.Fatalf("AV1 at same class as H.264 should not be offered: %+v", opts)
+	}
+	got720, err := Choose(opts, Up720)
+	if err != nil || got720.ID != "v720-av1" || got720.Class != 720 {
+		t.Fatalf("Choose(Up720) = %+v, %v; want v720-av1 (not 360p downgrade)", got720, err)
 	}
 }
 
@@ -271,5 +283,107 @@ func TestPhase3Audio(t *testing.T) {
 	}
 	if _, err := Choose([]Option{{ID: "a-m4a", Kind: Audio, Container: M4A}}, PrefMP3); err == nil {
 		t.Error("MP3 replaced silently")
+	}
+}
+
+func TestPairsVideoOnlyHDWithMuxedAudioWhenNoStandaloneAAC(t *testing.T) {
+	mux := platform.Stream{ID: "18", Container: "mp4", VideoCodec: "avc1.42001E", AudioCodec: "mp4a.40.2", Width: 640, Height: 360, Size: 2_000_000}
+	m := &platform.Media{Duration: 60 * time.Second, Streams: []platform.Stream{
+		vid("136", 1280, 720, 30, "avc1.4D401F", 1_500_000, 10_000_000),
+		mux,
+		aud("251", "opus", 144_000, 1_000_000, true),
+	}}
+	opts := Options(m)
+	got, err := Choose(opts, Up720)
+	if err != nil {
+		t.Fatalf("Choose(Up720) failed: %v", err)
+	}
+	if got.ID != "v720-h264" || len(got.Streams) != 2 || got.Streams[0].ID != "136" || got.Streams[1].ID != "18" {
+		t.Fatalf("got %+v, want v720-h264 paired with muxed itag 18", got)
+	}
+	if got.NoAudio || got.Muxed {
+		t.Errorf("unexpected flags: NoAudio=%v Muxed=%v", got.NoAudio, got.Muxed)
+	}
+}
+
+func TestBestAudioPriorityOrder(t *testing.T) {
+	streams := []platform.Stream{
+		{ID: "dub-hi", Container: "mp4", AudioCodec: "mp4a.40.2", Bitrate: 200_000, AudioChannels: 2, AudioDubbed: true, AudioLanguagePref: 20, IsDrc: true},
+		{ID: "neutral", Container: "mp4", AudioCodec: "mp4a.40.2", Bitrate: 128_000, AudioChannels: 2, IsDrc: true},
+		{ID: "orig-51", Container: "mp4", AudioCodec: "mp4a.40.2", Bitrate: 384_000, AudioChannels: 6, AudioOriginal: true, AudioLanguagePref: 10, IsDrc: true},
+		{ID: "orig-48k-drc", Container: "mp4", AudioCodec: "mp4a.40.5", Bitrate: 48_000, AudioChannels: 2, AudioOriginal: true, AudioLanguagePref: 10, IsDrc: true},
+		{ID: "orig-lowpref", Container: "mp4", AudioCodec: "mp4a.40.2", Bitrate: 180_000, AudioChannels: 2, AudioOriginal: true, AudioLanguagePref: 0, IsDrc: true},
+		{ID: "orig-nodrc", Container: "mp4", AudioCodec: "mp4a.40.2", Bitrate: 130_000, AudioChannels: 2, AudioOriginal: true, AudioLanguagePref: 10, IsDrc: false},
+		{ID: "orig-drc", Container: "mp4", AudioCodec: "mp4a.40.2", Bitrate: 128_000, AudioChannels: 2, AudioOriginal: true, AudioLanguagePref: 10, IsDrc: true},
+	}
+	if got := bestAudio(streams, isAAC); got == nil || got.ID != "orig-nodrc" {
+		t.Fatalf("bestAudio = %+v, want orig-nodrc", got)
+	}
+	// DRC is the last fallback: the same track at a higher bitrate in DRC
+	// still loses to the track as mixed.
+	drcHigher := []platform.Stream{
+		{ID: "140-7-drc", Container: "mp4", AudioCodec: "mp4a.40.2", Bitrate: 140_000, AudioChannels: 2, AudioOriginal: true, IsDrc: true},
+		{ID: "140-7", Container: "mp4", AudioCodec: "mp4a.40.2", Bitrate: 128_000, AudioChannels: 2, AudioOriginal: true},
+	}
+	if got := bestAudio(drcHigher, isAAC); got == nil || got.ID != "140-7" {
+		t.Fatalf("bestAudio(drcHigher) = %+v, want 140-7", got)
+	}
+	// Only DRC left: it is taken.
+	drcOnly := []platform.Stream{
+		{ID: "140-7-drc", Container: "mp4", AudioCodec: "mp4a.40.2", Bitrate: 128_000, AudioChannels: 2, AudioOriginal: true, IsDrc: true},
+	}
+	if got := bestAudio(drcOnly, isAAC); got == nil || got.ID != "140-7-drc" {
+		t.Fatalf("bestAudio(drcOnly) = %+v, want 140-7-drc", got)
+	}
+	// 48k DRC (139) must NOT beat 128k non-DRC (140).
+	lowVsNormal := []platform.Stream{
+		{ID: "139-drc", Container: "mp4", AudioCodec: "mp4a.40.5", Bitrate: 48_000, AudioChannels: 2, AudioOriginal: true, IsDrc: true},
+		{ID: "140", Container: "mp4", AudioCodec: "mp4a.40.2", Bitrate: 128_000, AudioChannels: 2, AudioOriginal: true, IsDrc: false},
+	}
+	if got := bestAudio(lowVsNormal, isAAC); got == nil || got.ID != "140" {
+		t.Fatalf("bestAudio(lowVsNormal) = %+v, want 140", got)
+	}
+	// Stereo (140) must beat 5.1 surround (258) even at lower bitrate.
+	stereoVsSurround := []platform.Stream{
+		{ID: "258", Container: "mp4", AudioCodec: "mp4a.40.2", Bitrate: 384_000, AudioChannels: 6, AudioOriginal: true},
+		{ID: "140", Container: "mp4", AudioCodec: "mp4a.40.2", Bitrate: 128_000, AudioChannels: 2, AudioOriginal: true},
+	}
+	if got := bestAudio(stereoVsSurround, isAAC); got == nil || got.ID != "140" {
+		t.Fatalf("bestAudio(stereoVsSurround) = %+v, want 140", got)
+	}
+	// When only non-DRC exists, it is still chosen.
+	noDrcOnly := []platform.Stream{
+		{ID: "140", Container: "mp4", AudioCodec: "mp4a.40.2", Bitrate: 128_000, IsDrc: false},
+	}
+	if got := bestAudio(noDrcOnly, isAAC); got == nil || got.ID != "140" {
+		t.Fatalf("bestAudio(noDrcOnly) = %+v, want 140", got)
+	}
+}
+
+// At the same class a stream whose file was read beats one known only from
+// the source's word (owner, 2026-12-20).
+func TestVerifiedBeatsUnverifiedAtTheSameClass(t *testing.T) {
+	m := &platform.Media{Duration: time.Minute, Streams: []platform.Stream{
+		{ID: "u", Container: "mp4", VideoCodec: "avc1.4D401F", Width: 1280, Height: 720, Bitrate: 3_000_000, Size: 9_000_000, Unverified: true},
+		{ID: "v", Container: "mp4", VideoCodec: "avc1.4D401F", Width: 1280, Height: 720, Bitrate: 2_000_000, Size: 8_000_000},
+		{ID: "a", Container: "mp4", AudioCodec: "mp4a.40.2", Bitrate: 128_000, Size: 1_000_000},
+	}}
+	for _, o := range Options(m) {
+		if o.Class == 720 && o.Streams[0].ID != "v" {
+			t.Fatalf("720p uses %s, want the verified stream", o.Streams[0].ID)
+		}
+	}
+}
+
+// A size known only from the source's word is an estimate.
+func TestUnverifiedSizeIsAnEstimate(t *testing.T) {
+	m := &platform.Media{Duration: time.Minute, Streams: []platform.Stream{
+		{ID: "u", Container: "mp4", VideoCodec: "avc1.4D401F", Width: 1280, Height: 720, Size: 9_000_000, Unverified: true},
+		{ID: "a", Container: "mp4", AudioCodec: "mp4a.40.2", Size: 1_000_000},
+	}}
+	for _, o := range Options(m) {
+		if o.Class == 720 && !o.SizeEstimated {
+			t.Fatalf("720p from an unverified stream is not an estimate: %+v", o)
+		}
 	}
 }

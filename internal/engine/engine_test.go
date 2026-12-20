@@ -61,6 +61,8 @@ type fakeYouTube struct {
 	// the validator sent with media.
 	version string
 	etag    atomic.Value
+	// edit changes the player answer before it is sent.
+	edit func(ans map[string]any)
 }
 
 func newFake(t *testing.T) *fakeYouTube {
@@ -108,7 +110,11 @@ func (f *fakeYouTube) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.players.Add(1)
-		json.NewEncoder(w).Encode(f.answer(body.VideoID))
+		ans := f.answer(body.VideoID)
+		if f.edit != nil {
+			f.edit(ans)
+		}
+		json.NewEncoder(w).Encode(ans)
 	case strings.HasPrefix(r.URL.Path, "/videoplayback/"):
 		f.requests.Add(1)
 		var first, last int64

@@ -397,3 +397,63 @@ func TestSettingsUpdateInstalls(t *testing.T) {
 		t.Errorf("installs %v", comps.installs)
 	}
 }
+
+// A result that names Deno as finding better keeps its formats, says so
+// with Pasang, and is looked up again once Deno is ready (owner,
+// 2026-12-20).
+func TestResultNamesTheComponentThatFindsBetter(t *testing.T) {
+	h, comps := newToolHarness(t, 960, 760, false, settings.Defaults())
+	// yt-dlp ready: search is open (PRD v1.4), so the result shows.
+	comps.set(components.YtDlp, readyStatus)
+	h.looker.mu.Lock()
+	h.looker.needs = "deno"
+	h.looker.mu.Unlock()
+	h.search(bunnyURL)
+	h.until("result", func() bool { return h.tt.HasText("Kualitas lebih tinggi mungkin tersedia dengan Deno.") })
+	if _, ok := h.tt.AccessNamed("Pasang Deno"); !ok {
+		t.Fatal("no Pasang Deno")
+	}
+	h.tt.Click("Pasang Deno")
+	if comps.count(&comps.installs) != 1 {
+		t.Fatalf("installs = %v", comps.installs)
+	}
+	h.looker.mu.Lock()
+	h.looker.needs = ""
+	before := h.looker.calls
+	h.looker.mu.Unlock()
+	comps.set(components.Deno, func(s *components.Status) {
+		s.Phase = components.Ready
+		s.Installed = &components.Installed{Version: s.Release.Version, Publisher: s.Release.Publisher, Asset: s.Release.Asset}
+	})
+	h.until("looked up again", func() bool { h.looker.mu.Lock(); defer h.looker.mu.Unlock(); return h.looker.calls == before+1 })
+}
+
+// Deno becoming ready while yt-dlp is not usable looks nothing up: the
+// search again goes through the yt-dlp gate (PRD v1.4 with PR #7).
+func TestDenoReadyDoesNotBypassTheGate(t *testing.T) {
+	h, comps := newToolHarness(t, 960, 760, false, settings.Defaults())
+	comps.set(components.YtDlp, readyStatus)
+	h.looker.mu.Lock()
+	h.looker.needs = "deno"
+	h.looker.mu.Unlock()
+	h.search(bunnyURL)
+	h.until("result", func() bool { return h.tt.HasText("Kualitas lebih tinggi mungkin tersedia dengan Deno.") })
+	h.looker.mu.Lock()
+	before := h.looker.calls
+	h.looker.mu.Unlock()
+	comps.set(components.YtDlp, func(s *components.Status) { s.Phase, s.Installed = components.Absent, nil })
+	comps.set(components.Deno, func(s *components.Status) {
+		s.Phase = components.Ready
+		s.Installed = &components.Installed{Version: s.Release.Version, Publisher: s.Release.Publisher, Asset: s.Release.Asset}
+	})
+	frames(h, 6)
+	h.looker.mu.Lock()
+	after := h.looker.calls
+	h.looker.mu.Unlock()
+	if after != before {
+		t.Fatalf("looked up %d time(s) with yt-dlp not usable", after-before)
+	}
+	if !h.tt.HasText("Komponen untuk yt-dlp") {
+		t.Error("the link does not wait for yt-dlp")
+	}
+}
