@@ -22,3 +22,13 @@ d080e45 run 50594771227: success
 8663e38 run 50592692103: vet/test/build failed once on TestHistoryScreen (missing-file check runs off the window thread; the test did not wait for it); the other run on 8663e38 passed. Test fixed in f90308c.
 f90308c run 50593663162: race job cancelled when 493ddd2 was pushed; the other run on f90308c passed both jobs.
 Android ARM64 shared core (local, d080e45): 29 packages build and vet; 21/21 test binaries link.
+
+--- RC.4 round (4fc2e37 was pushed together with 608101a)
+608101a run 50675964854: success (vet/test/build success; race success)
+608101a run 50675969570: failure (vet/test/build failed on TestHardStopDuringADownloadLeavesItProven, "the stopped download finished"; race success). The test was flaky (the reviewer of round 2 measured 7/50): the rest of the body was often buffered before the cancel. Rewritten in 9685934 with a host that stalls the body; 30/30 locally after.
+9685934 run 50677879354: success (both jobs)
+9685934 run 50677883973: success (both jobs)
+ada817a run 50680266770: success (both jobs)   <- RC.4 code
+ada817a run 50680271060: success (both jobs)
+Android ARM64 shared core (local, 608101a and ada817a): 29 packages build and vet; 21/21 test binaries link.
+Full suite and vet locally on 4fc2e37, 608101a, 9685934 and ada817a: pass (components in parallel parts).

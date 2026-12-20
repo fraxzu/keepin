@@ -1,0 +1,23 @@
+Codex isolated.py (only the hash line changed) on the RC.3 EXE 00584675a516ef03e984120f1ccd70f76afcdc6a42d1bf11dbbe97d8df6d92c4: before the fix
+startup 1 removed: ['staging/yt-dlp-2026.12.12.part', '.history.json-family.mp4']
+startup 2 removed: ['staging/yt-dlp-2026.12.12.part', '.history.json-family.mp4']
+startup 3 removed: ['staging/yt-dlp-2026.12.12.part', '.history.json-family.mp4']
+remove 1 removed: ['staging/yt-dlp-2026.12.12.part', '.settings-personal.json', '.history.json-family.mp4', 'updates/.manifest.json-notes.txt', 'logs/.keepin.log-photo.jpg']
+remove 2 removed: ['staging/yt-dlp-2026.12.12.part', '.settings-personal.json', '.history.json-family.mp4', 'updates/.manifest.json-notes.txt', 'logs/.keepin.log-photo.jpg']
+remove 3 removed: ['staging/yt-dlp-2026.12.12.part', '.settings-personal.json', '.history.json-family.mp4', 'updates/.manifest.json-notes.txt', 'logs/.keepin.log-photo.jpg']
+
+Same script on a test build of 4fc2e37 (be6e99e84b3adb0d54a5866836f41c7642270118644ce72a65581b96aba4cb30, no channel): after the fix
+startup 1 removed: []
+startup 2 removed: []
+startup 3 removed: []
+remove 1 removed: []
+remove 2 removed: []
+remove 3 removed: []
+
+Positive control (docs/phase5/scripts/isolated_control.py) on the same 4fc2e37 build: Keepin's provable leftovers go, look-alikes stay. The log copy stayed at start-up on 4fc2e37; fixed in 608101a (the log removes its provable copies at the first entry).
+startup 1 Keepin's still there: ['logs/.keepin.log-0123456789abcdef-73cb3858a687a8494ca3323053016282f3dad39d42cf62ca4e79dda2aac7d9ac.tmp'] personal lost: []
+startup 2 Keepin's still there: ['logs/.keepin.log-0123456789abcdef-73cb3858a687a8494ca3323053016282f3dad39d42cf62ca4e79dda2aac7d9ac.tmp'] personal lost: []
+startup 3 Keepin's still there: ['logs/.keepin.log-0123456789abcdef-73cb3858a687a8494ca3323053016282f3dad39d42cf62ca4e79dda2aac7d9ac.tmp'] personal lost: []
+remove 1 Keepin's still there: [] personal lost: []
+remove 2 Keepin's still there: [] personal lost: []
+remove 3 Keepin's still there: [] personal lost: []

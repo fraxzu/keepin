@@ -1,0 +1,89 @@
+Codex review_rc3_test.go and review_rc2_test.go on ada817a (RC.4 code), after the fix: go test -count=3 -v -run '^TestReviewRC[23]' ./internal/dataclean ./internal/components
+=== RUN   TestReviewRC2Uninstall
+    review_rc2_test.go:27: preserved cache/yt-dlp/my-videos/footage.m4v
+    review_rc2_test.go:27: preserved cache/deno/holiday.webm
+    review_rc2_test.go:27: preserved cache/deno/project/subtitles.srt
+    review_rc2_test.go:27: preserved cache/yt-dlp/my-videos/holiday.mp4
+    review_rc2_test.go:27: preserved cache/deno/budget.xlsx
+    review_rc2_test.go:27: preserved staging/film.mp4
+    review_rc2_test.go:27: preserved photos/home.jpg
+--- PASS: TestReviewRC2Uninstall (0.04s)
+=== RUN   TestReviewRC3OpenReplacement
+=== RUN   TestReviewRC3OpenReplacement/startup
+=== RUN   TestReviewRC3OpenReplacement/uninstall
+=== RUN   TestReviewRC3OpenReplacement/sealed-control
+--- PASS: TestReviewRC3OpenReplacement (0.20s)
+    --- PASS: TestReviewRC3OpenReplacement/startup (0.07s)
+    --- PASS: TestReviewRC3OpenReplacement/uninstall (0.05s)
+    --- PASS: TestReviewRC3OpenReplacement/sealed-control (0.08s)
+=== RUN   TestReviewRC3Lookalikes
+--- PASS: TestReviewRC3Lookalikes (0.02s)
+=== RUN   TestReviewRC3LoadLookalikes
+--- PASS: TestReviewRC3LoadLookalikes (0.01s)
+=== RUN   TestReviewRC2Uninstall
+    review_rc2_test.go:27: preserved cache/yt-dlp/my-videos/footage.m4v
+    review_rc2_test.go:27: preserved cache/deno/holiday.webm
+    review_rc2_test.go:27: preserved cache/deno/project/subtitles.srt
+    review_rc2_test.go:27: preserved cache/yt-dlp/my-videos/holiday.mp4
+    review_rc2_test.go:27: preserved cache/deno/budget.xlsx
+    review_rc2_test.go:27: preserved staging/film.mp4
+    review_rc2_test.go:27: preserved photos/home.jpg
+--- PASS: TestReviewRC2Uninstall (0.03s)
+=== RUN   TestReviewRC3OpenReplacement
+=== RUN   TestReviewRC3OpenReplacement/startup
+=== RUN   TestReviewRC3OpenReplacement/uninstall
+=== RUN   TestReviewRC3OpenReplacement/sealed-control
+--- PASS: TestReviewRC3OpenReplacement (0.19s)
+    --- PASS: TestReviewRC3OpenReplacement/startup (0.05s)
+    --- PASS: TestReviewRC3OpenReplacement/uninstall (0.05s)
+    --- PASS: TestReviewRC3OpenReplacement/sealed-control (0.08s)
+=== RUN   TestReviewRC3Lookalikes
+--- PASS: TestReviewRC3Lookalikes (0.02s)
+=== RUN   TestReviewRC3LoadLookalikes
+--- PASS: TestReviewRC3LoadLookalikes (0.01s)
+=== RUN   TestReviewRC2Uninstall
+    review_rc2_test.go:27: preserved cache/yt-dlp/my-videos/footage.m4v
+    review_rc2_test.go:27: preserved cache/deno/holiday.webm
+    review_rc2_test.go:27: preserved cache/deno/project/subtitles.srt
+    review_rc2_test.go:27: preserved cache/yt-dlp/my-videos/holiday.mp4
+    review_rc2_test.go:27: preserved cache/deno/budget.xlsx
+    review_rc2_test.go:27: preserved staging/film.mp4
+    review_rc2_test.go:27: preserved photos/home.jpg
+--- PASS: TestReviewRC2Uninstall (0.03s)
+=== RUN   TestReviewRC3OpenReplacement
+=== RUN   TestReviewRC3OpenReplacement/startup
+=== RUN   TestReviewRC3OpenReplacement/uninstall
+=== RUN   TestReviewRC3OpenReplacement/sealed-control
+--- PASS: TestReviewRC3OpenReplacement (0.20s)
+    --- PASS: TestReviewRC3OpenReplacement/startup (0.06s)
+    --- PASS: TestReviewRC3OpenReplacement/uninstall (0.05s)
+    --- PASS: TestReviewRC3OpenReplacement/sealed-control (0.09s)
+=== RUN   TestReviewRC3Lookalikes
+--- PASS: TestReviewRC3Lookalikes (0.02s)
+=== RUN   TestReviewRC3LoadLookalikes
+--- PASS: TestReviewRC3LoadLookalikes (0.01s)
+PASS
+ok  	keepin.my.id/desktop/internal/dataclean	2.927s
+=== RUN   TestReviewRC2Startup
+    review_rc2_test.go:29: preserved staging/film.mp4
+    review_rc2_test.go:29: preserved staging/project/pribadi.mp3
+    review_rc2_test.go:29: preserved bin/yt-dlp/old/klip.mp4
+    review_rc2_test.go:29: preserved bin/ffmpeg/music/lokal.m4a
+    review_rc2_test.go:29: preserved videos/film.mp4
+--- PASS: TestReviewRC2Startup (0.05s)
+=== RUN   TestReviewRC2Startup
+    review_rc2_test.go:29: preserved staging/film.mp4
+    review_rc2_test.go:29: preserved staging/project/pribadi.mp3
+    review_rc2_test.go:29: preserved bin/yt-dlp/old/klip.mp4
+    review_rc2_test.go:29: preserved bin/ffmpeg/music/lokal.m4a
+    review_rc2_test.go:29: preserved videos/film.mp4
+--- PASS: TestReviewRC2Startup (0.02s)
+=== RUN   TestReviewRC2Startup
+    review_rc2_test.go:29: preserved staging/film.mp4
+    review_rc2_test.go:29: preserved staging/project/pribadi.mp3
+    review_rc2_test.go:29: preserved bin/yt-dlp/old/klip.mp4
+    review_rc2_test.go:29: preserved bin/ffmpeg/music/lokal.m4a
+    review_rc2_test.go:29: preserved videos/film.mp4
+--- PASS: TestReviewRC2Startup (0.03s)
+PASS
+ok  	keepin.my.id/desktop/internal/components	0.320s

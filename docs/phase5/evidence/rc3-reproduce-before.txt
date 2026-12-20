@@ -1,0 +1,44 @@
+Codex review_rc3_test.go on the RC.3 code (04d9424, code = d080e45), before the fix: go test -count=3 -v -run '^TestReviewRC[23]' ./internal/dataclean ./internal/components
+--- FAIL: TestReviewRC3OpenReplacement (0.16s)
+    --- FAIL: TestReviewRC3OpenReplacement/startup (0.05s)
+        review_rc3_test.go:42: unrelated replacement lost after interrupted transfer
+    --- FAIL: TestReviewRC3OpenReplacement/uninstall (0.04s)
+        review_rc3_test.go:42: unrelated replacement lost after interrupted transfer
+--- FAIL: TestReviewRC3Lookalikes (0.02s)
+    review_rc3_test.go:64: personal file was deleted: .settings-personal.json
+    review_rc3_test.go:64: personal file was deleted: .history.json-family.mp4
+    review_rc3_test.go:64: personal file was deleted: updates/.manifest.json-notes.txt
+    review_rc3_test.go:64: personal file was deleted: logs/.keepin.log-photo.jpg
+--- FAIL: TestReviewRC3LoadLookalikes (0.01s)
+    review_rc3_test.go:82: personal file was deleted on Load: .history.json-family.mp4
+    review_rc3_test.go:82: personal file was deleted on Load: .history.json.damaged-photo.jpg
+--- FAIL: TestReviewRC3OpenReplacement (0.19s)
+    --- FAIL: TestReviewRC3OpenReplacement/startup (0.06s)
+        review_rc3_test.go:42: unrelated replacement lost after interrupted transfer
+    --- FAIL: TestReviewRC3OpenReplacement/uninstall (0.05s)
+        review_rc3_test.go:42: unrelated replacement lost after interrupted transfer
+--- FAIL: TestReviewRC3Lookalikes (0.01s)
+    review_rc3_test.go:64: personal file was deleted: .settings-personal.json
+    review_rc3_test.go:64: personal file was deleted: .history.json-family.mp4
+    review_rc3_test.go:64: personal file was deleted: updates/.manifest.json-notes.txt
+    review_rc3_test.go:64: personal file was deleted: logs/.keepin.log-photo.jpg
+--- FAIL: TestReviewRC3LoadLookalikes (0.01s)
+    review_rc3_test.go:82: personal file was deleted on Load: .history.json-family.mp4
+    review_rc3_test.go:82: personal file was deleted on Load: .history.json.damaged-photo.jpg
+--- FAIL: TestReviewRC3OpenReplacement (0.17s)
+    --- FAIL: TestReviewRC3OpenReplacement/startup (0.05s)
+        review_rc3_test.go:42: unrelated replacement lost after interrupted transfer
+    --- FAIL: TestReviewRC3OpenReplacement/uninstall (0.05s)
+        review_rc3_test.go:42: unrelated replacement lost after interrupted transfer
+--- FAIL: TestReviewRC3Lookalikes (0.02s)
+    review_rc3_test.go:64: personal file was deleted: .settings-personal.json
+    review_rc3_test.go:64: personal file was deleted: .history.json-family.mp4
+    review_rc3_test.go:64: personal file was deleted: updates/.manifest.json-notes.txt
+    review_rc3_test.go:64: personal file was deleted: logs/.keepin.log-photo.jpg
+--- FAIL: TestReviewRC3LoadLookalikes (0.01s)
+    review_rc3_test.go:82: personal file was deleted on Load: .history.json-family.mp4
+    review_rc3_test.go:82: personal file was deleted on Load: .history.json.damaged-photo.jpg
+FAIL
+FAIL	keepin.my.id/desktop/internal/dataclean	2.912s
+ok  	keepin.my.id/desktop/internal/components	0.341s
+FAIL
