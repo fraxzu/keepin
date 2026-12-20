@@ -104,7 +104,8 @@ func hashFile(p string) (string, int64, error) {
 // nothing else (PRD 9.2.5). An entry whose name escapes the archive, a
 // link, a name listed twice, or a listed file that is missing or not a
 // regular file fails the whole extraction.
-func extract(archive string, files []File, dir string, limit int64) error {
+// reserve, when set, enters each file in the ledger before it is created.
+func extract(archive string, files []File, dir string, limit int64, reserve func(path string) error) error {
 	zr, err := zip.OpenReader(archive)
 	if err != nil {
 		return apperr.Wrap(apperr.ToolIntegrity, err, "opening the archive")
@@ -134,7 +135,13 @@ func extract(archive string, files []File, dir string, limit int64) error {
 		if int64(zf.UncompressedSize64) > limit {
 			return apperr.New(apperr.ToolIntegrity, "%s is larger than expected", name)
 		}
-		if err := copyEntry(zf, filepath.Join(dir, filepath.FromSlash(to)), limit); err != nil {
+		dst := filepath.Join(dir, filepath.FromSlash(to))
+		if reserve != nil {
+			if err := reserve(dst); err != nil {
+				return apperr.Wrap(apperr.FolderDenied, err, "staging %s", to)
+			}
+		}
+		if err := copyEntry(zf, dst, limit); err != nil {
 			return err
 		}
 	}

@@ -1,9 +1,17 @@
 // Package dataclean removes, on the user's request at uninstall, only the
-// files Keepin is known to manage in its data folder (PRD 9.4, U18): its
-// state files and what their atomic writes leave, the component files its
-// own record lists, its logs, its update downloads and the yt-dlp cache's
-// JSON. Any other file stays, media included, wherever it is in the
-// folder; a folder goes only once it is empty. It never removes a tree by
+// files Keepin can prove are its own in its data folder (PRD 9.4, U18;
+// Codex review RC2-02):
+//
+//   - its state files, by their fixed names (PRD 10.1), and what their
+//     atomic writes leave beside them;
+//   - every file its ledger (owned.json) proves Keepin made: component
+//     files, partial downloads and their records, update downloads;
+//   - component files its own record (components.json) lists, when they
+//     still have the recorded hash (installed before the ledger existed).
+//
+// Any other file stays, whatever its name, type or folder; nothing in
+// cache\ is proven, so nothing there goes. A folder goes only once it is
+// empty, and no link or junction is followed. It never removes a tree by
 // its name.
 //
 // It is a host package: it knows Keepin's file layout on disk.
@@ -15,114 +23,95 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 
 	"keepin.my.id/desktop/internal/components"
+	"keepin.my.id/desktop/internal/owned"
 )
 
 // stateFiles are the JSON files Keepin writes atomically, by folder
 // relative to the data folder.
 var stateFiles = map[string][]string{
-	".":       {"settings.json", "history.json", "queue.json", "components.json"},
+	".":       {"settings.json", "history.json", "queue.json", "components.json", owned.File},
 	"updates": {"update.json", "manifest.json", "apply.json"},
 	"logs":    {"keepin.log", "keepin.1.log"},
 }
-
-// media are extensions no tool writes in its cache: kept wherever found.
-var media = map[string]bool{".mp4": true, ".m4a": true, ".webm": true, ".mp3": true, ".mkv": true, ".mov": true,
-	".avi": true, ".opus": true, ".ogg": true, ".flac": true, ".wav": true, ".jpg": true, ".jpeg": true, ".png": true,
-	".gif": true, ".webp": true, ".txt": true, ".doc": true, ".docx": true, ".pdf": true}
 
 // safeSegment reports one plain folder name: no separator, not . or ..
 func safeSegment(s string) bool {
 	return s != "" && s != "." && s != ".." && !strings.ContainsAny(s, `/\:`)
 }
 
-// download is an update kept in updates\ (Keepin-<16 hex>.exe[.part]).
-var download = regexp.MustCompile(`^Keepin-[0-9a-f]{16}\.exe(\.part)?$`)
-
-// Report says what was removed and what was kept because Keepin does not
-// manage it.
+// Report says what was removed and what was kept because Keepin cannot
+// prove it is its own.
 type Report struct {
 	Removed []string
 	Kept    []string
 }
 
-// Remove deletes the managed files under dir and then the folders left
+// Remove deletes Keepin's own files under dir and then the folders left
 // empty, dir included. A file that cannot be removed is an error; the rest
 // goes on.
 func Remove(dir string) (Report, error) {
 	var rep Report
 	var errs []error
-	managed := map[string]bool{}
-	add := func(rel string) { managed[filepath.Clean(rel)] = true }
+	ledger := owned.Open(dir, nil)
 
-	for folder, names := range stateFiles {
-		for _, n := range names {
-			add(filepath.Join(folder, n))
-			add(filepath.Join(folder, n+".damaged"))
+	// Component files from before the ledger, proven by their record.
+	for _, f := range recordFiles(dir) {
+		if !ledger.Owns(f.rel) {
+			ledger.SealIf(f.rel, f.sha, -1)
 		}
-		// What an atomic write or a damaged copy's write leaves:
-		// .<name>-<random> and .<name>.damaged-<random>.
+	}
+	for _, rel := range ledger.Paths() {
+		removed, err := ledger.Remove(rel)
+		switch {
+		case err != nil:
+			errs = append(errs, err)
+		case removed:
+			rep.Removed = append(rep.Removed, filepath.FromSlash(rel))
+		}
+	}
+
+	// The state files, the ledger last.
+	var state []string
+	for folder, names := range stateFiles {
 		entries, _ := os.ReadDir(filepath.Join(dir, folder))
 		for _, e := range entries {
 			if e.IsDir() {
 				continue
 			}
 			for _, n := range names {
-				if strings.HasPrefix(e.Name(), "."+n+"-") || strings.HasPrefix(e.Name(), "."+n+".damaged-") {
-					add(filepath.Join(folder, e.Name()))
+				// The file, its damaged copy, and what an atomic write of
+				// either leaves: .<name>-<random>, .<name>.damaged-<random>.
+				if e.Name() == n || e.Name() == n+".damaged" || strings.HasPrefix(e.Name(), "."+n+"-") || strings.HasPrefix(e.Name(), "."+n+".damaged-") {
+					state = append(state, filepath.Join(folder, e.Name()))
 				}
 			}
 			// The settings store's own temporary name: .settings-*.json.
 			if folder == "." && strings.HasPrefix(e.Name(), ".settings-") && strings.HasSuffix(e.Name(), ".json") {
-				add(e.Name())
+				state = append(state, e.Name())
 			}
 		}
 	}
-	if entries, err := os.ReadDir(filepath.Join(dir, "updates")); err == nil {
-		for _, e := range entries {
-			if !e.IsDir() && download.MatchString(e.Name()) {
-				add(filepath.Join("updates", e.Name()))
-			}
-		}
-	}
-	for _, rel := range componentFiles(dir) {
-		add(rel)
-	}
-	// yt-dlp's and Deno's caches: folders Keepin gives each of them
-	// (--cache-dir cache\yt-dlp, DENO_DIR cache\deno). A media or picture
-	// file there is not theirs and stays.
-	for _, tool := range []string{"yt-dlp", "deno"} {
-		_ = filepath.WalkDir(filepath.Join(dir, "cache", tool), func(p string, d fs.DirEntry, err error) error {
-			if err == nil && !d.IsDir() && !media[strings.ToLower(filepath.Ext(p))] {
-				if rel, rerr := filepath.Rel(dir, p); rerr == nil {
-					add(rel)
-				}
-			}
-			return nil
-		})
-	}
-
-	rels := make([]string, 0, len(managed))
-	for rel := range managed {
-		rels = append(rels, rel)
-	}
-	sort.Strings(rels)
-	for _, rel := range rels {
+	// The ledger goes last: it proves the rest until then.
+	sort.SliceStable(state, func(i, j int) bool {
+		return filepath.Base(state[i]) != owned.File && filepath.Base(state[j]) == owned.File
+	})
+	for _, rel := range state {
 		p := filepath.Join(dir, rel)
 		st, err := os.Lstat(p)
 		if err != nil || !st.Mode().IsRegular() || throughLink(dir, rel) {
-			continue // absent, not a plain file, or reached through a link: never followed
+			continue
 		}
 		if err := os.Remove(p); err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		rep.Removed = append(rep.Removed, rel)
+		rep.Removed = append(rep.Removed, filepath.Clean(rel))
 	}
+
 	// Folders left empty, deepest first, and dir itself; what still holds
 	// a file the user put there stays, with that file.
 	var dirs []string
@@ -144,22 +133,15 @@ func Remove(dir string) (Report, error) {
 	return rep, errors.Join(errs...)
 }
 
-// componentFiles lists the component files Keepin installed: each file its
-// record (components.json) lists in the folder it names, and, in a
-// component's other version folders, the files the approved releases
-// install. Paths are relative to dir.
-func componentFiles(dir string) []string {
-	var out []string
-	known := map[string]map[string]bool{}    // component -> file names it installs
-	unpacked := map[string]map[string]bool{} // component -> base names in its package
+type recorded struct{ rel, sha string }
+
+// recordFiles lists the component files Keepin's record names: only
+// components Keepin knows, each in its own bin/<name>/<version> folder.
+func recordFiles(dir string) []recorded {
+	known := map[string]bool{}
 	if rels, err := components.Manifest(); err == nil {
 		for _, r := range rels {
-			names, base := map[string]bool{}, map[string]bool{r.Asset: true}
-			for _, f := range r.Files {
-				names[filepath.FromSlash(f.To)] = true
-				base[filepath.Base(filepath.FromSlash(f.From))] = true
-			}
-			known[string(r.Name)], unpacked[string(r.Name)] = names, base
+			known[string(r.Name)] = true
 		}
 	}
 	var rec struct {
@@ -168,56 +150,20 @@ func componentFiles(dir string) []string {
 			Files map[string]string `json:"files"`
 		} `json:"components"`
 	}
-	if raw, err := os.ReadFile(filepath.Join(dir, "components.json")); err == nil {
-		_ = json.Unmarshal(raw, &rec)
+	raw, err := os.ReadFile(filepath.Join(dir, "components.json"))
+	if err != nil || json.Unmarshal(raw, &rec) != nil {
+		return nil
 	}
+	var out []recorded
 	for name, c := range rec.Components {
-		// Only components Keepin knows, in their own bin\<name>\<version>
-		// folder: a record pointing anywhere else is not followed.
-		if _, ok := known[name]; !ok {
-			continue
-		}
 		parts := strings.Split(c.Dir, "/")
-		if len(parts) != 3 || parts[0] != "bin" || parts[1] != name || !safeSegment(parts[2]) {
-			continue
+		if !known[name] || len(parts) != 3 || parts[0] != "bin" || parts[1] != name || !safeSegment(parts[2]) {
+			continue // a record pointing anywhere else is not followed
 		}
-		folder := filepath.Join("bin", name, parts[2])
-		for f := range c.Files {
-			p := filepath.Join(folder, filepath.FromSlash(f))
-			if inside(p, folder) {
-				out = append(out, p)
-			}
-		}
-	}
-	for name, names := range known {
-		versions, _ := os.ReadDir(filepath.Join(dir, "bin", name))
-		for _, v := range versions {
-			if !v.IsDir() {
-				continue
-			}
-			for f := range names {
-				out = append(out, filepath.Join("bin", name, v.Name(), f))
-			}
-		}
-		// Staging: a package's .part, its record .part.json and what that
-		// record's atomic write leaves, and the folders Keepin unpacks it in.
-		// Read by name, not by pattern (a [ in the path is not a pattern).
-		entries, _ := os.ReadDir(filepath.Join(dir, "staging"))
-		for _, e := range entries {
-			n := e.Name()
-			switch {
-			case e.IsDir() && strings.HasPrefix(n, name+"-"):
-				_ = filepath.WalkDir(filepath.Join(dir, "staging", n), func(p string, d fs.DirEntry, err error) error {
-					if err == nil && !d.IsDir() && unpacked[name][d.Name()] {
-						if rel, rerr := filepath.Rel(dir, p); rerr == nil {
-							out = append(out, rel)
-						}
-					}
-					return nil
-				})
-			case !e.IsDir() && strings.HasPrefix(n, name+"-") && (strings.HasSuffix(n, ".part") || strings.HasSuffix(n, ".part.json")),
-				!e.IsDir() && strings.HasPrefix(n, "."+name+"-") && strings.Contains(n, ".part.json-"):
-				out = append(out, filepath.Join("staging", n))
+		for f, sha := range c.Files {
+			rel := c.Dir + "/" + f
+			if inside(rel, c.Dir) {
+				out = append(out, recorded{rel: rel, sha: sha})
 			}
 		}
 	}
@@ -242,9 +188,9 @@ func throughLink(dir, rel string) bool {
 	return false
 }
 
-// inside reports whether the relative path p stays within the relative
-// folder base.
+// inside reports whether the slash path p stays within the slash folder
+// base.
 func inside(p, base string) bool {
-	p, base = filepath.Clean(p), filepath.Clean(base)
-	return p != base && strings.HasPrefix(p, base+string(filepath.Separator)) && !strings.Contains(p, "..")
+	p, base = filepath.ToSlash(filepath.Clean(filepath.FromSlash(p))), filepath.ToSlash(filepath.Clean(filepath.FromSlash(base)))
+	return p != base && strings.HasPrefix(p, base+"/") && !strings.Contains(p, "..")
 }

@@ -301,9 +301,13 @@ func TestSweepKeepsOnlyTheApprovedPartial(t *testing.T) {
 	m.Install(YtDlp)
 	settle(t, m, YtDlp)
 	staging := filepath.Join(e.dir, "staging")
+	// Old partials Keepin made (entered in its ledger) go; the same names
+	// written by someone else, never entered, stay (Codex review RC2-01).
 	for _, junk := range []string{"yt-dlp-0.9.part", "yt-dlp-0.9.part.json", "ffmpeg-1.part"} {
+		m.own.Reserve("staging/" + junk)
 		os.WriteFile(filepath.Join(staging, junk), []byte("old"), 0o644)
 	}
+	os.WriteFile(filepath.Join(staging, "deno-2.part"), []byte("not Keepin's"), 0o644)
 	os.MkdirAll(filepath.Join(staging, "yt-dlp-abcdef"), 0o755)
 	e.manager(t, r)
 	entries, _ := os.ReadDir(staging)
@@ -311,7 +315,7 @@ func TestSweepKeepsOnlyTheApprovedPartial(t *testing.T) {
 	for _, x := range entries {
 		names = append(names, x.Name())
 	}
-	if len(names) != 2 || names[0] != "yt-dlp-1.part" || names[1] != "yt-dlp-1.part.json" {
+	if len(names) != 3 || names[0] != "deno-2.part" || names[1] != "yt-dlp-1.part" || names[2] != "yt-dlp-1.part.json" {
 		t.Errorf("staging = %v", names)
 	}
 	// A record that belongs to another package is dropped, not used.

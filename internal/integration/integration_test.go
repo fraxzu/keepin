@@ -204,7 +204,7 @@ func TestRealPlatforms(t *testing.T) {
 	m := installed(t, components.YtDlp, components.FFmpeg)
 	e := engine.New(hostfs.Local{})
 	e.Tools, e.Runner = m, hostexec.Runner{}
-	e.YtDlp = &ytdlp.Client{Runner: hostexec.Runner{}, Tools: m, HTTP: e.HTTP, CacheDir: filepath.Join(dataDir(t), "cache")}
+	e.YtDlp = &ytdlp.Client{Runner: hostexec.Runner{}, Tools: m, HTTP: e.HTTP}
 	ff, _ := m.Acquire(components.FFmpeg)
 	defer ff.Release()
 	dir := t.TempDir()

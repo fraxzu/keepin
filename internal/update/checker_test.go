@@ -280,7 +280,11 @@ func TestProgressAndStaleDownloads(t *testing.T) {
 	if err != nil || last != total || total != int64(len("Keepin 0.5.0")) {
 		t.Fatalf("progress %d of %d: %v", last, total, err)
 	}
+	// A part Keepin left (entered in its ledger) goes; a file named alike
+	// that Keepin never made stays (Codex review RC2-01).
+	c.cfg.Owned.Reserve("Keepin-0123456789abcdef.exe.part")
 	os.WriteFile(filepath.Join(dir, "Keepin-0123456789abcdef.exe.part"), []byte("left"), 0o644)
+	os.WriteFile(filepath.Join(dir, "Keepin-fedcba9876543210.exe"), []byte("not Keepin's"), 0o644)
 	h.publish(t, s, 8, "0.6.0", []byte("Keepin 0.6.0"))
 	c.Check(context.Background())
 	if _, err := os.Stat(old); err == nil {
@@ -288,6 +292,9 @@ func TestProgressAndStaleDownloads(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "Keepin-0123456789abcdef.exe.part")); err == nil {
 		t.Error("a part left by a stop stayed")
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "Keepin-fedcba9876543210.exe")); string(b) != "not Keepin's" {
+		t.Error("a file Keepin never made was removed")
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"keepin.my.id/desktop/internal/fsutil"
+	"keepin.my.id/desktop/internal/owned"
 )
 
 // Every is how often a check runs while Keepin is open (PRD 9.4: at most
@@ -46,6 +47,10 @@ type Config struct {
 	// Skip names releases never offered: one taken back after it did not
 	// start here (PRD 9.4). Optional.
 	Skip func(Artifact) bool
+	// Owned is the data folder's ledger of Keepin's own files; nil opens
+	// one in Dir. Downloads are entered in it before they exist, and only
+	// what it proves is Keepin's is ever removed (Codex review RC2-01).
+	Owned *owned.Ledger
 }
 
 // State is update.json: the last manifest taken, when it was checked, and
@@ -91,6 +96,9 @@ func New(cfg Config) *Checker {
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
+	}
+	if cfg.Owned == nil && cfg.Dir != "" {
+		cfg.Owned = owned.Open(cfg.Dir, cfg.Replace)
 	}
 	c := &Checker{cfg: cfg, file: fsutil.StateFile{Path: filepath.Join(cfg.Dir, "update.json"), Schema: 1, Replace: cfg.Replace}}
 	if cfg.Dir != "" {
@@ -268,15 +276,27 @@ func (c *Checker) Check(ctx context.Context) (*Artifact, error) {
 	return next.Available, nil
 }
 
-// removeStaleLocked removes downloads other than the one ready.
+// removeStaleLocked removes downloads other than the one ready: only the
+// ones the ledger proves Keepin made, whatever else is named alike.
 func (c *Checker) removeStaleLocked() {
+	if c.cfg.Owned == nil {
+		return
+	}
 	entries, _ := os.ReadDir(c.cfg.Dir)
 	for _, e := range entries {
 		n := e.Name()
 		if (strings.HasPrefix(n, "Keepin-") && (strings.HasSuffix(n, ".exe") || strings.HasSuffix(n, ".exe.part"))) && n != c.st.Ready {
-			os.Remove(filepath.Join(c.cfg.Dir, n))
+			if rel, ok := c.cfg.Owned.Rel(filepath.Join(c.cfg.Dir, n)); ok {
+				_, _ = c.cfg.Owned.Remove(rel)
+			}
 		}
 	}
+}
+
+// rel is a path's ledger form.
+func (c *Checker) rel(abs string) string {
+	r, _ := c.cfg.Owned.Rel(abs)
+	return r
 }
 
 func (c *Checker) fetch(ctx context.Context) ([]byte, error) {
@@ -350,13 +370,26 @@ func (c *Checker) Download(ctx context.Context, progress func(done, total int64)
 	if err := os.MkdirAll(c.cfg.Dir, 0o755); err != nil {
 		return "", err
 	}
+	if c.cfg.Owned == nil {
+		return "", errors.New("update: no ledger of Keepin's files")
+	}
 	part := final + ".part"
+	// A file of that name Keepin made before (a damaged copy) goes; one
+	// that is not Keepin's is never used or written over.
+	if _, err := os.Lstat(final); err == nil {
+		if removed, _ := c.cfg.Owned.Remove(c.rel(final)); !removed {
+			return "", fmt.Errorf("%w: %s", owned.ErrForeign, name)
+		}
+	}
 	err := c.downloadTo(ctx, a, part, progress)
 	if err == nil {
-		err = os.Rename(part, final)
+		err = c.cfg.Owned.Rename(c.rel(part), c.rel(final))
+	}
+	if err == nil {
+		err = c.cfg.Owned.SealAs(c.rel(final), a.SHA256, a.Size)
 	}
 	if err != nil {
-		os.Remove(part)
+		_, _ = c.cfg.Owned.Remove(c.rel(part))
 		return "", err
 	}
 	c.mu.Lock()
@@ -388,6 +421,9 @@ func (c *Checker) downloadTo(ctx context.Context, a Artifact, part string, progr
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
 		return fmt.Errorf("update: the download server answered %d", res.StatusCode)
+	}
+	if err := c.cfg.Owned.Reserve(c.rel(part)); err != nil {
+		return err
 	}
 	f, err := os.OpenFile(part, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o644)
 	if err != nil {

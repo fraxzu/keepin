@@ -75,6 +75,7 @@ func TestPartialOfAnInstalledReleaseGoes(t *testing.T) {
 	if s := settle(t, m, YtDlp); s.Phase != Ready {
 		t.Fatal(s)
 	}
+	m.own.Reserve(m.rel(m.partPath(r))) // made by Keepin
 	os.WriteFile(m.partPath(r), content, 0o644)
 	m.savePartial(r, &partial{SchemaVersion: 1, Asset: r.Asset, URL: r.URL, Size: r.Size, SHA256: r.SHA256, Stored: r.Size})
 	m = e.manager(t, r)

@@ -1,11 +1,15 @@
 package dataclean
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"keepin.my.id/desktop/internal/owned"
 )
 
 func write(t *testing.T, dir, rel, body string) {
@@ -19,42 +23,57 @@ func write(t *testing.T, dir, rel, body string) {
 	}
 }
 
-// U18 and PRD 9.4: only what Keepin manages goes; the user's files stay
-// wherever they are in the data folder, with the folders holding them.
+// U18 and PRD 9.4 (Codex review RC2-02): only what Keepin can prove is
+// its own goes, by its fixed state-file names, its ledger, or its
+// component record with the right hash; every other file stays, whatever
+// its name, type or folder, cache\ included.
 func TestRemoveOnlyWhatKeepinManages(t *testing.T) {
 	dir := t.TempDir()
-	managed := []string{
-		"settings.json", "history.json", "queue.json", "components.json",
-		".settings.json-123456", "history.json.damaged", ".queue.json.damaged-99",
+	state := []string{
+		"settings.json", "history.json", "queue.json",
+		".settings.json-123456", "history.json.damaged", ".queue.json.damaged-99", ".settings-123.json",
 		"logs/keepin.log", "logs/keepin.1.log",
 		"updates/update.json", "updates/manifest.json", "updates/apply.json",
+	}
+	ledgered := []string{
 		"updates/Keepin-0123456789abcdef.exe", "updates/Keepin-0123456789abcdef.exe.part",
+		"staging/deno-2.9.9.part", "staging/yt-dlp-2026.12.12.part.json", "staging/ffmpeg-ab12cd/files/ffmpeg.exe",
+	}
+	recorded := []string{
 		"bin/yt-dlp/2026.12.12/yt-dlp.exe",
-		"bin/yt-dlp/2026.11.01/yt-dlp.exe", // an older version the release installs too
 		"bin/ffmpeg/n9.1-7-gb19b76de55/ffmpeg.exe", "bin/ffmpeg/n9.1-7-gb19b76de55/avcodec-63.dll",
-		"staging/deno-2.9.9.part", "staging/ffmpeg-ab12cd/bin/ffmpeg.exe",
-		"cache/yt-dlp/youtube-nsig/abc.json", "cache/deno/dep_analysis_cache_v2", "cache/deno/npm/registry.json",
-		".settings-123.json", "staging/yt-dlp-2026.12.12.part.json", "staging/.yt-dlp-2026.12.12.part.json-77",
 	}
 	user := []string{
 		"Video saya.mp4", "catatan.txt",
 		"logs/rekaman.mp4", "updates/Keepin-setup-lama.exe", "updates/Keepin-0123.exe",
+		"updates/Keepin-fedcba9876543210.exe", // named like a download, never Keepin's
 		"bin/yt-dlp/2026.12.12/lagu.mp3", "bin/milik-saya/alat.exe",
-		"cache/yt-dlp/foto.jpg", "cache/milik-saya.json", "staging/simpanan.mp4", "staging/ffmpeg-ab12cd/klip.mp4",
+		"bin/yt-dlp/2026.11.01/yt-dlp.exe", // a version folder no record or ledger proves
+		"cache/yt-dlp/youtube-nsig/abc.json", "cache/deno/dep_analysis_cache_v2", "cache/milik-saya.json",
+		"staging/simpanan.mp4", "staging/ffmpeg-ab12cd/klip.mp4", "staging/.yt-dlp-2026.12.12.part.json-77",
 		"Videos/x/film.mp4",
 	}
-	for _, rel := range managed {
+	l := owned.Open(dir, nil)
+	for _, rel := range ledgered {
+		if err := l.Reserve(rel); err != nil {
+			t.Fatal(err)
+		}
+		write(t, dir, rel, "keepin")
+	}
+	for _, rel := range append(state, recorded...) {
 		write(t, dir, rel, "keepin")
 	}
 	for _, rel := range user {
 		write(t, dir, rel, "pengguna")
 	}
+	sum := sha256.Sum256([]byte("keepin"))
+	keep := hex.EncodeToString(sum[:])
 	write(t, dir, "components.json", `{"schemaVersion":1,"components":{
-		"yt-dlp":{"dir":"bin/yt-dlp/2026.12.12","files":{"yt-dlp.exe":"`+hex64+`"}},
-		"ffmpeg":{"dir":"bin/ffmpeg/n9.1-7-gb19b76de55","files":{"ffmpeg.exe":"`+hex64+`","avcodec-63.dll":"`+hex64+`"}},
-		"evil":{"dir":"..","files":{"Video saya.mp4":"`+hex64+`"}},
-		"../Videos":{"dir":"Videos/x","files":{"film.mp4":"`+hex64+`"}},
-		"deno":{"dir":"bin/deno/../../Videos/x","files":{"film.mp4":"`+hex64+`"}}}}`)
+		"yt-dlp":{"dir":"bin/yt-dlp/2026.12.12","files":{"yt-dlp.exe":"`+keep+`","lagu.mp3":"`+hex64+`"}},
+		"ffmpeg":{"dir":"bin/ffmpeg/n9.1-7-gb19b76de55","files":{"ffmpeg.exe":"`+keep+`","avcodec-63.dll":"`+keep+`"}},
+		"evil":{"dir":"..","files":{"Video saya.mp4":"`+keep+`"}},
+		"../Videos":{"dir":"Videos/x","files":{"film.mp4":"`+keep+`"}},
+		"deno":{"dir":"bin/deno/../../Videos/x","files":{"film.mp4":"`+keep+`"}}}}`)
 	outside := filepath.Join(t.TempDir(), "di-luar.mp4")
 	os.WriteFile(outside, []byte("pengguna"), 0o644)
 
@@ -62,9 +81,9 @@ func TestRemoveOnlyWhatKeepinManages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, rel := range managed {
+	for _, rel := range append(append(append([]string{"components.json", "owned.json"}, state...), ledgered...), recorded...) {
 		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(rel))); err == nil {
-			t.Errorf("managed file kept: %s", rel)
+			t.Errorf("Keepin's file kept: %s", rel)
 		}
 	}
 	for _, rel := range user {
@@ -79,7 +98,7 @@ func TestRemoveOnlyWhatKeepinManages(t *testing.T) {
 		t.Error("a file outside the data folder was touched")
 	}
 	// Empty folders went; the ones holding user files stayed.
-	for _, gone := range []string{"bin/ffmpeg", "bin/yt-dlp/2026.11.01"} {
+	for _, gone := range []string{"bin/ffmpeg", "staging/deno-2.9.9.part"} {
 		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(gone))); err == nil {
 			t.Errorf("empty folder kept: %s", gone)
 		}
@@ -126,12 +145,37 @@ func TestRemoveNeverFollowsALinkedFolder(t *testing.T) {
 // A data folder whose path holds [ ] is read by name, not as a pattern.
 func TestRemoveInABracketedFolder(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "Keepin [lama]")
-	write(t, dir, "staging/deno-2.9.9.part", "x")
-	write(t, dir, "staging/deno-2.9.9.part.json", "{}")
+	l := owned.Open(dir, nil)
+	for _, rel := range []string{"staging/deno-2.9.9.part", "staging/deno-2.9.9.part.json"} {
+		l.Reserve(rel)
+		write(t, dir, rel, "x")
+	}
 	if _, err := Remove(dir); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(dir); err == nil {
 		t.Fatal("staging left in a bracketed folder")
+	}
+}
+
+// The ledger never follows a junction: an entry reached through one is not
+// Keepin's, and the file behind it stays (Codex review RC2-01, RC2-02).
+func TestLedgerNeverFollowsAJunction(t *testing.T) {
+	dir, elsewhere := t.TempDir(), t.TempDir()
+	l := owned.Open(dir, nil)
+	if err := l.Reserve("staging/x/klip.mp4"); err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(filepath.Join(dir, "staging"), 0o755)
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", filepath.Join(dir, "staging", "x"), elsewhere).CombinedOutput(); err != nil {
+		t.Skipf("no junction here: %v %s", err, out)
+	}
+	write(t, elsewhere, "klip.mp4", "pengguna")
+	if l.Owns("staging/x/klip.mp4") {
+		t.Fatal("owned through a junction")
+	}
+	l.RemoveTree("staging")
+	if b, _ := os.ReadFile(filepath.Join(elsewhere, "klip.mp4")); string(b) != "pengguna" {
+		t.Fatal("a file behind a junction was removed")
 	}
 }

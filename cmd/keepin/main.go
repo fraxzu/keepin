@@ -31,6 +31,7 @@ import (
 	"keepin.my.id/desktop/internal/hostexec"
 	"keepin.my.id/desktop/internal/hostfs"
 	"keepin.my.id/desktop/internal/jobs"
+	"keepin.my.id/desktop/internal/owned"
 	"keepin.my.id/desktop/internal/planner"
 	"keepin.my.id/desktop/internal/platform/ytdlp"
 	"keepin.my.id/desktop/internal/selfupdate"
@@ -157,6 +158,13 @@ func main() {
 
 	// The optional components live in the data folder; nothing of them is
 	// installed or fetched at start (PRD 9.1).
+	// The data folder's one ledger of Keepin's own files, shared by every
+	// writer there: only what it proves is Keepin's is ever removed
+	// (Codex review RC2-01, RC2-02).
+	var ledger *owned.Ledger
+	if dataDir != "" {
+		ledger = owned.Open(dataDir, hostfs.Replace)
+	}
 	var comps *components.Manager
 	// Why yt-dlp cannot be set up, when no component manager can be made:
 	// search and downloads then stay held (PRD 4.3).
@@ -166,7 +174,7 @@ func main() {
 	if dataDir != "" {
 		runner := hostexec.Runner{}
 		c, err := components.New(components.Config{Dir: dataDir, Runner: runner,
-			Decisions: decisions{store}, Replace: hostfs.Replace})
+			Decisions: decisions{store}, Replace: hostfs.Replace, Owned: ledger})
 		if err != nil {
 			log.Printf("keepin: components unavailable: %v", err)
 			compsErr = err
@@ -177,8 +185,7 @@ func main() {
 			compsErr = nil
 			comps = c
 			eng.Tools, eng.Runner = comps, runner
-			eng.YtDlp = &ytdlp.Client{Runner: runner, Tools: comps, HTTP: eng.HTTP,
-				CacheDir: filepath.Join(dataDir, "cache")}
+			eng.YtDlp = &ytdlp.Client{Runner: runner, Tools: comps, HTTP: eng.HTTP}
 			mgr.Missing = func(tool string) bool {
 				return !comps.Status(components.Name(tool)).Usable()
 			}
@@ -296,7 +303,7 @@ func main() {
 			}
 		}
 		updates = update.New(update.Config{URL: updateURL, Keys: keys, Channel: "stable", Running: version,
-			Dir: updDir, Replace: hostfs.Replace, Skip: func(a update.Artifact) bool { return apply.Refused(a.SHA256) }})
+			Dir: updDir, Replace: hostfs.Replace, Skip: func(a update.Artifact) bool { return apply.Refused(a.SHA256) }, Owned: ledger})
 		deps.Updates = updates
 		if updates.On() && apply.Exe() != "" {
 			deps.Restart = func() {
