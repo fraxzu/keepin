@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"keepin.my.id/desktop/internal/apperr"
+	"keepin.my.id/desktop/internal/fsutil"
 )
 
 // MaxBytes is the most the log files take together; MaxAge the oldest an
@@ -197,10 +198,8 @@ func (l *Log) pruneLocked() {
 			kept = append(append(kept, line...), '\n')
 		}
 		if dropped {
-			tmp := p + ".tmp"
-			if os.WriteFile(tmp, kept, 0o644) == nil {
-				os.Rename(tmp, p)
-			}
+			// A new copy, never a file already there, moved in one step.
+			_ = fsutil.WriteAtomic(p, kept, nil)
 		}
 	}
 }

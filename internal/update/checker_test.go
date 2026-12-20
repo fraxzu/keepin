@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +16,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"keepin.my.id/desktop/internal/owned"
 )
 
 // host serves a signed manifest and the app it names over HTTPS.
@@ -416,5 +419,44 @@ func TestChannelNeedsHTTPS(t *testing.T) {
 	c := New(Config{URL: "http://example.invalid/manifest.json", Keys: Keys{Public: map[string]ed25519.PublicKey{KeyID(s.pub): s.pub}, Threshold: 1}, Dir: t.TempDir()})
 	if c.On() {
 		t.Error("a plain HTTP channel is on")
+	}
+}
+
+// Codex review RC3-01: a download cut by a stop goes at the next check
+// only while it still holds the bytes Keepin confirmed writing; another
+// file put at its name while Keepin was stopped stays, however recent.
+func TestCutDownloadGoesOnlyWhileItIsKeepins(t *testing.T) {
+	for _, replaced := range []bool{false, true} {
+		t.Run(fmt.Sprint("replaced ", replaced), func(t *testing.T) {
+			h, s, dir := newHost(t), newSigner(t), t.TempDir()
+			h.publish(t, s, 7, "0.5.0", []byte("Keepin 0.5.0"))
+			const rel = "Keepin-0123456789abcdef.exe.part"
+			l := owned.Open(dir, nil)
+			if err := l.Reserve(rel); err != nil {
+				t.Fatal(err)
+			}
+			p := filepath.Join(dir, rel)
+			f, err := os.Create(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			proof, _ := l.Prove(rel, f, 0)
+			f.Write([]byte("Keepin 0.4"))
+			proof.Write([]byte("Keepin 0.4"))
+			f.Sync()
+			proof.Confirm()
+			f.Close()
+			if replaced {
+				os.WriteFile(p, []byte("milik pengguna"), 0o644)
+			}
+			checker(t, h, s, dir).Check(context.Background())
+			b, err := os.ReadFile(p)
+			switch {
+			case replaced && (err != nil || string(b) != "milik pengguna"):
+				t.Error("the file put there while Keepin was stopped was removed or changed")
+			case !replaced && err == nil:
+				t.Error("Keepin's cut download stayed")
+			}
+		})
 	}
 }

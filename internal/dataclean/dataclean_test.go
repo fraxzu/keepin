@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"keepin.my.id/desktop/internal/owned"
@@ -32,7 +33,7 @@ func TestRemoveOnlyWhatKeepinManages(t *testing.T) {
 	dir := t.TempDir()
 	state := []string{
 		"settings.json", "history.json", "queue.json",
-		".settings.json-123456", "history.json.damaged", ".queue.json.damaged-99", ".settings-123.json",
+		ownTemp("settings.json"), "history.json.damaged", ownTemp("queue.json.damaged"), "updates/" + ownTemp("manifest.json"), "logs/" + ownTemp("keepin.log"),
 		"logs/keepin.log", "logs/keepin.1.log",
 		"updates/update.json", "updates/manifest.json", "updates/apply.json",
 	}
@@ -52,6 +53,10 @@ func TestRemoveOnlyWhatKeepinManages(t *testing.T) {
 		"bin/yt-dlp/2026.11.01/yt-dlp.exe", // a version folder no record or ledger proves
 		"cache/yt-dlp/youtube-nsig/abc.json", "cache/deno/dep_analysis_cache_v2", "cache/milik-saya.json",
 		"staging/simpanan.mp4", "staging/ffmpeg-ab12cd/klip.mp4", "staging/.yt-dlp-2026.12.12.part.json-77",
+		// Named like an atomic write's copy, by an earlier Keepin or the
+		// user: nothing proves them Keepin's (Codex review RC3-02).
+		".settings.json-123456", ".queue.json.damaged-99", ".settings-123.json", ".settings-personal.json",
+		".history.json-family.mp4", "updates/.manifest.json-notes.txt", "logs/.keepin.log-photo.jpg",
 		"Videos/x/film.mp4",
 	}
 	l := owned.Open(dir, nil)
@@ -60,6 +65,13 @@ func TestRemoveOnlyWhatKeepinManages(t *testing.T) {
 			t.Fatal(err)
 		}
 		write(t, dir, rel, "keepin")
+		// Partial downloads stay open, proven by their confirmed bytes;
+		// the rest are sealed.
+		if strings.HasSuffix(rel, ".part") {
+			prove(t, l, dir, rel)
+		} else if err := l.Seal(rel); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, rel := range append(state, recorded...) {
 		write(t, dir, rel, "keepin")
@@ -119,6 +131,27 @@ func TestRemoveEmptiesAKeepinOnlyFolder(t *testing.T) {
 	}
 }
 
+// ownTemp is a copy of base an atomic write left, named as WriteAtomic
+// names it for the content "keepin".
+func ownTemp(base string) string {
+	sum := sha256.Sum256([]byte("keepin"))
+	return "." + base + "-0123456789abcdef-" + hex.EncodeToString(sum[:]) + ".tmp"
+}
+
+// prove records the bytes of the open file rel as confirmed.
+func prove(t *testing.T, l *owned.Ledger, dir, rel string) {
+	t.Helper()
+	f, err := os.Open(filepath.Join(dir, filepath.FromSlash(rel)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	st, _ := f.Stat()
+	if _, err := l.Prove(rel, f, st.Size()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 const hex64 = "0000000000000000000000000000000000000000000000000000000000000000"
 
 // A version folder that is a junction or link to elsewhere is never
@@ -150,6 +183,7 @@ func TestRemoveInABracketedFolder(t *testing.T) {
 	for _, rel := range []string{"staging/deno-2.9.9.part", "staging/deno-2.9.9.part.json"} {
 		l.Reserve(rel)
 		write(t, dir, rel, "x")
+		prove(t, l, dir, rel)
 	}
 	if _, err := Remove(dir); err != nil {
 		t.Fatal(err)

@@ -6,7 +6,6 @@
 package settings
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -245,37 +244,11 @@ func (st *Store) save(s Settings) error {
 		return apperr.Wrap(apperr.StateWriteFailed, err, "encoding settings")
 	}
 	data = append(data, '\n')
-	dir := filepath.Dir(st.Path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return apperr.Wrap(apperr.StateWriteFailed, err, "creating the settings folder")
-	}
-	tmp, err := os.CreateTemp(dir, ".settings-*.json")
-	if err != nil {
-		return apperr.Wrap(apperr.StateWriteFailed, err, "creating a temporary settings file")
-	}
-	tmpPath := tmp.Name()
-	defer os.Remove(tmpPath) // gone after the move; removes a failed copy
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return apperr.Wrap(apperr.StateWriteFailed, err, "writing settings")
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return apperr.Wrap(apperr.StateWriteFailed, err, "syncing settings")
-	}
-	if err := tmp.Close(); err != nil {
-		return apperr.Wrap(apperr.StateWriteFailed, err, "closing settings")
-	}
-	back, err := os.ReadFile(tmpPath)
-	if err != nil || !bytes.Equal(back, data) {
-		return apperr.New(apperr.StateWriteFailed, "settings did not read back as written")
-	}
-	replace := st.Replace
-	if replace == nil {
-		replace = os.Rename
-	}
-	if err := replace(tmpPath, st.Path); err != nil {
-		return apperr.Wrap(apperr.StateWriteFailed, err, "replacing settings.json")
+	// One step, through a copy whose name carries its content's hash: a
+	// copy a stop leaves behind is told from a file of the user's by its
+	// content, never by a name alike (Codex review RC3-02).
+	if err := fsutil.WriteAtomic(st.Path, data, st.Replace); err != nil {
+		return apperr.Wrap(apperr.StateWriteFailed, err, "writing settings.json")
 	}
 	return nil
 }

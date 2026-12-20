@@ -99,12 +99,23 @@ pair offline and signs a release's manifest after asking the build its
 version. `internal/diag` (core) keeps a local log of codes, platforms,
 stages and versions only.
 
-**Keepin's own files (Codex review RC2-01, RC2-02).** Keepin removes
-only files it can prove it made. `internal/owned` keeps the data folder's
-ledger, `owned.json`. A file is entered before Keepin creates it, and
-sealed with its size and SHA-256 once complete. It counts as Keepin's
-only while the ledger holds it, it is reached without a link or junction,
-and it keeps its sealed content.
+**Keepin's own files (Codex reviews RC2-01, RC2-02, RC3-01, RC3-02).**
+Keepin removes only files it can prove it made (PRD 10.1). `internal/owned`
+keeps the data folder's ledger, `owned.json`. A file is entered before
+Keepin creates it, and sealed with its size and SHA-256 once complete. It
+counts as Keepin's only while the ledger holds it, it is reached without
+a link or junction, and its content proves it. A file still being written
+is proven by the SHA-256 of the bytes Keepin confirmed writing (recorded
+after each sync of a download), or by the content it replaces. Its time
+proves it only while the Keepin that opened it runs: after a stop, a file
+put at the same path is someone else's, and a download goes on, or goes,
+only while it still holds Keepin's bytes.
+
+The state files (`settings.json`, `history.json` and the rest) are written
+through a copy named `.<name>-<random>-<SHA-256 of its content>.tmp`. A
+copy a stop leaves behind is removed, at the next load or at uninstall,
+only when its content still has that hash; a file merely named alike is
+never removed.
 
 The component manager and the update checker go through the ledger.
 Component files installed before the ledger existed are proven by their

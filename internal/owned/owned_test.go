@@ -1,6 +1,8 @@
 package owned
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -156,9 +158,9 @@ func TestNoLinkFollowed(t *testing.T) {
 	}
 }
 
-// A stop between rewriting a file and sealing it leaves it proven, by its
-// new content (written after it was entered) or by its old one (Codex
-// review: ledger saved before the move).
+// A stop while a file is rewritten leaves it proven by its content: the
+// old sealed content, or the new content WriteFile entered before writing.
+// Any other content is not Keepin's, however recent (Codex review RC3-01).
 func TestStopBetweenWriteAndSeal(t *testing.T) {
 	dir := t.TempDir()
 	l := Open(dir, nil)
@@ -172,15 +174,158 @@ func TestStopBetweenWriteAndSeal(t *testing.T) {
 	if !Open(dir, nil).Owns("staging/a.part.json") {
 		t.Fatal("the old content no longer proves the file")
 	}
-	// Stopped after the file changed, before the seal.
-	time.Sleep(10 * time.Millisecond)
-	put(t, dir, "staging/a.part.json", `{"stored":2}`)
+	// Stopped after Keepin's new content was in place, before the seal.
+	next := `{"stored":2}`
+	sum := sha256.Sum256([]byte(next))
+	if err := l.Checkpoint("staging/a.part.json", int64(len(next)), hex.EncodeToString(sum[:])); err != nil {
+		t.Fatal(err)
+	}
+	put(t, dir, "staging/a.part.json", next)
 	l2 := Open(dir, nil)
 	if !l2.Owns("staging/a.part.json") {
 		t.Fatal("the new content is not proven")
 	}
 	if err := l2.WriteFile("staging/a.part.json", []byte(`{"stored":3}`), nil); err != nil {
 		t.Fatalf("the next write was refused: %v", err)
+	}
+	// Entered again, then another file of the same size put there before
+	// a stop: recent, and not Keepin's.
+	if err := l2.Reserve("staging/a.part.json"); err != nil {
+		t.Fatal(err)
+	}
+	put(t, dir, "staging/a.part.json", `{"stored":9}`)
+	l3 := Open(dir, nil)
+	if l3.Owns("staging/a.part.json") {
+		t.Fatal("a recent file of other content counts as Keepin's after a stop")
+	}
+	if removed, _ := l3.Remove("staging/a.part.json"); removed || read(dir, "staging/a.part.json") != `{"stored":9}` {
+		t.Fatal("the other file was removed")
+	}
+}
+
+// Codex review RC3-01: an open file replaced while Keepin was stopped is
+// not Keepin's, whatever its time: not removed, not gone on from, not
+// truncated. A file still holding the bytes Keepin confirmed is, and goes
+// on.
+func TestReplacementAfterAStopIsNotKeepins(t *testing.T) {
+	const rel = "staging/yt-dlp-2026.12.12.part"
+	for _, tc := range []struct {
+		name, keepin, after string
+		proven              bool
+	}{
+		{"nothing confirmed", "", "other file", false},
+		{"other content, same size", "old bytes!", "new bytes!", false},
+		{"other content, longer", "old bytes", "old bytez and more", false},
+		{"shorter than confirmed", "old bytes", "old byt", false},
+		{"what Keepin confirmed", "old bytes", "old bytes", true},
+		{"confirmed, and an unconfirmed tail", "old bytes", "old bytes and the rest", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			l := Open(dir, nil)
+			if err := l.Reserve(rel); err != nil {
+				t.Fatal(err)
+			}
+			put(t, dir, rel, tc.keepin)
+			if tc.keepin != "" {
+				f, err := os.Open(filepath.Join(dir, filepath.FromSlash(rel)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := l.Prove(rel, f, int64(len(tc.keepin))); err != nil {
+					t.Fatal(err)
+				}
+				f.Close()
+			}
+			if !l.Owns(rel) {
+				t.Fatal("the file Keepin is writing is not proven while it runs")
+			}
+			// Stopped; then the file at that path is the one below.
+			put(t, dir, rel, tc.after)
+			l2 := Open(dir, nil)
+			if got := l2.Owns(rel); got != tc.proven {
+				t.Fatalf("proven after a stop: %v, want %v", got, tc.proven)
+			}
+			reserved := l2.Reserve(rel)
+			if tc.proven != (reserved == nil) {
+				t.Fatalf("reserve: %v", reserved)
+			}
+			if !tc.proven {
+				if !errors.Is(reserved, ErrForeign) {
+					t.Fatalf("reserve: %v, want ErrForeign", reserved)
+				}
+				l2.RemoveTree("staging")
+				if read(dir, rel) != tc.after {
+					t.Fatal("the other file was changed or removed")
+				}
+				return
+			}
+			// Gone on from: still Keepin's while this run writes it.
+			put(t, dir, rel, tc.keepin+" more")
+			if !l2.Owns(rel) {
+				t.Fatal("the file being gone on with is not proven")
+			}
+		})
+	}
+}
+
+// A download's proof follows its writes and confirms: after a stop, the
+// confirmed bytes prove the file, and going on from them proves the rest.
+func TestProofFollowsTheWrites(t *testing.T) {
+	const rel = "updates/Keepin-0123456789abcdef.exe.part"
+	dir := t.TempDir()
+	l := Open(dir, nil)
+	if err := l.Reserve(rel); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, filepath.FromSlash(rel))
+	os.MkdirAll(filepath.Dir(p), 0o755)
+	f, err := os.OpenFile(p, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pr, err := l.Prove(rel, f, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, chunk := range []string{"first ", "second "} {
+		f.Write([]byte(chunk))
+		pr.Write([]byte(chunk))
+	}
+	f.Sync()
+	if err := pr.Confirm(); err != nil {
+		t.Fatal(err)
+	}
+	f.Write([]byte("unconfirmed"))
+	f.Close()
+	l2 := Open(dir, nil)
+	if !l2.Owns(rel) {
+		t.Fatal("the confirmed bytes do not prove the file after a stop")
+	}
+	// Going on from the confirmed bytes: the proof starts from them.
+	if err := l2.Reserve(rel); err != nil {
+		t.Fatal(err)
+	}
+	f, _ = os.OpenFile(p, os.O_RDWR, 0o644)
+	f.Truncate(int64(len("first second ")))
+	pr, err = l2.Prove(rel, f, int64(len("first second ")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Seek(0, 2)
+	f.Write([]byte("third"))
+	pr.Write([]byte("third"))
+	f.Sync()
+	pr.Confirm()
+	f.Close()
+	if !Open(dir, nil).Owns(rel) || read(dir, rel) != "first second third" {
+		t.Fatal("the download gone on with is not proven after a stop")
+	}
+	// The proof cannot start from more bytes than the file holds.
+	f, _ = os.Open(p)
+	defer f.Close()
+	if _, err := l2.Prove(rel, f, 1000); err == nil {
+		t.Fatal("a proof started past the end of the file")
 	}
 }
 
@@ -238,8 +383,14 @@ func TestDamagedLedgerStartsAnew(t *testing.T) {
 		t.Fatal("the damaged ledger was not kept beside the new one")
 	}
 	put(t, dir, "staging/new.part", "x")
-	if !Open(dir, nil).Owns("staging/new.part") {
+	if !l.Owns("staging/new.part") {
 		t.Fatal("the new ledger does not prove what was entered in it")
+	}
+	if err := l.Seal("staging/new.part"); err != nil {
+		t.Fatal(err)
+	}
+	if !Open(dir, nil).Owns("staging/new.part") {
+		t.Fatal("the new ledger does not prove what was sealed in it after a restart")
 	}
 	if read(dir, "staging/old.part") != "earlier" {
 		t.Fatal("a file was removed")

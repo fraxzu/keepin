@@ -148,8 +148,10 @@ jalur itu belum memenuhi syarat.
 - Uninstall mempertahankan data secara bawaan. Bila pengguna memilih
   **Yes** pada pertanyaan data (bawaan **No**), `Keepin.exe
   -keepin-remove-data` hanya menghapus berkas yang terbukti milik Keepin:
-  - berkas keadaan bernama tetap;
-  - berkas yang tercatat di ledger `owned.json`;
+  - berkas keadaan bernama tetap, serta salinan sementaranya yang isinya
+    masih cocok dengan hash pada namanya;
+  - berkas yang tercatat di ledger `owned.json` dan isinya terbukti
+    (ukuran dan SHA-256, atau bagian unduhan yang sudah dikonfirmasi);
   - berkas komponen yang tercatat di `components.json` dengan hash yang
     cocok.
 

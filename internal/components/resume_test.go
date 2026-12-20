@@ -304,8 +304,7 @@ func TestSweepKeepsOnlyTheApprovedPartial(t *testing.T) {
 	// Old partials Keepin made (entered in its ledger) go; the same names
 	// written by someone else, never entered, stay (Codex review RC2-01).
 	for _, junk := range []string{"yt-dlp-0.9.part", "yt-dlp-0.9.part.json", "ffmpeg-1.part"} {
-		m.own.Reserve("staging/" + junk)
-		os.WriteFile(filepath.Join(staging, junk), []byte("old"), 0o644)
+		madeByKeepin(t, m, "staging/"+junk, []byte("old"))
 	}
 	os.WriteFile(filepath.Join(staging, "deno-2.part"), []byte("not Keepin's"), 0o644)
 	os.MkdirAll(filepath.Join(staging, "yt-dlp-abcdef"), 0o755)
@@ -323,5 +322,57 @@ func TestSweepKeepsOnlyTheApprovedPartial(t *testing.T) {
 	os.WriteFile(filepath.Join(staging, "yt-dlp-1.part.json"), bytes.Replace(b, []byte(`"size":`), []byte(`"size":1`), 1), 0o644)
 	if m.readPartial(r) != nil {
 		t.Error("a record of another size was taken")
+	}
+}
+
+// Codex review RC3-01: a partial download replaced while Keepin was
+// stopped is someone else's file, however recent: the start sweep keeps
+// it, and going on neither appends to it nor trims it; it is set aside
+// whole and the download starts over. The real partial, still holding the
+// bytes Keepin confirmed, goes on (TestCutDownloadGoesOnWhereItStopped).
+func TestReplacedPartialIsNeitherResumedNorTrimmed(t *testing.T) {
+	for _, extra := range []int{0, 70000} {
+		t.Run(fmt.Sprint("extra ", extra), func(t *testing.T) {
+			e, r, h, _ := cutEnv(t, 50000)
+			m := e.manager(t, r)
+			m.Install(YtDlp)
+			settle(t, m, YtDlp)
+			size, pt := readPart(t, m, r)
+			if pt == nil || pt.Stored == 0 {
+				t.Fatalf("no partial to go on from: %d %+v", size, pt)
+			}
+			// Stopped; another file of the same size or longer is put there.
+			other := bytes.Repeat([]byte("milik pengguna "), (int(size)+extra)/15+1)[:int(size)+extra]
+			if err := os.WriteFile(m.partPath(r), other, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			m = e.manager(t, r)
+			if b, err := os.ReadFile(m.partPath(r)); err != nil || !bytes.Equal(b, other) {
+				t.Fatal("the start sweep changed or removed the other file")
+			}
+			before := len(h.ranges)
+			m.Install(YtDlp)
+			if s := settle(t, m, YtDlp); s.Phase != Ready {
+				t.Fatalf("install: %v %v", s, s.Err)
+			}
+			h.mu.Lock()
+			asked := h.ranges[before:]
+			h.mu.Unlock()
+			for _, rg := range asked {
+				if rg != "" {
+					t.Errorf("went on from the other file: Range %q", rg)
+				}
+			}
+			kept, _ := os.ReadDir(filepath.Join(e.dir, "staging", "kept"))
+			found := false
+			for _, k := range kept {
+				if b, _ := os.ReadFile(filepath.Join(e.dir, "staging", "kept", k.Name())); bytes.Equal(b, other) {
+					found = true
+				}
+			}
+			if !found {
+				t.Error("the other file was not kept whole in staging\\kept")
+			}
+		})
 	}
 }

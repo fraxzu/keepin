@@ -1445,6 +1445,13 @@ func (m *Manager) downloadFrom(ctx context.Context, rel Release, it *item, pt *p
 	if _, err := f.Seek(start, io.SeekStart); err != nil {
 		return apperr.Wrap(apperr.FolderDenied, err, "seeking the download")
 	}
+	// The SHA-256 of the bytes kept, and of each confirmed write after
+	// them, goes in the ledger: after a stop the file is gone on with, or
+	// removed, only while it still holds them (Codex review RC3-01).
+	proof, err := m.own.Prove(m.rel(m.partPath(rel)), f, start)
+	if err != nil {
+		return apperr.Wrap(apperr.StateWriteFailed, err, "recording the download")
+	}
 	pt.Stored, pt.ETag, pt.LastModified = start, etag, lm
 	if err := m.savePartial(rel, pt); err != nil {
 		return apperr.Wrap(apperr.StateWriteFailed, err, "recording the download")
@@ -1454,6 +1461,9 @@ func (m *Manager) downloadFrom(ctx context.Context, rel Release, it *item, pt *p
 	confirm := func(done int64) error {
 		if err := f.Sync(); err != nil {
 			return apperr.Wrap(apperr.DiskFull, err, "writing the download")
+		}
+		if err := proof.Confirm(); err != nil {
+			return apperr.Wrap(apperr.StateWriteFailed, err, "recording the download")
 		}
 		pt.Stored = done
 		if err := m.savePartial(rel, pt); err != nil {
@@ -1475,6 +1485,7 @@ func (m *Manager) downloadFrom(ctx context.Context, rel Release, it *item, pt *p
 			if _, err := f.Write(buf[:n]); err != nil {
 				return apperr.Wrap(apperr.DiskFull, err, "writing the download")
 			}
+			proof.Write(buf[:n])
 			done += int64(n)
 			m.progress(rel.Name, it, done)
 			if done-mark >= 4<<20 {

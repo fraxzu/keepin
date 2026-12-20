@@ -5,10 +5,13 @@
 // A file is entered before it is created (open), sealed with its size and
 // SHA-256 once complete, and forgotten once Keepin removes it or moves it
 // out. A file is Keepin's only when the ledger holds it, it is reached
-// without a link or junction, and it still has the sealed size and hash
-// (an open file: it has not been replaced since it was entered). Anything
-// else in the folder, whatever its name or type, is someone else's and is
-// never removed. A folder goes only once it is empty.
+// without a link or junction, and its content proves it: the sealed size
+// and hash; for an open file, the content it replaces, or the hash of the
+// bytes Keepin confirmed writing (Checkpoint). A file's time proves it only
+// while the Keepin that opened it runs: after a stop, a file put at the
+// same path is not Keepin's (Codex review RC3-01). Anything else in the
+// folder, whatever its name or type, is someone else's and is never
+// removed. A folder goes only once it is empty.
 //
 // It is part of the shared core: plain files, no OS API.
 package owned
@@ -19,6 +22,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"io/fs"
 	"os"
@@ -54,6 +58,12 @@ type Entry struct {
 	// replacing: until the new content is sealed, either proves the file.
 	PrevSize   int64  `json:"prevSize,omitempty"`
 	PrevSHA256 string `json:"prevSha256,omitempty"`
+	// PartSize and PartSHA256 are what Keepin confirmed writing to an open
+	// file: its first PartSize bytes have this SHA-256. They prove the file
+	// after a stop, so a download goes on, or goes, only when its bytes
+	// are still Keepin's.
+	PartSize   int64  `json:"partSize,omitempty"`
+	PartSHA256 string `json:"partSha256,omitempty"`
 }
 
 type body struct {
@@ -73,7 +83,10 @@ type Ledger struct {
 	held bool
 	// session are the paths entered since Open.
 	session map[string]bool
-	now     func() time.Time
+	// opened are the open entries this Keepin opened: only their files'
+	// time proves them, and only while it runs (RC3-01).
+	opened map[string]bool
+	now    func() time.Time
 	// aside makes SetAside's choice of a free name and its move one step.
 	aside sync.Mutex
 }
@@ -84,7 +97,7 @@ type Ledger struct {
 // newer Keepin, or one that could not be read, is never written over;
 // only what this session enters is proven then.
 func Open(dir string, replace func(src, dst string) error) *Ledger {
-	l := &Ledger{dir: dir, recs: map[string]Entry{}, session: map[string]bool{}, now: time.Now,
+	l := &Ledger{dir: dir, recs: map[string]Entry{}, session: map[string]bool{}, opened: map[string]bool{}, now: time.Now,
 		file: fsutil.StateFile{Path: filepath.Join(dir, File), Schema: 1, Replace: replace}}
 	var b body
 	switch err := l.file.Load(&b); {
@@ -167,16 +180,85 @@ func (l *Ledger) Reserve(rel string) error {
 
 func (l *Ledger) reserveLocked(rel string) {
 	e, known := l.recs[rel]
+	since := l.now().UTC().Add(-2 * time.Second)
 	switch {
-	case known && e.Open && !e.Since.IsZero():
-		// Already open (a download going on): kept as it is.
-	case known && !e.Open:
-		e = Entry{Open: true, Since: l.now().UTC().Add(-2 * time.Second), PrevSize: e.Size, PrevSHA256: e.SHA256}
+	case known && e.Open && l.opened[rel]:
+		// Already open in this run (a download going on): kept as it is.
+	case known && e.Open:
+		// Open since an earlier run, and proven by its content (Reserve
+		// checked): this run writes it from now on; what it confirmed
+		// still proves it until the next checkpoint.
+		e.Since = since
+	case known:
+		e = Entry{Open: true, Since: since, PrevSize: e.Size, PrevSHA256: e.SHA256}
 	default:
-		e = Entry{Open: true, Since: l.now().UTC().Add(-2 * time.Second)}
+		e = Entry{Open: true, Since: since}
 	}
 	l.recs[rel] = e
 	l.session[rel] = true
+	l.opened[rel] = true
+}
+
+// Checkpoint records that the first size bytes Keepin wrote to the open
+// file rel have the SHA-256 sum, once they are on disk (synced): after a
+// stop, they prove the file is Keepin's, to go on from or to remove. A file
+// whose bytes differ is not Keepin's (Codex review RC3-01).
+func (l *Ledger) Checkpoint(rel string, size int64, sum string) error {
+	rel, ok := clean(rel)
+	if !ok {
+		return fmt.Errorf("owned: %q is outside the data folder", rel)
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	e, known := l.recs[rel]
+	if !known || !e.Open {
+		return fmt.Errorf("owned: %s is not open", rel)
+	}
+	e.PartSize, e.PartSHA256 = size, sum
+	if size <= 0 {
+		e.PartSize, e.PartSHA256 = 0, ""
+	}
+	l.recs[rel] = e
+	return l.saveLocked()
+}
+
+// Proof keeps the SHA-256 of what Keepin writes to an open file, from its
+// first byte, and records it with Checkpoint once the bytes are synced.
+type Proof struct {
+	l   *Ledger
+	rel string
+	h   hash.Hash
+	n   int64
+}
+
+// Prove starts the proof of the open file rel, of which f holds the first
+// from bytes already (read back to hash them). The caller adds each write
+// with Write and calls Confirm after each Sync.
+func (l *Ledger) Prove(rel string, f io.ReaderAt, from int64) (*Proof, error) {
+	p := &Proof{l: l, rel: rel, h: sha256.New()}
+	if from > 0 {
+		n, err := io.Copy(p.h, io.NewSectionReader(f, 0, from))
+		if err != nil {
+			return nil, err
+		}
+		if n != from {
+			return nil, fmt.Errorf("owned: %s holds %d bytes, not %d", rel, n, from)
+		}
+		p.n = n
+	}
+	return p, p.Confirm()
+}
+
+// Write adds bytes just written to the file, after the ones before.
+func (p *Proof) Write(b []byte) (int, error) {
+	p.h.Write(b)
+	p.n += int64(len(b))
+	return len(b), nil
+}
+
+// Confirm records the bytes written so far, once they are synced.
+func (p *Proof) Confirm() error {
+	return p.l.Checkpoint(p.rel, p.n, hex.EncodeToString(p.h.Sum(nil)))
 }
 
 // SetAside moves a file Keepin cannot prove is its own out of a path
@@ -233,6 +315,7 @@ func (l *Ledger) SetAside(rel string) (string, error) {
 	}
 	l.mu.Lock()
 	delete(l.recs, rel)
+	delete(l.opened, rel)
 	_ = l.saveLocked()
 	l.mu.Unlock()
 	return to, nil
@@ -294,6 +377,7 @@ func (l *Ledger) Forget(rel string) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	delete(l.opened, rel)
 	if _, known := l.recs[rel]; known {
 		delete(l.recs, rel)
 		_ = l.saveLocked()
@@ -309,6 +393,7 @@ func (l *Ledger) Owns(rel string) bool {
 	l.mu.Lock()
 	e, known := l.recs[rel]
 	unproven := l.held && !l.session[rel]
+	opened := l.opened[rel]
 	l.mu.Unlock()
 	if !known || unproven || l.throughLink(rel) {
 		return false
@@ -325,10 +410,34 @@ func (l *Ledger) Owns(rel string) bool {
 		return err == nil && sum == sha
 	}
 	if e.Open {
-		// Written since it was entered, or still the content it replaces.
-		return !st.ModTime().Before(e.Since) || same(e.PrevSize, e.PrevSHA256)
+		// Written since this Keepin entered it; still the content it
+		// replaces; or still beginning with the bytes Keepin confirmed.
+		// After a stop the time proves nothing: another file may have
+		// been put there since (RC3-01).
+		if opened && !st.ModTime().Before(e.Since) {
+			return true
+		}
+		return same(e.PrevSize, e.PrevSHA256) || l.begins(rel, st.Size(), e.PartSize, e.PartSHA256)
 	}
 	return same(e.Size, e.SHA256)
+}
+
+// begins reports whether the file rel, of size have, begins with size bytes
+// of the SHA-256 sum: the bytes Keepin confirmed writing to it.
+func (l *Ledger) begins(rel string, have, size int64, sum string) bool {
+	if size <= 0 || sum == "" || have < size {
+		return false
+	}
+	f, err := os.Open(l.abs(rel))
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	h := sha256.New()
+	if n, err := io.Copy(h, io.LimitReader(f, size)); err != nil || n != size {
+		return false
+	}
+	return hex.EncodeToString(h.Sum(nil)) == sum
 }
 
 // Remove deletes rel when it is Keepin's, and forgets it when it is gone.
@@ -390,6 +499,14 @@ func (l *Ledger) Rename(from, to string) error {
 	for k, e := range moved {
 		l.recs[k] = e
 		l.session[k] = true
+	}
+	for k := range l.opened {
+		switch {
+		case k == from:
+			l.opened[to] = true
+		case strings.HasPrefix(k, from+"/"):
+			l.opened[to+strings.TrimPrefix(k, from)] = true
+		}
 	}
 	if len(moved) > 0 {
 		if err := l.saveLocked(); err != nil {
@@ -478,6 +595,7 @@ func (l *Ledger) forgetUnder(rel string) {
 		if k == rel || strings.HasPrefix(k, rel+"/") {
 			if _, err := os.Lstat(l.abs(k)); err != nil {
 				delete(l.recs, k)
+				delete(l.opened, k)
 				changed = true
 			}
 		}
@@ -496,6 +614,8 @@ func (l *Ledger) WriteFile(rel string, data []byte, replace func(src, dst string
 		return fmt.Errorf("owned: %q is outside the data folder", rel)
 	}
 	tmp := rel + ".new"
+	sum := sha256.Sum256(data)
+	want := hex.EncodeToString(sum[:])
 	if err := l.Reserve(tmp); err != nil {
 		if !errors.Is(err, ErrForeign) {
 			return err
@@ -519,6 +639,14 @@ func (l *Ledger) WriteFile(rel string, data []byte, replace func(src, dst string
 		if err := l.Reserve(rel); err != nil {
 			return err
 		}
+	}
+	// Both prove themselves by the content about to be written, should
+	// Keepin stop before the seal (RC3-01).
+	if err := l.Checkpoint(tmp, int64(len(data)), want); err != nil {
+		return err
+	}
+	if err := l.Checkpoint(rel, int64(len(data)), want); err != nil {
+		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(l.abs(tmp)), 0o755); err != nil {
 		return err
@@ -545,10 +673,10 @@ func (l *Ledger) WriteFile(rel string, data []byte, replace func(src, dst string
 		_, _ = l.Remove(tmp)
 		return err
 	}
-	sum := sha256.Sum256(data)
 	l.mu.Lock()
 	delete(l.recs, tmp)
-	l.recs[rel] = Entry{Since: l.now().UTC(), Size: int64(len(data)), SHA256: hex.EncodeToString(sum[:])}
+	delete(l.opened, tmp)
+	l.recs[rel] = Entry{Since: l.now().UTC(), Size: int64(len(data)), SHA256: want}
 	l.session[rel] = true
 	err = l.saveLocked()
 	l.mu.Unlock()

@@ -43,6 +43,9 @@ func TestOldEntriesLeaveTheDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := filepath.Join(dir, current)
+	// A file of the user's at the name the rewrite once used (RC3-02).
+	mine := filepath.Join(dir, current+".tmp")
+	os.WriteFile(mine, []byte("milik pengguna"), 0o644)
 	// Every few days another start: the file is never 7 days old.
 	for d := 25; d >= 0; d -= 5 {
 		clock = real.Add(-time.Duration(d) * 24 * time.Hour)
@@ -50,6 +53,9 @@ func TestOldEntriesLeaveTheDisk(t *testing.T) {
 		if err := l.Record(Event{Kind: "start", Version: "0.5.0"}); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if b, err := os.ReadFile(mine); err != nil || string(b) != "milik pengguna" {
+		t.Error("the rewrite wrote over a file of the user's")
 	}
 	b, _ := os.ReadFile(p)
 	lines := strings.Count(string(b), "\n")

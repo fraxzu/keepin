@@ -2,8 +2,9 @@
 // files Keepin can prove are its own in its data folder (PRD 9.4, U18;
 // Codex review RC2-02):
 //
-//   - its state files, by their fixed names (PRD 10.1), and what their
-//     atomic writes leave beside them;
+//   - its state files, by their fixed names (PRD 10.1), and the copies
+//     their atomic writes leave beside them that prove themselves by
+//     their content (Codex review RC3-02);
 //   - every file its ledger (owned.json) proves Keepin made: component
 //     files, partial downloads and their records, update downloads;
 //   - component files its own record (components.json) lists, when they
@@ -27,6 +28,7 @@ import (
 	"strings"
 
 	"keepin.my.id/desktop/internal/components"
+	"keepin.my.id/desktop/internal/fsutil"
 	"keepin.my.id/desktop/internal/owned"
 )
 
@@ -83,15 +85,14 @@ func Remove(dir string) (Report, error) {
 				continue
 			}
 			for _, n := range names {
-				// The file, its damaged copy, and what an atomic write of
-				// either leaves: .<name>-<random>, .<name>.damaged-<random>.
-				if e.Name() == n || e.Name() == n+".damaged" || strings.HasPrefix(e.Name(), "."+n+"-") || strings.HasPrefix(e.Name(), "."+n+".damaged-") {
+				// The file and its damaged copy by their exact names, and a
+				// copy an atomic write of either left only when its content
+				// proves it: a name alike alone is the user's (RC3-02).
+				if e.Name() == n || e.Name() == n+".damaged" ||
+					fsutil.OwnTemp(filepath.Join(dir, folder), e.Name(), n) ||
+					fsutil.OwnTemp(filepath.Join(dir, folder), e.Name(), n+".damaged") {
 					state = append(state, filepath.Join(folder, e.Name()))
 				}
-			}
-			// The settings store's own temporary name: .settings-*.json.
-			if folder == "." && strings.HasPrefix(e.Name(), ".settings-") && strings.HasSuffix(e.Name(), ".json") {
-				state = append(state, e.Name())
 			}
 		}
 	}

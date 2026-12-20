@@ -75,8 +75,7 @@ func TestPartialOfAnInstalledReleaseGoes(t *testing.T) {
 	if s := settle(t, m, YtDlp); s.Phase != Ready {
 		t.Fatal(s)
 	}
-	m.own.Reserve(m.rel(m.partPath(r))) // made by Keepin
-	os.WriteFile(m.partPath(r), content, 0o644)
+	madeByKeepin(t, m, m.rel(m.partPath(r)), content)
 	m.savePartial(r, &partial{SchemaVersion: 1, Asset: r.Asset, URL: r.URL, Size: r.Size, SHA256: r.SHA256, Stored: r.Size})
 	m = e.manager(t, r)
 	if _, err := os.Stat(m.partPath(r)); err == nil {
@@ -128,8 +127,7 @@ func TestCompletePartialIsNotDownloadedAgain(t *testing.T) {
 	e, r, h, content := cutEnv(t, 0)
 	m := e.manager(t, r)
 	os.MkdirAll(filepath.Join(e.dir, "staging"), 0o755)
-	m.own.Reserve(m.rel(m.partPath(r))) // made by Keepin
-	os.WriteFile(m.partPath(r), content, 0o644)
+	madeByKeepin(t, m, m.rel(m.partPath(r)), content)
 	m.savePartial(r, &partial{SchemaVersion: 1, Asset: r.Asset, URL: r.URL, Size: r.Size, SHA256: r.SHA256, ETag: `"v1"`, Stored: r.Size})
 	e.dec.SetDecision(YtDlp, Granted, r.Publisher) // a partial exists only after consent
 	m = e.manager(t, r)
@@ -183,5 +181,31 @@ func TestWeakETagSendsNoDate(t *testing.T) {
 	defer mu.Unlock()
 	if len(ifr) == 2 && ifr[1] != "" {
 		t.Errorf("If-Range = %q with a weak entity tag on hand", ifr[1])
+	}
+}
+
+// madeByKeepin writes rel as Keepin's download does: entered in the
+// ledger first, then written, its bytes confirmed (Codex review RC3-01).
+func madeByKeepin(t *testing.T, m *Manager, rel string, content []byte) {
+	t.Helper()
+	if err := m.own.Reserve(rel); err != nil {
+		t.Fatal(err)
+	}
+	p := m.abs(rel)
+	os.MkdirAll(filepath.Dir(p), 0o755)
+	f, err := os.Create(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	proof, err := m.own.Prove(rel, f, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Write(content)
+	proof.Write(content)
+	f.Sync()
+	if err := proof.Confirm(); err != nil {
+		t.Fatal(err)
 	}
 }
