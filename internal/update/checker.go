@@ -114,6 +114,7 @@ func New(cfg Config) *Checker {
 		// An offer no longer newer (it is the version now running) or
 		// skipped is withdrawn, and its download removed.
 		if c.st.Available != nil && !c.offered(*c.st.Available) {
+			c.adoptReadyLocked(c.st)
 			c.st.Available, c.st.Ready = nil, ""
 			c.removeStaleLocked()
 		}
@@ -258,6 +259,7 @@ func (c *Checker) Check(ctx context.Context) (*Artifact, error) {
 	}
 	next.CheckedAt, next.FailedAt, next.Failure = c.cfg.Now().UTC(), time.Time{}, ""
 	next.Last = Last{Version: m.Version}
+	c.adoptReadyLocked(next) // before it may stop being the one ready
 	if newer && c.offered(m.App) {
 		if next.Available == nil || *next.Available != m.App {
 			next.Ready = "" // another release: an earlier download is not it
@@ -290,6 +292,21 @@ func (c *Checker) removeStaleLocked() {
 				_, _ = c.cfg.Owned.Remove(rel)
 			}
 		}
+	}
+}
+
+// adoptReadyLocked enters st's ready download in the ledger when its
+// bytes are the signed release recorded for it: a download an earlier
+// Keepin made before the ledger, or while it was held, then goes like
+// any other once it is applied or stale.
+func (c *Checker) adoptReadyLocked(st State) {
+	if c.cfg.Owned == nil || st.Ready == "" || st.Available == nil ||
+		st.Ready != "Keepin-"+st.Available.SHA256[:min(16, len(st.Available.SHA256))]+".exe" {
+		return
+	}
+	rel := c.rel(filepath.Join(c.cfg.Dir, st.Ready))
+	if rel != "" && !c.cfg.Owned.Owns(rel) {
+		_ = c.cfg.Owned.SealIf(rel, st.Available.SHA256, st.Available.Size)
 	}
 }
 

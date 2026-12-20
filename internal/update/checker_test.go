@@ -352,6 +352,45 @@ func TestReadyDownloadIsEnteredAndGoesWhenStale(t *testing.T) {
 	}
 }
 
+// A download an earlier Keepin made before the ledger (rc.2), once it is
+// applied, goes at the next start: its bytes are the signed release
+// recorded for it (found by the end-to-end apply test). A file of
+// another content under that name stays.
+func TestAppliedEarlierDownloadGoes(t *testing.T) {
+	h, s, dir := newHost(t), newSigner(t), t.TempDir()
+	h.publish(t, s, 7, "0.5.0", []byte("Keepin 0.5.0"))
+	c := checker(t, h, s, dir)
+	c.Check(context.Background())
+	path, err := c.Download(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(filepath.Join(dir, "owned.json")) // as an earlier Keepin left it
+	running := func(dir string) *Checker {
+		return New(Config{URL: h.srv.URL + "/manifest.json", Keys: Keys{Public: map[string]ed25519.PublicKey{KeyID(s.pub): s.pub}, Threshold: 1},
+			Channel: "stable", Running: "0.5.0", Dir: dir, HTTP: h.srv.Client(), Now: func() time.Time { return now }})
+	}
+	running(dir)
+	if _, err := os.Stat(path); err == nil {
+		t.Error("the applied download stayed")
+	}
+
+	// Another content under the ready name is not Keepin's download.
+	dir2 := t.TempDir()
+	c2 := checker(t, h, s, dir2)
+	c2.Check(context.Background())
+	p2, err := c2.Download(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(filepath.Join(dir2, "owned.json"))
+	os.WriteFile(p2, []byte("milik pengguna"), 0o644)
+	running(dir2)
+	if b, _ := os.ReadFile(p2); string(b) != "milik pengguna" {
+		t.Errorf("a file of other content was removed: %q", b)
+	}
+}
+
 // A failed check is tried again after an hour, not at every start, nor
 // only a day later.
 func TestFailedCheckRetriesWithinTheDay(t *testing.T) {
