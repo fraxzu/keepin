@@ -2,6 +2,7 @@ package dataclean
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -95,3 +96,25 @@ func TestRemoveEmptiesAKeepinOnlyFolder(t *testing.T) {
 }
 
 const hex64 = "0000000000000000000000000000000000000000000000000000000000000000"
+
+// A version folder that is a junction or link to elsewhere is never
+// followed: the files behind it stay.
+func TestRemoveNeverFollowsALinkedFolder(t *testing.T) {
+	dir, elsewhere := t.TempDir(), t.TempDir()
+	write(t, elsewhere, "yt-dlp.exe", "pengguna")
+	os.MkdirAll(filepath.Join(dir, "bin", "yt-dlp"), 0o755)
+	link := filepath.Join(dir, "bin", "yt-dlp", "2026.12.12")
+	if err := os.Symlink(elsewhere, link); err != nil {
+		// Windows without the symlink privilege: a junction needs none.
+		if out, jerr := exec.Command("cmd", "/c", "mklink", "/J", link, elsewhere).CombinedOutput(); jerr != nil {
+			t.Skipf("no symlink or junction here: %v, %v %s", err, jerr, out)
+		}
+	}
+	write(t, dir, "components.json", `{"schemaVersion":1,"components":{"yt-dlp":{"dir":"bin/yt-dlp/2026.12.12","files":{"yt-dlp.exe":"`+hex64+`"}}}}`)
+	if _, err := Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(elsewhere, "yt-dlp.exe")); err != nil || string(b) != "pengguna" {
+		t.Fatal("a file behind a linked folder was removed")
+	}
+}

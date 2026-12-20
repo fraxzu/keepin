@@ -94,8 +94,8 @@ func Remove(dir string) (Report, error) {
 	for _, rel := range rels {
 		p := filepath.Join(dir, rel)
 		st, err := os.Lstat(p)
-		if err != nil || !st.Mode().IsRegular() {
-			continue // absent, or not a plain file: never followed
+		if err != nil || !st.Mode().IsRegular() || throughLink(dir, rel) {
+			continue // absent, not a plain file, or reached through a link: never followed
 		}
 		if err := os.Remove(p); err != nil {
 			errs = append(errs, err)
@@ -191,6 +191,24 @@ func componentFiles(dir string) []string {
 		}
 	}
 	return out
+}
+
+// throughLink reports whether a folder on the way from dir to rel is a
+// symbolic link or a junction, which could lead outside the data folder.
+func throughLink(dir, rel string) bool {
+	parts := strings.Split(filepath.Dir(rel), string(filepath.Separator))
+	p := dir
+	for _, part := range parts {
+		if part == "." || part == "" {
+			continue
+		}
+		p = filepath.Join(p, part)
+		st, err := os.Lstat(p)
+		if err != nil || st.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 || !st.IsDir() {
+			return true
+		}
+	}
+	return false
 }
 
 // inside reports whether the relative path p stays within the relative
