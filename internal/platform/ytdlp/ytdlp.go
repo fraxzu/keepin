@@ -974,7 +974,7 @@ func removeRunDir(dir string) {
 }
 
 // removeRunFiles removes the run's plain files and then its empty
-// folders; held reports a file that could not be removed.
+// folders; held reports that the run's folder is still there.
 func removeRunFiles(dir string) (held bool) {
 	var dirs []string
 	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
@@ -992,6 +992,9 @@ func removeRunFiles(dir string) (held bool) {
 	sort.Slice(dirs, func(i, j int) bool { return len(dirs[i]) > len(dirs[j]) })
 	for _, d := range dirs {
 		_ = os.Remove(d)
+	}
+	if _, err := os.Lstat(dir); err == nil {
+		held = true
 	}
 	return held
 }

@@ -365,7 +365,9 @@ func (c *Checker) Download(ctx context.Context, progress func(done, total int64)
 			if err == nil {
 				// Proven Keepin's from now on (one an earlier Keepin made,
 				// or made while the ledger was held), so it goes when stale.
-				_ = c.cfg.Owned.SealIf(c.rel(final), a.SHA256, a.Size)
+				if c.cfg.Owned != nil && !c.cfg.Owned.Owns(c.rel(final)) {
+					_ = c.cfg.Owned.SealIf(c.rel(final), a.SHA256, a.Size)
+				}
 				return final, nil // already here and still whole
 			}
 		}

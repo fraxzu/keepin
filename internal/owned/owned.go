@@ -97,8 +97,10 @@ func Open(dir string, replace func(src, dst string) error) *Ledger {
 			// An open entry whose file never came (a stop between Reserve
 			// and the write) expires: a file put there later by someone
 			// else must not count as Keepin's for its recent time.
-			if _, serr := os.Lstat(l.abs(rel)); e.Open && errors.Is(serr, fs.ErrNotExist) {
-				continue
+			if e.Open {
+				if _, serr := os.Lstat(l.abs(rel)); errors.Is(serr, fs.ErrNotExist) {
+					continue
+				}
 			}
 			l.recs[rel] = e
 		}
@@ -183,12 +185,18 @@ func (l *Ledger) reserveLocked(rel string) {
 // copy). It returns where it went.
 func (l *Ledger) SetAside(rel string) (string, error) {
 	rel, ok := clean(rel)
-	if !ok || l.throughLink(rel) {
+	if !ok {
 		return "", fmt.Errorf("owned: %q cannot be set aside", rel)
+	}
+	if l.throughLink(rel) {
+		return "", fmt.Errorf("%w on the way to %s", ErrLink, rel)
 	}
 	st, err := os.Lstat(l.abs(rel))
 	if err != nil {
 		return "", err
+	}
+	if st.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+		return "", fmt.Errorf("%w: %s", ErrLink, rel)
 	}
 	if !st.Mode().IsRegular() {
 		return "", fmt.Errorf("%w: %s is not a plain file", ErrForeign, rel)

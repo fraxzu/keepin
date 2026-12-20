@@ -3,6 +3,7 @@ package dataclean
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -184,8 +185,13 @@ func TestLedgerNeverFollowsAJunction(t *testing.T) {
 	}
 	write(t, filepath.Join(dir, "staging"), "a.bin", "keepin")
 	l.Seal("staging/a.bin")
-	if err := l.Rename("staging/a.bin", "staging/x/a.bin"); err == nil {
-		t.Error("a file was moved through a junction")
+	if err := l.Rename("staging/a.bin", "staging/x/a.bin"); !errors.Is(err, owned.ErrLink) {
+		t.Errorf("a file was moved through a junction, or not reported as one: %v", err)
+	}
+	// A file behind a junction is not set aside either, and is reported as
+	// a link (reviewer finding: not "in use").
+	if _, err := l.SetAside("staging/x/klip.mp4"); !errors.Is(err, owned.ErrLink) {
+		t.Errorf("set aside through a junction, or not reported as one: %v", err)
 	}
 	if _, err := os.Lstat(filepath.Join(elsewhere, "a.bin")); err == nil {
 		t.Error("a file landed behind a junction")
@@ -202,8 +208,8 @@ func TestSetAsideNeverThroughAJunction(t *testing.T) {
 	}
 	write(t, dir, "bin/x/catatan.txt", "pengguna")
 	l := owned.Open(dir, nil)
-	if _, err := l.SetAside("bin/x/catatan.txt"); err == nil {
-		t.Fatal("set aside through a junction")
+	if _, err := l.SetAside("bin/x/catatan.txt"); !errors.Is(err, owned.ErrLink) {
+		t.Fatalf("set aside through a junction, or not reported as one: %v", err)
 	}
 	if entries, _ := os.ReadDir(elsewhere); len(entries) != 0 {
 		t.Fatalf("a file landed behind the junction: %v", entries)
