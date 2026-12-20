@@ -164,6 +164,7 @@ var catalog = map[string][2]string{
 	"yt.banner.removing":     {"yt-dlp dihapus setelah pekerjaan yang memakainya selesai", "yt-dlp is removed once the work using it ends"},
 	"yt.banner.verifying":    {"Memeriksa yt-dlp…", "Checking yt-dlp…"},
 	"yt.banner.body":         {"Tautan dan antrean Anda tetap tersimpan. Riwayat, antrean dan Pengaturan dapat dibuka seperti biasa.", "Your links and queue are kept. History, the queue and Settings open as usual."},
+	"yt.banner.unavailable":  {"yt-dlp tidak dapat disiapkan di komputer ini, jadi pencarian dan unduhan ditahan", "yt-dlp cannot be set up on this computer, so search and downloads are held"},
 	"tool.install":           {"Pasang %s", "Install %s"},
 	"tool.install.short":     {"Pasang", "Install"},
 	"tool.later":             {"Nanti", "Later"},

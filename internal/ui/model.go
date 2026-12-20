@@ -131,6 +131,10 @@ type Deps struct {
 	// NoOnboarding leaves out the first start's yt-dlp set-up (tests of
 	// other parts).
 	NoOnboarding bool
+	// ComponentsErr is why no component manager could be made (no data
+	// folder, components.json unreadable): yt-dlp cannot be set up, so
+	// search and downloads stay held.
+	ComponentsErr error
 	// ApplyFailed is why the last update could not be put in place
 	// ("write", "start", "other") and its version, to show in Settings.
 	ApplyFailed [2]string
@@ -350,6 +354,11 @@ func newModel(d Deps) *Model {
 		c.Post(func() { m.jobsChanged(js) })
 	})
 	if d.Components != nil {
+		// Listen first, then read: a change between the two (the start-up
+		// check ending) is not lost.
+		d.Components.OnChange(func(st components.Status) {
+			c.Post(func() { m.compChanged(st) })
+		})
 		all := map[components.Name]components.Status{}
 		for _, st := range d.Components.All() {
 			all[st.Name] = st
@@ -358,9 +367,6 @@ func newModel(d Deps) *Model {
 		if st, ok := all[components.YtDlp]; ok && !d.NoOnboarding && needsSetUp(st) {
 			m.onboardOn.Set(true)
 		}
-		d.Components.OnChange(func(st components.Status) {
-			c.Post(func() { m.compChanged(st) })
-		})
 	}
 	return m
 }
@@ -369,6 +375,13 @@ func newModel(d Deps) *Model {
 // lookup on screen waits for is ready, the same lookup goes on, without
 // pasting again (PRD 4.1, 9.2.6).
 func (m *Model) compChanged(st components.Status) {
+	// The live status, not the notice's copy: notices taken outside the
+	// manager's lock can arrive out of order.
+	for _, live := range m.d.Components.All() {
+		if live.Name == st.Name {
+			st = live
+		}
+	}
 	all := map[components.Name]components.Status{}
 	for k, v := range m.comps.Peek() {
 		all[k] = v
@@ -422,6 +435,19 @@ func installing(st components.Status) bool {
 }
 
 // install is the user's Pasang (or Perbarui, Coba lagi) of a component.
+// cancelInstall is Batal on a component's transfer: the transaction stops
+// and the choice becomes Nanti, so nothing installs again by itself, now
+// or at the next start (PRD 4.3.5, 9.2.3); Pasang asks again.
+func (m *Model) cancelInstall(name components.Name) {
+	if m.d.Components == nil {
+		return
+	}
+	m.d.Components.Cancel(name)
+	if err := m.d.Components.Later(name); err != nil {
+		m.toolErr.Set(i18n.Error(m.lang.Peek(), apperr.CodeOf(err)))
+	}
+}
+
 func (m *Model) install(name components.Name) {
 	if m.d.Components == nil {
 		return

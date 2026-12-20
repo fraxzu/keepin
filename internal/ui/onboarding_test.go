@@ -304,3 +304,59 @@ func TestNoSetUpWithoutComponents(t *testing.T) {
 	h := newHarness(t, 960, 680, false, settings.Defaults())
 	h.until("Keepin", func() bool { return h.tt.HasText("Tempel tautan") })
 }
+
+// Without a component manager, when the host says yt-dlp cannot be set
+// up, search stays held and the banner says why (review of the gate).
+func TestNoComponentManagerHoldsSearch(t *testing.T) {
+	if err := RegisterFonts(); err != nil {
+		t.Fatal(err)
+	}
+	hs := &harness{t: t, looker: &fakeLooker{}, jobs: &fakeJobs{}}
+	store := &settings.Store{Path: filepath.Join(t.TempDir(), "settings.json")}
+	d := Deps{Looker: hs.looker, Jobs: hs.jobs, Settings: store, Initial: settings.Defaults(),
+		ComponentsErr: apperr.New(apperr.StateWriteFailed, "components.json unreadable"),
+		DefaultDir:    `C:\Users\Anda\Downloads\Keepin`, Version: "0.5.0-test", Reveal: func(string) error { return nil }}
+	hs.tt = ui.NewTesterWith(View(d, func(a *App) { hs.app = a }, func() { hs.quit = true }), 960, 760, ui.TesterOptions{})
+	t.Cleanup(hs.tt.Close)
+	hs.until("banner", func() bool { return hs.tt.HasText(i18nT("yt.banner.unavailable")) })
+	hs.search(bunnyURL)
+	frames(hs, 4)
+	if hs.lookups() != 0 {
+		t.Fatal("searched without yt-dlp")
+	}
+}
+
+// Batal stops the transfer and records Nanti: nothing installs again by
+// itself, now or at the next start (PRD 4.3.5).
+func TestBatalRecordsLater(t *testing.T) {
+	h, comps := newOnboardHarness(t, "id", nil)
+	h.until("set-up", func() bool { return h.tt.HasText("Siapkan Keepin untuk mengunduh") })
+	h.tt.Click("Pasang & Lanjutkan")
+	h.until("Batal", func() bool { _, ok := h.tt.AccessNamed("Batal"); return ok })
+	h.tt.Click("Batal")
+	h.until("Nanti recorded", func() bool { return comps.count(&comps.laters) == 1 })
+	if s := comps.All()[0]; s.Decision != components.Later {
+		t.Fatalf("decision = %q, want later", s.Decision)
+	}
+}
+
+// A notice that arrives late with an older status does not undo the live
+// one (notices are taken outside the manager's lock).
+func TestAStaleNoticeIsNotBelieved(t *testing.T) {
+	h, comps := newOnboardHarness(t, "id", func(c *fakeComps) {
+		c.set(components.YtDlp, func(s *components.Status) { s.Decision = components.Later })
+	})
+	h.until("Keepin", func() bool { return h.tt.HasText("Tempel tautan") })
+	stale := comps.All()[0]
+	stale.Phase = components.Fetching
+	comps.set(components.YtDlp, readyStatus)
+	comps.mu.Lock()
+	fns := slices.Clone(comps.fns)
+	comps.mu.Unlock()
+	for _, fn := range fns {
+		fn(stale) // the older notice, late
+	}
+	frames(h, 4)
+	h.search(bunnyURL)
+	h.until("searched", func() bool { return h.lookups() == 1 })
+}

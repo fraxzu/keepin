@@ -33,13 +33,15 @@ func TestRemoveOnlyWhatKeepinManages(t *testing.T) {
 		"bin/yt-dlp/2026.11.01/yt-dlp.exe", // an older version the release installs too
 		"bin/ffmpeg/n9.1-7-gb19b76de55/ffmpeg.exe", "bin/ffmpeg/n9.1-7-gb19b76de55/avcodec-63.dll",
 		"staging/deno-2.9.9.part", "staging/ffmpeg-ab12cd/bin/ffmpeg.exe",
-		"cache/youtube-nsig/abc.json",
+		"cache/yt-dlp/youtube-nsig/abc.json", "cache/deno/dep_analysis_cache_v2", "cache/deno/npm/registry.json",
+		".settings-123.json", "staging/yt-dlp-2026.12.12.part.json", "staging/.yt-dlp-2026.12.12.part.json-77",
 	}
 	user := []string{
 		"Video saya.mp4", "catatan.txt",
 		"logs/rekaman.mp4", "updates/Keepin-setup-lama.exe", "updates/Keepin-0123.exe",
 		"bin/yt-dlp/2026.12.12/lagu.mp3", "bin/milik-saya/alat.exe",
-		"cache/youtube-nsig/foto.jpg", "staging/simpanan.mp4", "staging/ffmpeg-ab12cd/klip.mp4",
+		"cache/yt-dlp/foto.jpg", "cache/milik-saya.json", "staging/simpanan.mp4", "staging/ffmpeg-ab12cd/klip.mp4",
+		"Videos/x/film.mp4",
 	}
 	for _, rel := range managed {
 		write(t, dir, rel, "keepin")
@@ -50,7 +52,9 @@ func TestRemoveOnlyWhatKeepinManages(t *testing.T) {
 	write(t, dir, "components.json", `{"schemaVersion":1,"components":{
 		"yt-dlp":{"dir":"bin/yt-dlp/2026.12.12","files":{"yt-dlp.exe":"`+hex64+`"}},
 		"ffmpeg":{"dir":"bin/ffmpeg/n9.1-7-gb19b76de55","files":{"ffmpeg.exe":"`+hex64+`","avcodec-63.dll":"`+hex64+`"}},
-		"evil":{"dir":"..","files":{"Video saya.mp4":"`+hex64+`"}}}}`)
+		"evil":{"dir":"..","files":{"Video saya.mp4":"`+hex64+`"}},
+		"../Videos":{"dir":"Videos/x","files":{"film.mp4":"`+hex64+`"}},
+		"deno":{"dir":"bin/deno/../../Videos/x","files":{"film.mp4":"`+hex64+`"}}}}`)
 	outside := filepath.Join(t.TempDir(), "di-luar.mp4")
 	os.WriteFile(outside, []byte("pengguna"), 0o644)
 
@@ -116,5 +120,18 @@ func TestRemoveNeverFollowsALinkedFolder(t *testing.T) {
 	}
 	if b, err := os.ReadFile(filepath.Join(elsewhere, "yt-dlp.exe")); err != nil || string(b) != "pengguna" {
 		t.Fatal("a file behind a linked folder was removed")
+	}
+}
+
+// A data folder whose path holds [ ] is read by name, not as a pattern.
+func TestRemoveInABracketedFolder(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "Keepin [lama]")
+	write(t, dir, "staging/deno-2.9.9.part", "x")
+	write(t, dir, "staging/deno-2.9.9.part.json", "{}")
+	if _, err := Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); err == nil {
+		t.Fatal("staging left in a bracketed folder")
 	}
 }

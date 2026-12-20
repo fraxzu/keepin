@@ -30,6 +30,16 @@ var stateFiles = map[string][]string{
 	"logs":    {"keepin.log", "keepin.1.log"},
 }
 
+// media are extensions no tool writes in its cache: kept wherever found.
+var media = map[string]bool{".mp4": true, ".m4a": true, ".webm": true, ".mp3": true, ".mkv": true, ".mov": true,
+	".avi": true, ".opus": true, ".ogg": true, ".flac": true, ".wav": true, ".jpg": true, ".jpeg": true, ".png": true,
+	".gif": true, ".webp": true, ".txt": true, ".doc": true, ".docx": true, ".pdf": true}
+
+// safeSegment reports one plain folder name: no separator, not . or ..
+func safeSegment(s string) bool {
+	return s != "" && s != "." && s != ".." && !strings.ContainsAny(s, `/\:`)
+}
+
 // download is an update kept in updates\ (Keepin-<16 hex>.exe[.part]).
 var download = regexp.MustCompile(`^Keepin-[0-9a-f]{16}\.exe(\.part)?$`)
 
@@ -58,10 +68,17 @@ func Remove(dir string) (Report, error) {
 		// .<name>-<random> and .<name>.damaged-<random>.
 		entries, _ := os.ReadDir(filepath.Join(dir, folder))
 		for _, e := range entries {
+			if e.IsDir() {
+				continue
+			}
 			for _, n := range names {
-				if !e.IsDir() && (strings.HasPrefix(e.Name(), "."+n+"-") || strings.HasPrefix(e.Name(), "."+n+".damaged-")) {
+				if strings.HasPrefix(e.Name(), "."+n+"-") || strings.HasPrefix(e.Name(), "."+n+".damaged-") {
 					add(filepath.Join(folder, e.Name()))
 				}
+			}
+			// The settings store's own temporary name: .settings-*.json.
+			if folder == "." && strings.HasPrefix(e.Name(), ".settings-") && strings.HasSuffix(e.Name(), ".json") {
+				add(e.Name())
 			}
 		}
 	}
@@ -75,16 +92,19 @@ func Remove(dir string) (Report, error) {
 	for _, rel := range componentFiles(dir) {
 		add(rel)
 	}
-	// yt-dlp's (and Deno's) cache: Keepin gives them cache\ and they keep
-	// JSON there.
-	_ = filepath.WalkDir(filepath.Join(dir, "cache"), func(p string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() && strings.EqualFold(filepath.Ext(p), ".json") {
-			if rel, rerr := filepath.Rel(dir, p); rerr == nil {
-				add(rel)
+	// yt-dlp's and Deno's caches: folders Keepin gives each of them
+	// (--cache-dir cache\yt-dlp, DENO_DIR cache\deno). A media or picture
+	// file there is not theirs and stays.
+	for _, tool := range []string{"yt-dlp", "deno"} {
+		_ = filepath.WalkDir(filepath.Join(dir, "cache", tool), func(p string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() && !media[strings.ToLower(filepath.Ext(p))] {
+				if rel, rerr := filepath.Rel(dir, p); rerr == nil {
+					add(rel)
+				}
 			}
-		}
-		return nil
-	})
+			return nil
+		})
+	}
 
 	rels := make([]string, 0, len(managed))
 	for rel := range managed {
@@ -152,10 +172,16 @@ func componentFiles(dir string) []string {
 		_ = json.Unmarshal(raw, &rec)
 	}
 	for name, c := range rec.Components {
-		folder := filepath.FromSlash(c.Dir)
-		if !inside(folder, filepath.Join("bin", name)) {
-			continue // a record pointing elsewhere is not followed
+		// Only components Keepin knows, in their own bin\<name>\<version>
+		// folder: a record pointing anywhere else is not followed.
+		if _, ok := known[name]; !ok {
+			continue
 		}
+		parts := strings.Split(c.Dir, "/")
+		if len(parts) != 3 || parts[0] != "bin" || parts[1] != name || !safeSegment(parts[2]) {
+			continue
+		}
+		folder := filepath.Join("bin", name, parts[2])
 		for f := range c.Files {
 			p := filepath.Join(folder, filepath.FromSlash(f))
 			if inside(p, folder) {
@@ -173,11 +199,15 @@ func componentFiles(dir string) []string {
 				out = append(out, filepath.Join("bin", name, v.Name(), f))
 			}
 		}
-		// Staging: a package's .part, and the folders Keepin unpacks it in.
-		stages, _ := filepath.Glob(filepath.Join(dir, "staging", name+"-*"))
-		for _, st := range stages {
-			if fi, err := os.Stat(st); err == nil && fi.IsDir() {
-				_ = filepath.WalkDir(st, func(p string, d fs.DirEntry, err error) error {
+		// Staging: a package's .part, its record .part.json and what that
+		// record's atomic write leaves, and the folders Keepin unpacks it in.
+		// Read by name, not by pattern (a [ in the path is not a pattern).
+		entries, _ := os.ReadDir(filepath.Join(dir, "staging"))
+		for _, e := range entries {
+			n := e.Name()
+			switch {
+			case e.IsDir() && strings.HasPrefix(n, name+"-"):
+				_ = filepath.WalkDir(filepath.Join(dir, "staging", n), func(p string, d fs.DirEntry, err error) error {
 					if err == nil && !d.IsDir() && unpacked[name][d.Name()] {
 						if rel, rerr := filepath.Rel(dir, p); rerr == nil {
 							out = append(out, rel)
@@ -185,8 +215,9 @@ func componentFiles(dir string) []string {
 					}
 					return nil
 				})
-			} else if rel, err := filepath.Rel(dir, st); err == nil && strings.HasSuffix(st, ".part") {
-				out = append(out, rel)
+			case !e.IsDir() && strings.HasPrefix(n, name+"-") && (strings.HasSuffix(n, ".part") || strings.HasSuffix(n, ".part.json")),
+				!e.IsDir() && strings.HasPrefix(n, "."+name+"-") && strings.Contains(n, ".part.json-"):
+				out = append(out, filepath.Join("staging", n))
 			}
 		}
 	}

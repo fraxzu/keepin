@@ -8,8 +8,8 @@
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\wpr-first-launch.ps1 -Exe dist\Keepin.exe
 #
-# Output, in -Out (default %TEMP%\keepin-wpr-<time>): first.etl, second.etl
-# and samples.txt. Keep them for the analysis; they hold process names and
+# Output, in -Out (default %TEMP%\keepin-wpr-<time>): first.etl (the traced
+# first launch) and samples.txt (with the second launch's working set). Keep them for the analysis; they hold process names and
 # paths of this computer, so they are not committed or uploaded.
 param(
   [Parameter(Mandatory)][string]$Exe,

@@ -182,7 +182,7 @@ func toolPanel(m *Model, name components.Name, why func() string, kind panelKind
 		}).Style(metaText)
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Justify(s.End), s.Wrap(true)).Children(func() {
 			ui.Show(func() bool { return installing(get()) }, func() {
-				b := button("secondary", nil, m.t("tool.cancel"), func() { m.d.Components.Cancel(name) }).Style(smallPill)
+				b := button("secondary", nil, m.t("tool.cancel"), func() { m.cancelInstall(name) }).Style(smallPill)
 				if kind == panelSetUp {
 					b.AutoFocus() // the button it replaces had the focus
 				}
@@ -246,11 +246,8 @@ func toolState(m *Model) {
 			case components.Deno:
 				return i18n.T(l, "tool.why.deno")
 			}
-			p := link.Platform(m.recognized())
-			if p == link.YouTube {
-				return i18n.F(l, "tool.why.ytdlp", i18n.T(l, "tool.for.fallback"))
-			}
-			return i18n.F(l, "tool.why.ytdlp", p.Name())
+			// yt-dlp is needed to search on every platform (PRD v1.4).
+			return i18n.F(l, "tool.why.ytdlp", link.Platform(m.recognized()).Name())
 		}, panelFor(name))
 	})
 }
@@ -384,7 +381,7 @@ func componentsGroup(m *Model) {
 				// Nothing is offered for a record of a newer Keepin.
 				idle := func() bool { return !busy() && !newer(st()) }
 				ui.Show(busy, func() {
-					button("secondary", nil, m.t("tool.cancel"), func() { m.d.Components.Cancel(name) }).Style(smallPill).
+					button("secondary", nil, m.t("tool.cancel"), func() { m.cancelInstall(name) }).Style(smallPill).
 						Label(func() string { return m.now("tool.cancel") + " " + tn() })
 				})
 				ui.Show(func() bool { return idle() && st().Installed == nil && st().Phase != components.Broken }, func() {
@@ -441,7 +438,9 @@ func needsSetUp(st components.Status) bool {
 // (tests of other parts) nothing is held.
 func (m *Model) ytReady() bool {
 	if m.d.Components == nil {
-		return true
+		// No component manager: held when the host says why (yt-dlp
+		// cannot be set up), open only in tests of other parts.
+		return m.d.ComponentsErr == nil
 	}
 	return m.comps.Get()[components.YtDlp].Usable()
 }
@@ -507,6 +506,17 @@ func onboardingScreen(m *Model) {
 // for yt-dlp already shows.
 func ytBanner(m *Model) {
 	if m.d.Components == nil {
+		if m.d.ComponentsErr != nil {
+			// yt-dlp cannot be set up here: search and downloads stay held,
+			// with why and its code (PRD 4.3, 11).
+			ui.Column().Style(s.Width(s.Fill), s.PaddingX(contentPad), s.PaddingTop(16)).Children(func() {
+				banner(kindError, m.t("yt.banner.unavailable"), func() string {
+					l := m.lang.Get()
+					code := apperr.CodeOf(m.d.ComponentsErr)
+					return i18n.Error(l, code) + " " + i18n.F(l, "error.code", code)
+				}, nil)
+			})
+		}
 		return
 	}
 	get := func() components.Status { return m.comps.Get()[components.YtDlp] }
@@ -564,7 +574,7 @@ func ytBanner(m *Model) {
 						}, func() { m.install(components.YtDlp) }).Style(smallPill)
 					})
 					ui.Show(func() bool { return installing(get()) }, func() {
-						button("secondary", nil, m.t("tool.cancel"), func() { m.d.Components.Cancel(components.YtDlp) }).Style(smallPill)
+						button("secondary", nil, m.t("tool.cancel"), func() { m.cancelInstall(components.YtDlp) }).Style(smallPill)
 					})
 				})
 			})

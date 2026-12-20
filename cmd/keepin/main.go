@@ -158,6 +158,9 @@ func main() {
 	// The optional components live in the data folder; nothing of them is
 	// installed or fetched at start (PRD 9.1).
 	var comps *components.Manager
+	// Why yt-dlp cannot be set up, when no component manager can be made:
+	// search and downloads then stay held (PRD 4.3).
+	compsErr := error(apperr.New(apperr.StateWriteFailed, "no data folder"))
 	var compMu sync.Mutex
 	lastComp := map[components.Name]string{}
 	if dataDir != "" {
@@ -166,7 +169,12 @@ func main() {
 			Decisions: decisions{store}, Replace: hostfs.Replace})
 		if err != nil {
 			log.Printf("keepin: components unavailable: %v", err)
+			compsErr = err
+			if apperr.CodeOf(err) == "" || apperr.CodeOf(err) == apperr.Internal {
+				compsErr = apperr.Wrap(apperr.StateWriteFailed, err, "opening the component record")
+			}
 		} else {
+			compsErr = nil
 			comps = c
 			eng.Tools, eng.Runner = comps, runner
 			eng.YtDlp = &ytdlp.Client{Runner: runner, Tools: comps, HTTP: eng.HTTP,
@@ -203,6 +211,13 @@ func main() {
 		}
 	}
 
+	if comps == nil {
+		// Without a component manager yt-dlp cannot be set up: nothing is
+		// looked up or transferred (PRD 4.3).
+		mgr.Required = string(components.YtDlp)
+		mgr.Missing = func(string) bool { return true }
+	}
+
 	// Put back what an earlier run left, before the window shows it: it
 	// waits for the user before using the network (PRD 4.4).
 	mgr.Restore(saved)
@@ -219,13 +234,14 @@ func main() {
 	}
 
 	deps := kui.Deps{
-		Looker:     eng,
-		Components: uiComponents(comps),
-		Jobs:       mgr,
-		Settings:   store,
-		Initial:    initial,
-		LoadErr:    loadErr,
-		DefaultDir: defaultDir,
+		ComponentsErr: compsErr,
+		Looker:        eng,
+		Components:    uiComponents(comps),
+		Jobs:          mgr,
+		Settings:      store,
+		Initial:       initial,
+		LoadErr:       loadErr,
+		DefaultDir:    defaultDir,
 		ChooseFolder: func(current string) (string, error) {
 			paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 				Parent: win, DefaultPath: current, Directory: true,

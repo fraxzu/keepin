@@ -64,6 +64,7 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 
 [CustomMessages]
 en.RemoveData=Also remove Keepin's data on this PC?%n%n%1%n%nOnly the files Keepin manages there are removed: settings, history, the queue kept between runs, diagnostics, update downloads and the components it installed (yt-dlp, FFmpeg, Deno). Any other file stays, videos and music included, even inside that folder.%n%n(Hapus juga data Keepin di PC ini? Hanya berkas yang dikelola Keepin yang dihapus. Berkas lain, termasuk video dan musik, tetap ada.)
+en.RemoveDataFailed=Some of Keepin's files could not be removed from:%n%1%n%nThey can be removed by hand; your other files were not touched.%n%n(Sebagian berkas Keepin tidak dapat dihapus. Berkas lain Anda tidak disentuh.)
 en.CloseKeepin=Keepin is still open. Close it, then choose Retry.%n%n(Keepin masih terbuka. Tutup Keepin, lalu pilih Retry.)
 en.DesktopIcon=Create a desktop shortcut
 
@@ -101,25 +102,46 @@ begin
     Result := ExpandConstant('{localappdata}\Keepin');
 end;
 
-// KeepinRuns reports a Keepin.exe of this installation still running,
+// KeepinProcesses lists the Keepin.exe of this installation still running,
 // window or not (it may still be saving its queue or putting an update in
-// place), found by its path through WMI.
-function KeepinRuns: Boolean;
+// place), found by their path through WMI. Never by a window title: an
+// Explorer window on Downloads\Keepin is titled "Keepin" too.
+function KeepinProcesses: Variant;
 var
-  Locator, Service, Items: Variant;
+  Locator, Service: Variant;
   Path: String;
 begin
-  Result := False;
   Path := ExpandConstant('{app}\Keepin.exe');
   StringChangeEx(Path, '\', '\\', True);
   StringChangeEx(Path, '''', '\''', True);
+  Locator := CreateOleObject('WbemScripting.SWbemLocator');
+  Service := Locator.ConnectServer('.', 'root\CIMV2');
+  Result := Service.ExecQuery('SELECT ProcessId FROM Win32_Process WHERE ExecutablePath = ''' + Path + '''');
+end;
+
+function KeepinRuns: Boolean;
+begin
   try
-    Locator := CreateOleObject('WbemScripting.SWbemLocator');
-    Service := Locator.ConnectServer('.', 'root\CIMV2');
-    Items := Service.ExecQuery('SELECT ProcessId FROM Win32_Process WHERE ExecutablePath = ''' + Path + '''');
-    Result := Items.Count > 0;
+    Result := KeepinProcesses.Count > 0;
   except
-    Result := FindWindowByWindowName('Keepin') <> 0;
+    Result := False; // WMI unavailable: a file in use is reported by Setup itself
+  end;
+end;
+
+// CloseKeepin asks each running Keepin.exe of this installation to close,
+// the way its window's close button does (taskkill without /F sends
+// WM_CLOSE to that process's windows only).
+procedure CloseKeepin;
+var
+  Items: Variant;
+  I, Code: Integer;
+begin
+  try
+    Items := KeepinProcesses;
+    for I := 0 to Items.Count - 1 do
+      Exec(ExpandConstant('{sys}\taskkill.exe'), '/PID ' + IntToStr(Items.ItemIndex(I).ProcessId), '',
+        SW_HIDE, ewWaitUntilTerminated, Code);
+  except
   end;
 end;
 
@@ -144,15 +166,11 @@ end;
 // closes it (WM_CLOSE): it saves its queue. One that asks first, as with
 // downloads running, or does not end, stops the setup with a message.
 function PrepareToInstall(var NeedsRestart: Boolean): String;
-var
-  W: HWND;
 begin
   Result := '';
   if not KeepinRuns then
     Exit;
-  W := FindWindowByWindowName('Keepin');
-  if W <> 0 then
-    PostMessage(W, $0010, 0, 0);
+  CloseKeepin;
   if not WaitClosed(60) then
     Result := CustomMessage('CloseKeepin');
 end;
@@ -192,6 +210,7 @@ begin
     Remove := SuppressibleMsgBox(FmtMessage(CustomMessage('RemoveData'), [Dir]),
       mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES;
   if Remove then
-    Exec(ExpandConstant('{app}\Keepin.exe'), '-keepin-remove-data "' + Dir + '"', '',
-      SW_HIDE, ewWaitUntilTerminated, Code);
+    if not Exec(ExpandConstant('{app}\Keepin.exe'), '-keepin-remove-data "' + RemoveBackslash(Dir) + '"', '',
+      SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+      SuppressibleMsgBox(FmtMessage(CustomMessage('RemoveDataFailed'), [Dir]), mbInformation, MB_OK, IDOK);
 end;
