@@ -223,6 +223,8 @@ func TestHistoryScreen(t *testing.T) {
 	h := newP4Harness(t, p4Opts{hist: hist, missing: map[string]bool{`C:\x\Teh hangat.mp4`: true}})
 	h.tt.Key(ui.Cmd, ui.KeyH)
 	h.until("history", func() bool { return h.tt.HasText("Jalan sore") })
+	// Which files are gone is checked off the window's thread.
+	h.until("missing-file check", func() bool { return h.tt.HasText("Berkas tidak ditemukan") })
 	h.hasAll("Hari ini", "Kemarin", "3 November 2026", "Berkas tidak ditemukan", "YouTube · MP4 · 1080p · 42,0 MB · 13.00")
 	if _, ok := h.tt.AccessNamed("Buka folder Teh hangat"); ok {
 		t.Error("Buka folder offered for a file that moved")

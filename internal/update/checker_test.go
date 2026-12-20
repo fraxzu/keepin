@@ -328,6 +328,30 @@ func TestDamagedDownloadIsFetchedAgain(t *testing.T) {
 	}
 }
 
+// Reviewer finding: a ready download the ledger does not know (one an
+// earlier Keepin made) is entered once it checks out, so it goes when a
+// newer release makes it stale.
+func TestReadyDownloadIsEnteredAndGoesWhenStale(t *testing.T) {
+	h, s, dir := newHost(t), newSigner(t), t.TempDir()
+	h.publish(t, s, 7, "0.5.0", []byte("Keepin 0.5.0"))
+	c := checker(t, h, s, dir)
+	c.Check(context.Background())
+	path, err := c.Download(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(filepath.Join(dir, "owned.json")) // as an earlier Keepin left it
+	again := checker(t, h, s, dir)
+	if p, err := again.Download(context.Background(), nil); err != nil || p != path || h.served != 1 {
+		t.Fatalf("ready download: %s %v, served %d", p, err, h.served)
+	}
+	h.publish(t, s, 8, "0.6.0", []byte("Keepin 0.6.0"))
+	again.Check(context.Background())
+	if _, err := os.Stat(path); err == nil {
+		t.Error("the stale download stayed")
+	}
+}
+
 // A failed check is tried again after an hour, not at every start, nor
 // only a day later.
 func TestFailedCheckRetriesWithinTheDay(t *testing.T) {

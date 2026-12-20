@@ -963,17 +963,19 @@ func (p *progressLines) Write(b []byte) (int, error) {
 // only once empty.
 func removeRunDir(dir string) {
 	// A process the run started may still hold a file a moment after it
-	// was ended: tried once more.
-	for try := 0; try < 2; try++ {
-		removeRunFiles(dir)
-		if _, err := os.Lstat(dir); err != nil {
-			return
-		}
-		time.Sleep(500 * time.Millisecond)
+	// was ended: tried once more a little later, without holding up the
+	// answer.
+	if removeRunFiles(dir) {
+		go func() {
+			time.Sleep(time.Second)
+			removeRunFiles(dir)
+		}()
 	}
 }
 
-func removeRunFiles(dir string) {
+// removeRunFiles removes the run's plain files and then its empty
+// folders; held reports a file that could not be removed.
+func removeRunFiles(dir string) (held bool) {
 	var dirs []string
 	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		switch {
@@ -981,7 +983,9 @@ func removeRunFiles(dir string) {
 		case d.IsDir():
 			dirs = append(dirs, p)
 		case d.Type().IsRegular():
-			_ = os.Remove(p)
+			if os.Remove(p) != nil {
+				held = true
+			}
 		}
 		return nil
 	})
@@ -989,4 +993,5 @@ func removeRunFiles(dir string) {
 	for _, d := range dirs {
 		_ = os.Remove(d)
 	}
+	return held
 }

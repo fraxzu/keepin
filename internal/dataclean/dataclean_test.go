@@ -191,3 +191,24 @@ func TestLedgerNeverFollowsAJunction(t *testing.T) {
 		t.Error("a file landed behind a junction")
 	}
 }
+
+// Reviewer finding: a file is never set aside through a junction at
+// staging\kept, which would take it out of the data folder.
+func TestSetAsideNeverThroughAJunction(t *testing.T) {
+	dir, elsewhere := t.TempDir(), t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "staging"), 0o755)
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", filepath.Join(dir, "staging", "kept"), elsewhere).CombinedOutput(); err != nil {
+		t.Skipf("no junction here: %v %s", err, out)
+	}
+	write(t, dir, "bin/x/catatan.txt", "pengguna")
+	l := owned.Open(dir, nil)
+	if _, err := l.SetAside("bin/x/catatan.txt"); err == nil {
+		t.Fatal("set aside through a junction")
+	}
+	if entries, _ := os.ReadDir(elsewhere); len(entries) != 0 {
+		t.Fatalf("a file landed behind the junction: %v", entries)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "bin", "x", "catatan.txt")); string(b) != "pengguna" {
+		t.Fatal("the file moved")
+	}
+}

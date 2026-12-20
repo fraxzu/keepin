@@ -237,10 +237,54 @@ func TestDamagedLedgerStartsAnew(t *testing.T) {
 	if read(dir, File+".damaged") != "{damaged" {
 		t.Fatal("the damaged ledger was not kept beside the new one")
 	}
-	if !Open(dir, nil).Owns("staging/new.part") && read(dir, "staging/new.part") == "" {
-		put(t, dir, "staging/new.part", "x")
+	put(t, dir, "staging/new.part", "x")
+	if !Open(dir, nil).Owns("staging/new.part") {
+		t.Fatal("the new ledger does not prove what was entered in it")
 	}
 	if read(dir, "staging/old.part") != "earlier" {
 		t.Fatal("a file was removed")
+	}
+}
+
+// Reviewer finding: two files of one name set aside within one clock
+// tick both stay whole (Rename on Windows replaces a file already there).
+func TestSetAsideNeverReplaces(t *testing.T) {
+	dir := t.TempDir()
+	l := Open(dir, nil)
+	tick := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	l.now = func() time.Time { return tick }
+	put(t, dir, "bin/a/LICENSE.txt", "satu")
+	put(t, dir, "bin/b/LICENSE.txt", "dua")
+	for _, rel := range []string{"bin/a/LICENSE.txt", "bin/b/LICENSE.txt"} {
+		if _, err := l.SetAside(rel); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := map[string]bool{}
+	entries, _ := os.ReadDir(filepath.Join(dir, "staging", "kept"))
+	for _, e := range entries {
+		got[read(dir, "staging/kept/"+e.Name())] = true
+	}
+	if !got["satu"] || !got["dua"] {
+		t.Fatalf("a file set aside was replaced: %v", got)
+	}
+}
+
+// Reviewer finding: an entry whose file never came (a stop between
+// Reserve and the write) expires at the next start, so a file someone
+// puts there later does not count as Keepin's for its recent time.
+func TestOpenEntryWithoutAFileExpires(t *testing.T) {
+	dir := t.TempDir()
+	if err := Open(dir, nil).Reserve("staging/klip.mp4"); err != nil {
+		t.Fatal(err)
+	}
+	l := Open(dir, nil)
+	put(t, dir, "staging/klip.mp4", "milik pengguna")
+	if l.Owns("staging/klip.mp4") {
+		t.Fatal("a file put later at an expired entry counts as Keepin's")
+	}
+	l.RemoveTree("staging")
+	if read(dir, "staging/klip.mp4") != "milik pengguna" {
+		t.Fatal("the user's file was removed")
 	}
 }

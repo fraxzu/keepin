@@ -363,6 +363,9 @@ func (c *Checker) Download(ctx context.Context, progress func(done, total int64)
 			err = VerifyArtifact(f, a)
 			f.Close()
 			if err == nil {
+				// Proven Keepin's from now on (one an earlier Keepin made,
+				// or made while the ledger was held), so it goes when stale.
+				_ = c.cfg.Owned.SealIf(c.rel(final), a.SHA256, a.Size)
 				return final, nil // already here and still whole
 			}
 		}
@@ -379,10 +382,12 @@ func (c *Checker) Download(ctx context.Context, progress func(done, total int64)
 	if _, err := os.Lstat(final); err == nil {
 		// Keepin's earlier copy (damaged) goes; a file it cannot prove is
 		// its own is moved whole into staging\kept, never removed.
-		if removed, _ := c.cfg.Owned.Remove(c.rel(final)); !removed {
-			if _, err := c.cfg.Owned.SetAside(c.rel(final)); err != nil {
-				return "", fmt.Errorf("%w: %s", owned.ErrForeign, name)
+		if c.cfg.Owned.Owns(c.rel(final)) {
+			if _, err := c.cfg.Owned.Remove(c.rel(final)); err != nil {
+				return "", fmt.Errorf("update: the earlier download %s is in use: %w", name, err)
 			}
+		} else if _, err := c.cfg.Owned.SetAside(c.rel(final)); err != nil {
+			return "", fmt.Errorf("%w: %s", owned.ErrForeign, name)
 		}
 	}
 	err := c.downloadTo(ctx, a, part, progress)

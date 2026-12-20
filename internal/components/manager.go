@@ -303,10 +303,12 @@ func (m *Manager) reserve(abs string) error {
 
 // setAsideUnproven moves a file at abs that Keepin cannot prove is its own
 // into staging\kept; a file it can prove, or none, stays.
-func (m *Manager) setAsideUnproven(abs string) {
+func (m *Manager) setAsideUnproven(abs string) error {
 	if _, err := os.Lstat(abs); err == nil && !m.own.Owns(m.rel(abs)) {
-		_, _ = m.own.SetAside(m.rel(abs))
+		_, err = m.own.SetAside(m.rel(abs))
+		return err
 	}
+	return nil
 }
 
 // rel is a path's ledger form, relative to the data folder.
@@ -1088,6 +1090,9 @@ func (m *Manager) install(ctx context.Context, rel Release, it *item) error {
 	}
 	if asideErr != nil {
 		restore()
+		if errors.Is(asideErr, owned.ErrLink) {
+			return apperr.Wrap(apperr.FolderDenied, asideErr, "a link or junction is in the component folder")
+		}
 		return apperr.Wrap(apperr.ToolIntegrity, asideErr, "the component is in use; try again when it is done")
 	}
 	if err := os.MkdirAll(final, 0o755); err != nil {
@@ -1100,9 +1105,18 @@ func (m *Manager) install(ctx context.Context, rel Release, it *item) error {
 		// A file there Keepin cannot prove is its own (changed, or left by
 		// a Keepin before the ledger) is not removed but kept whole in
 		// staging\kept, out of the way (RC2-01).
-		m.setAsideUnproven(target)
+		if err := m.setAsideUnproven(target); err != nil {
+			restore()
+			if errors.Is(err, owned.ErrLink) {
+				return apperr.Wrap(apperr.FolderDenied, err, "a link or junction is in the component folder")
+			}
+			return apperr.Wrap(apperr.FolderDenied, err, "a file Keepin did not make is in the component folder and could not be moved aside; close what uses it and try again")
+		}
 		if err := m.own.Rename(m.rel(filepath.Join(place, sub)), m.rel(target)); err != nil {
 			restore()
+			if errors.Is(err, owned.ErrLink) {
+				return apperr.Wrap(apperr.FolderDenied, err, "a link or junction is in the component folder")
+			}
 			if errors.Is(err, owned.ErrForeign) {
 				return apperr.Wrap(apperr.FolderDenied, err, "a file that is not Keepin's is in the component folder")
 			}

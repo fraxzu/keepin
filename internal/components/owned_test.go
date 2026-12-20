@@ -144,3 +144,28 @@ func TestHeldLedgerStillInstalls(t *testing.T) {
 		t.Errorf("the newer ledger was written over: %s", b)
 	}
 }
+
+// Reviewer finding: a proven record does not prove the partial bytes
+// beside it. Bytes Keepin cannot prove are not gone on from: they are
+// kept aside whole and the package is downloaded in full.
+func TestUnprovenPartialBytesAreNotUsed(t *testing.T) {
+	e, r, h, content := cutEnv(t, 0)
+	m := e.manager(t, r)
+	part := m.partPath(r)
+	os.MkdirAll(filepath.Dir(part), 0o755)
+	os.WriteFile(part, content[:1000], 0o644) // not entered in the ledger
+	m.savePartial(r, &partial{SchemaVersion: 1, Asset: r.Asset, URL: r.URL, Size: r.Size, SHA256: r.SHA256, ETag: `"v1"`, Stored: 1000})
+	e.dec.SetDecision(YtDlp, Granted, r.Publisher)
+	m = e.manager(t, r)
+	m.Install(YtDlp)
+	if s := settle(t, m, YtDlp); s.Phase != Ready {
+		t.Fatal(s, s.Err)
+	}
+	if h.sentBytes() != int64(len(content)) {
+		t.Errorf("went on from bytes Keepin cannot prove: %d of %d sent, ranges %q", h.sentBytes(), len(content), h.ranges)
+	}
+	kept, _ := filepath.Glob(filepath.Join(e.dir, "staging", "kept", "*"+filepath.Base(part)))
+	if len(kept) != 1 {
+		t.Fatalf("the unproven bytes were not kept aside: %v", kept)
+	}
+}

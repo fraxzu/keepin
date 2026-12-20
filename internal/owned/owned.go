@@ -14,6 +14,7 @@
 package owned
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -36,6 +37,9 @@ const File = "owned.json"
 // ErrForeign marks a path where a file not entered in the ledger is in the
 // way: it is not Keepin's, so it is neither used nor replaced.
 var ErrForeign = errors.New("owned: a file that is not Keepin's is in the way")
+
+// ErrLink is a link or junction on the way, which Keepin never follows.
+var ErrLink = errors.New("owned: a link or junction")
 
 // Entry is what the ledger knows of one file.
 type Entry struct {
@@ -70,6 +74,8 @@ type Ledger struct {
 	// session are the paths entered since Open.
 	session map[string]bool
 	now     func() time.Time
+	// aside makes SetAside's choice of a free name and its move one step.
+	aside sync.Mutex
 }
 
 // Open reads the ledger of dir. A damaged ledger is kept beside it as
@@ -84,9 +90,17 @@ func Open(dir string, replace func(src, dst string) error) *Ledger {
 	switch err := l.file.Load(&b); {
 	case err == nil:
 		for k, e := range b.Files {
-			if rel, ok := clean(k); ok {
-				l.recs[rel] = e
+			rel, ok := clean(k)
+			if !ok {
+				continue
 			}
+			// An open entry whose file never came (a stop between Reserve
+			// and the write) expires: a file put there later by someone
+			// else must not count as Keepin's for its recent time.
+			if _, serr := os.Lstat(l.abs(rel)); e.Open && errors.Is(serr, fs.ErrNotExist) {
+				continue
+			}
+			l.recs[rel] = e
 		}
 	case errors.Is(err, fsutil.ErrDamagedFile):
 		// A new ledger; the first save keeps the damaged one beside it.
@@ -179,9 +193,32 @@ func (l *Ledger) SetAside(rel string) (string, error) {
 	if !st.Mode().IsRegular() {
 		return "", fmt.Errorf("%w: %s is not a plain file", ErrForeign, rel)
 	}
-	to := "staging/kept/" + fmt.Sprintf("%d", l.now().UnixNano()) + "-" + filepath.Base(l.abs(rel))
-	if err := os.MkdirAll(filepath.Dir(l.abs(to)), 0o755); err != nil {
+	// A free name, reached without a link or junction: Rename on Windows
+	// would replace a file already there, and a junction would take the
+	// file out of the data folder.
+	l.aside.Lock()
+	defer l.aside.Unlock()
+	const kept = "staging/kept/x"
+	if l.throughLink(kept) {
+		return "", fmt.Errorf("%w: staging/kept", ErrLink)
+	}
+	if err := os.MkdirAll(filepath.Dir(l.abs(kept)), 0o755); err != nil {
 		return "", err
+	}
+	if l.throughLink(kept) {
+		return "", fmt.Errorf("%w: staging/kept", ErrLink)
+	}
+	var to string
+	for try := 0; ; try++ {
+		if try == 8 {
+			return "", fmt.Errorf("owned: no free name in staging/kept for %s", rel)
+		}
+		var r [4]byte
+		_, _ = rand.Read(r[:])
+		to = fmt.Sprintf("staging/kept/%d-%s-%s", l.now().UnixNano(), hex.EncodeToString(r[:]), filepath.Base(l.abs(rel)))
+		if _, err := os.Lstat(l.abs(to)); errors.Is(err, fs.ErrNotExist) {
+			break
+		}
 	}
 	if err := os.Rename(l.abs(rel), l.abs(to)); err != nil {
 		return "", err
@@ -321,7 +358,7 @@ func (l *Ledger) Rename(from, to string) error {
 		return fmt.Errorf("owned: rename outside the data folder")
 	}
 	if l.throughLink(from) || l.throughLink(to) {
-		return fmt.Errorf("owned: a link or junction on the way: %s or %s", from, to)
+		return fmt.Errorf("%w on the way: %s or %s", ErrLink, from, to)
 	}
 	if _, err := os.Lstat(l.abs(to)); err == nil {
 		return fmt.Errorf("%w: %s", ErrForeign, to)
