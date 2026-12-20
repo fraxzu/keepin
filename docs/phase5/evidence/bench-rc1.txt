@@ -1,0 +1,29 @@
+RC 0.5.0-rc.1, commit 298f922, Keepin.exe sha256 caf37bc8...
+first launch from a new folder (set-up screen): private WS p50 80.23 MB, p95 80.23 MB, max 80.23 MB (decimal)
+first-launch onboarding interactive_ms=
+start 1: 517 ms
+start 2: 411 ms
+start 3: 517 ms
+start 4: 463 ms
+start 5: 436 ms
+start 6: 479 ms
+start 7: 458 ms
+start 8: 474 ms
+start 9: 427 ms
+start 10: 437 ms
+start 11: 476 ms
+start 12: 423 ms
+start 13: 452 ms
+start 14: 454 ms
+start 15: 487 ms
+start 16: 494 ms
+start 17: 434 ms
+start 18: 319 ms
+start 19: 484 ms
+start 20: 539 ms
+startup n=20 median=458 p95=517 max=539 ms; system load before each: median=48% max=77%
+idle run=1 wsPrivate_p95=58.76 MB (decimal) cpu_pct=0.0112 system_load_at_start=40%
+idle run=2 wsPrivate_p95=58.96 MB (decimal) cpu_pct=0.0000 system_load_at_start=47%
+idle run=3 wsPrivate_p95=58.95 MB (decimal) cpu_pct=0.0057 system_load_at_start=28%
+idle run=4 wsPrivate_p95=59.17 MB (decimal) cpu_pct=0.0000 system_load_at_start=3%
+set-up path (new profile, until Pasang & Lanjutkan is enabled): n=10 median=287 p95=439 max=439 ms

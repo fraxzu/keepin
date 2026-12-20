@@ -1,0 +1,6 @@
+old-68042fa run 1: wsPrivate p95 92.72 MB (load at start 26%)
+rc1-298f922 run 1: wsPrivate p95 59.32 MB (load at start 32%)
+old-68042fa run 2: wsPrivate p95 58.90 MB (load at start 28%)
+rc1-298f922 run 2: wsPrivate p95 59.15 MB (load at start 56%)
+old-68042fa run 3: wsPrivate p95 58.99 MB (load at start 28%)
+rc1-298f922 run 3: wsPrivate p95 58.66 MB (load at start 15%)

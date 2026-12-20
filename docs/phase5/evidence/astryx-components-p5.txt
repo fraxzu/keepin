@@ -1,0 +1,91 @@
+package: @astryxdesign/core
+
+# Banner
+
+Banner shows a persistent message at the top of a page or section. Use for form errors, system updates, maintenance notices, or success confirmations.
+
+**Import:** `import { Banner } from '@astryxdesign/core/Banner';`
+
+## Usage
+
+```tsx
+<Banner status="..." title={...} />
+```
+
+## Props
+
+- `status`: `'info' | 'warning' | 'error' | 'success'` **(required)** - controls icon+color
+- `title`: `ReactNode` **(required)** - title text/ReactNode in header
+- `description`: `ReactNode` - text below title in header
+- `icon`: `ReactNode` - override default status icon
+- `isDismissable`: `boolean` = `false` - user can dismiss banner
+- `onDismiss`: `() => void` - dismiss callback; banner self-hides regardless
+- `dismissLabel`: `string` - a11y name + visible tooltip for dismiss when set.
+- `endContent`: `ReactNode` - end-aligned action in header, typically button/link; wraps to its own row when the header is too narrow
+- `container`: `'card' | 'section'` = `'card'` - card=border-radius; section=full-width no radius for page-level
+- `elevation`: `'none' | 'low' | 'med' | 'high'` = `'none'` - resting shadow depth: none|low|med|high; raise for a floating banner
+- `children`: `ReactNode` - content in card-bg area below colored header; behind a toggle unless collapsible={false}
+- `collapsible`: `boolean | {defaultIsOpen?: boolean; isOpen?: boolean; onOpenChange?: (isOpen: boolean) => void}` = `true` - children behind a header toggle; default true=collapsed.
+- `xstyle`: `StyleXStyles` - StyleX layout customization via stylex.create()
+
+Each prop's whole description: `npx @astryxdesign/cli@0.7.27 component Banner --lang dense --props`
+
+Full output, with anatomy, best practices, examples and theming (classes, data attributes, CSS variables): `npx @astryxdesign/cli@0.7.27 component Banner --lang dense --detail full`
+
+-----
+package: @astryxdesign/core
+
+# ProgressBar
+
+A horizontal bar showing the completion progress of a task. Use it for operations where the duration is known, or as an animated indicator when progress can't be calculated. Supports semantic color variants, value labels, and custom formatting.
+
+**Import:** `import { ProgressBar } from '@astryxdesign/core/ProgressBar';`
+
+## Usage
+
+```tsx
+<ProgressBar label="..." />
+```
+
+## Props
+
+- `label`: `string` **(required)** - accessible label
+- `value`: `number` = `0` - Current value (ignored when indeterminate).
+- `max`: `number` = `100` - Maximum value.
+- `isLabelHidden`: `boolean` = `false` - Visually hide label (remains accessible).
+- `hasValueLabel`: `boolean` = `false` - Show formatted value text (ignored when indeterminate).
+- `formatValueLabel`: `(value: number, max: number) => string` - Custom value label formatter; defaults to percentage string.
+- `variant`: `'accent' | 'success' | 'warning' | 'error' | 'neutral'` = `'accent'` - Semantic color variant; a theme-added variant paints the accent fill until styled.
+- `isIndeterminate`: `boolean` = `false` - Animated loading indicator for unknown progress.
+- `marks`: `ReadonlyArray<{value: number; label: string}>` - Fixed target marks ({value, label}) drawn on the track in the 0..max scale; stay visible past the fill.
+- `isDisabled`: `boolean` = `false` - Visually disabled: grays out fill and text.
+- `xstyle`: `StyleXStyles` - StyleX styles for layout customization.
+
+Each prop's whole description: `npx @astryxdesign/cli@0.7.27 component ProgressBar --lang dense --props`
+
+Full output, with anatomy, best practices, examples and theming (classes, data attributes, CSS variables): `npx @astryxdesign/cli@0.7.27 component ProgressBar --lang dense --detail full`
+
+-----
+package: @astryxdesign/core
+
+# Badge
+
+Badge is for status (Active, Failed) and category tags (Engineering, Design). It is NOT for metadata like dates, durations, counts, or descriptions; use description text (Text type="supporting") for those.
+
+**Import:** `import { Badge } from '@astryxdesign/core/Badge';`
+
+## Usage
+
+```tsx
+<Badge label={...} />
+```
+
+## Props
+
+- `variant`: `'neutral' | 'info' | 'success' | 'warning' | 'error' | 'blue' | 'cyan' | 'green' | 'orange' | 'pink' | 'purple' | 'red' | 'teal' | 'yellow'` = `'neutral'` - visual style variant; status repeated per item → StatusDot + Text (neutral dot for done states like Resolved); solid semantic Badge only for the rare item needing attention
+- `label`: `ReactNode` **(required)** - badge text content; over-wide labels clip with an ellipsis, full text in title
+- `icon`: `ReactNode` - optional leading icon
+
+Full output, with anatomy, best practices, examples and theming (classes, data attributes, CSS variables): `npx @astryxdesign/cli@0.7.27 component Badge --lang dense --detail full`
+
+-----
