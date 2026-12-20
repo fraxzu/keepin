@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // WriteAtomic writes data to path in one step (PRD 10.2): to a temporary
@@ -67,8 +68,20 @@ func WriteAtomic(path string, data []byte, replace func(src, dst string) error) 
 	if replace == nil {
 		replace = os.Rename
 	}
-	return replace(tmpPath, path)
+	// A scanner, indexer or backup may hold the file a moment: the move is
+	// tried again a few times before the write fails (the copy stays until
+	// then, so trying again is safe).
+	for try := 0; ; try++ {
+		err = replace(tmpPath, path)
+		if err == nil || try == len(replaceWaits) {
+			return err
+		}
+		time.Sleep(replaceWaits[try])
+	}
 }
+
+// replaceWaits are the pauses before each further try of a move.
+var replaceWaits = []time.Duration{50 * time.Millisecond, 100 * time.Millisecond, 200 * time.Millisecond}
 
 const tempExt = ".tmp"
 

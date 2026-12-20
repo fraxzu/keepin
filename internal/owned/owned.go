@@ -170,21 +170,22 @@ func (l *Ledger) Reserve(rel string) error {
 		return fmt.Errorf("owned: %q is outside the data folder", rel)
 	}
 	var cur Entry
-	if st, err := os.Lstat(l.abs(rel)); err == nil {
-		if !l.Owns(rel) {
-			return fmt.Errorf("%w: %s", ErrForeign, rel)
-		}
-		// Open since an earlier run and proven now: its current content
-		// proves it from here on, whatever this run writes next
-		// (independent review of RC3-01).
+	if _, err := os.Lstat(l.abs(rel)); err == nil {
 		l.mu.Lock()
 		e, known := l.recs[rel]
-		earlier := known && e.Open && !l.opened[rel]
+		earlier := known && e.Open && !l.opened[rel] && !(l.held && !l.session[rel])
 		l.mu.Unlock()
-		if earlier && st.Mode().IsRegular() {
-			if sum, n, herr := hashFile(l.abs(rel)); herr == nil {
-				cur = Entry{Size: n, SHA256: sum}
+		if earlier {
+			// Open since an earlier run: proven by its content in one
+			// read, and that content proves it from here on, whatever
+			// this run writes next (independent review of RC3-01).
+			proven, n, sum := l.readProof(rel, e)
+			if !proven {
+				return fmt.Errorf("%w: %s", ErrForeign, rel)
 			}
+			cur = Entry{Size: n, SHA256: sum}
+		} else if !l.Owns(rel) {
+			return fmt.Errorf("%w: %s", ErrForeign, rel)
 		}
 	}
 	l.mu.Lock()
@@ -266,6 +267,45 @@ func (l *Ledger) Prove(rel string, f io.ReaderAt, from int64) (*Proof, error) {
 		p.n = n
 	}
 	return p, p.Confirm()
+}
+
+// confirmFirst and confirmEvery are when a Writer records the bytes synced:
+// once early, so a stop leaves little that nothing proves, then every few
+// MB.
+var confirmFirst, confirmEvery int64 = 256 << 10, 4 << 20
+
+// Writer writes to f, adds what it writes to the proof, and syncs and
+// confirms it once early and then every few MB.
+type Writer struct {
+	f         *os.File
+	p         *Proof
+	pending   int64
+	confirmed bool
+}
+
+// Writer writes to f, the file p proves, from where the proof stands.
+func (p *Proof) Writer(f *os.File) *Writer { return &Writer{f: f, p: p} }
+
+func (w *Writer) Write(b []byte) (int, error) {
+	n, err := w.f.Write(b)
+	w.p.Write(b[:n])
+	every := confirmEvery
+	if !w.confirmed {
+		every = confirmFirst
+	}
+	if w.pending += int64(n); err == nil && w.pending >= every {
+		err = w.Confirm()
+	}
+	return n, err
+}
+
+// Confirm syncs the file and records the bytes written so far.
+func (w *Writer) Confirm() error {
+	if err := w.f.Sync(); err != nil {
+		return err
+	}
+	w.pending, w.confirmed = 0, true
+	return w.p.Confirm()
 }
 
 // Write adds bytes just written to the file, after the ones before.
@@ -439,6 +479,42 @@ func (l *Ledger) Owns(rel string) bool {
 		return same(e.PrevSize, e.PrevSHA256) || l.begins(rel, st.Size(), e.PartSize, e.PartSHA256)
 	}
 	return same(e.Size, e.SHA256)
+}
+
+// readProof reads the file of the open entry e once: whether its content
+// proves it (the content it replaces, or the bytes Keepin confirmed), and
+// its size and SHA-256.
+func (l *Ledger) readProof(rel string, e Entry) (proven bool, size int64, sum string) {
+	if l.throughLink(rel) {
+		return false, 0, ""
+	}
+	st, err := os.Lstat(l.abs(rel))
+	if err != nil || !st.Mode().IsRegular() {
+		return false, 0, ""
+	}
+	f, err := os.Open(l.abs(rel))
+	if err != nil {
+		return false, 0, ""
+	}
+	defer f.Close()
+	h := sha256.New()
+	part := ""
+	if e.PartSize > 0 && e.PartSHA256 != "" {
+		n, _ := io.CopyN(h, f, e.PartSize)
+		size = n
+		if n == e.PartSize {
+			part = hex.EncodeToString(h.Sum(nil))
+		}
+	}
+	n, err := io.Copy(h, f)
+	if err != nil {
+		return false, 0, ""
+	}
+	size += n
+	sum = hex.EncodeToString(h.Sum(nil))
+	proven = (part != "" && part == e.PartSHA256) ||
+		(e.PrevSHA256 != "" && size == e.PrevSize && sum == e.PrevSHA256)
+	return proven, size, sum
 }
 
 // begins reports whether the file rel, of size have, begins with size bytes

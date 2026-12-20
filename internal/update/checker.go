@@ -477,11 +477,11 @@ func (c *Checker) downloadTo(ctx context.Context, a Artifact, part string, progr
 	if progress != nil {
 		body = &counting{r: body, total: a.Size, fn: progress}
 	}
-	w := &confirming{f: f, proof: proof}
+	w := proof.Writer(f)
 	if _, err := io.Copy(w, body); err != nil {
 		return err
 	}
-	if err := w.confirm(); err != nil {
+	if err := w.Confirm(); err != nil {
 		return err
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
@@ -503,40 +503,6 @@ func (c *Checker) saveLocked(next State) error {
 	}
 	c.st = next
 	return nil
-}
-
-// confirming writes to f and records in the ledger, every few megabytes
-// and at the end, the bytes synced so far.
-type confirming struct {
-	f         *os.File
-	proof     *owned.Proof
-	pending   int64
-	confirmed bool
-}
-
-// confirmFirst and confirmEvery are when confirming records the bytes: once
-// early, so a stop leaves little that nothing proves, then every few MB.
-var confirmFirst, confirmEvery int64 = 256 << 10, 4 << 20
-
-func (w *confirming) Write(p []byte) (int, error) {
-	n, err := w.f.Write(p)
-	w.proof.Write(p[:n])
-	every := confirmEvery
-	if !w.confirmed {
-		every = confirmFirst
-	}
-	if w.pending += int64(n); err == nil && w.pending >= every {
-		err = w.confirm()
-	}
-	return n, err
-}
-
-func (w *confirming) confirm() error {
-	if err := w.f.Sync(); err != nil {
-		return err
-	}
-	w.pending, w.confirmed = 0, true
-	return w.proof.Confirm()
 }
 
 // counting reports the bytes read through it.

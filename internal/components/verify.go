@@ -17,6 +17,7 @@ import (
 	"github.com/ProtonMail/go-crypto/openpgp"
 
 	"keepin.my.id/desktop/internal/apperr"
+	"keepin.my.id/desktop/internal/owned"
 )
 
 // officialHash finds asset's SHA-256 in a release's checksum list. "gnu"
@@ -105,10 +106,12 @@ func hashFile(p string) (string, int64, error) {
 // link, a name listed twice, or a listed file that is missing or not a
 // regular file fails the whole extraction.
 // reserve, when set, enters each file in the ledger before it is created;
-// seal, when set, records each one's SHA-256 and size once it is synced,
-// so a stop during the extraction leaves the files written so far proven
-// (independent review of RC3-01).
-func extract(archive string, files []File, dir string, limit int64, reserve func(path string) error, seal func(path, sum string, n int64) error) error {
+// prove, when set, starts the proof of each file as it is written, so its
+// bytes are confirmed as they are synced; seal, when set, records each
+// one's SHA-256 and size once it is whole. A stop during the extraction
+// leaves every byte written so far proven (independent reviews of RC3-01).
+func extract(archive string, files []File, dir string, limit int64, reserve func(path string) error,
+	prove func(path string, f *os.File) (*owned.Proof, error), seal func(path, sum string, n int64) error) error {
 	zr, err := zip.OpenReader(archive)
 	if err != nil {
 		return apperr.Wrap(apperr.ToolIntegrity, err, "opening the archive")
@@ -144,7 +147,7 @@ func extract(archive string, files []File, dir string, limit int64, reserve func
 				return apperr.Wrap(apperr.FolderDenied, err, "staging %s", to)
 			}
 		}
-		sum, n, err := copyEntry(zf, dst, limit)
+		sum, n, err := copyEntry(zf, dst, limit, prove)
 		if err != nil {
 			return err
 		}
@@ -164,7 +167,7 @@ func extract(archive string, files []File, dir string, limit int64, reserve func
 
 // copyEntry writes one entry to dst, a new file, synced; it returns the
 // SHA-256 and size of what it wrote.
-func copyEntry(zf *zip.File, dst string, limit int64) (string, int64, error) {
+func copyEntry(zf *zip.File, dst string, limit int64, prove func(path string, f *os.File) (*owned.Proof, error)) (string, int64, error) {
 	r, err := zf.Open()
 	if err != nil {
 		return "", 0, apperr.Wrap(apperr.ToolIntegrity, err, "reading %s", zf.Name)
@@ -177,10 +180,25 @@ func copyEntry(zf *zip.File, dst string, limit int64) (string, int64, error) {
 	if err != nil {
 		return "", 0, apperr.Wrap(apperr.FolderDenied, err, "writing the component")
 	}
+	var out io.Writer = w
+	var pw *owned.Writer
+	if prove != nil {
+		proof, err := prove(dst, w)
+		if err != nil {
+			w.Close()
+			return "", 0, apperr.Wrap(apperr.StateWriteFailed, err, "recording %s", zf.Name)
+		}
+		pw = proof.Writer(w)
+		out = pw
+	}
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(w, h), io.LimitReader(r, limit+1))
+	n, err := io.Copy(io.MultiWriter(out, h), io.LimitReader(r, limit+1))
 	if err == nil {
-		err = w.Sync()
+		if pw != nil {
+			err = pw.Confirm()
+		} else {
+			err = w.Sync()
+		}
 	}
 	if cerr := w.Close(); err == nil {
 		err = cerr

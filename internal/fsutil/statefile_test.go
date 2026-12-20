@@ -189,3 +189,32 @@ func TestALinkIsNeverACopy(t *testing.T) {
 		t.Error("the file behind the link was touched")
 	}
 }
+
+// A file held a moment by another program (a scanner) does not fail the
+// save: the move is tried again; one held for good fails it, and the old
+// file stays.
+func TestAMomentarilyHeldFileIsStillSaved(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "owned.json")
+	held := 2
+	replace := func(src, dst string) error {
+		if held > 0 {
+			held--
+			return errors.New("the process cannot access the file because it is being used by another process")
+		}
+		return os.Rename(src, dst)
+	}
+	if err := WriteAtomic(p, []byte("new"), replace); err != nil {
+		t.Fatalf("held twice: %v", err)
+	}
+	held = 100
+	if err := WriteAtomic(p, []byte("lost"), replace); err == nil {
+		t.Fatal("a file held for good was written")
+	}
+	if b, _ := os.ReadFile(p); string(b) != "new" {
+		t.Fatalf("content %q", b)
+	}
+	left, _ := os.ReadDir(filepath.Dir(p))
+	if len(left) != 1 {
+		t.Errorf("a copy stayed after the failed save: %d files", len(left))
+	}
+}

@@ -984,21 +984,29 @@ func (m *Manager) install(ctx context.Context, rel Release, it *item) error {
 	}
 	m.setPhase(rel.Name, it, Checking)
 
-	// 3. Only the listed files, into a new folder.
+	// 3. Only the listed files, into a new folder. What is recorded and
+	// run is what was written: a file changed since is refused.
 	place := filepath.Join(stage, "files")
+	written := map[string]string{}
 	if rel.Archive == "zip" {
 		var limit int64 = 1 << 30
-		seal := func(p, sum string, n int64) error { return m.own.SealAs(m.rel(p), sum, n) }
-		if err := extract(pkg, rel.Files, place, limit, m.reserve, seal); err != nil {
+		prove := func(p string, f *os.File) (*owned.Proof, error) { return m.own.Prove(m.rel(p), f, 0) }
+		seal := func(p, sum string, n int64) error {
+			written[p] = sum
+			return m.own.SealAs(m.rel(p), sum, n)
+		}
+		if err := extract(pkg, rel.Files, place, limit, m.reserve, prove, seal); err != nil {
 			return err
 		}
 	} else {
 		if err := os.MkdirAll(place, 0o755); err != nil {
 			return apperr.Wrap(apperr.FolderDenied, err, "creating the component folder")
 		}
-		if err := m.own.Rename(m.rel(pkg), m.rel(filepath.Join(place, filepath.FromSlash(rel.Files[0].To)))); err != nil {
+		dst := filepath.Join(place, filepath.FromSlash(rel.Files[0].To))
+		if err := m.own.Rename(m.rel(pkg), m.rel(dst)); err != nil {
 			return apperr.Wrap(apperr.FolderDenied, err, "placing the component")
 		}
+		written[dst] = rel.SHA256 // the package, verified above
 	}
 	inst := &Installed{Version: rel.Version, Publisher: rel.Publisher, Asset: rel.Asset,
 		Dir: versionDir(rel.Name, rel.Version), Files: map[string]string{}, At: m.cfg.Now().UTC()}
@@ -1007,6 +1015,9 @@ func (m *Manager) install(ctx context.Context, rel Release, it *item) error {
 		h, n, err := hashFile(p)
 		if err != nil {
 			return apperr.Wrap(apperr.ToolIntegrity, err, "reading %s", f.To)
+		}
+		if h != written[p] {
+			return apperr.New(apperr.ToolIntegrity, "%s changed after it was written", f.To)
 		}
 		inst.Files[f.To], inst.Size = h, inst.Size+n
 		if err := m.own.SealAs(m.rel(p), h, n); err != nil {

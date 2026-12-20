@@ -378,25 +378,77 @@ func TestReplacedPartialIsNeitherResumedNorTrimmed(t *testing.T) {
 	}
 }
 
-// Independent review of RC3-01: each file extracted from an archive is
-// sealed once it is synced, so a stop during the extraction leaves the
-// files written so far proven: the next start removes them.
+// Independent reviews of RC3-01: each file extracted from an archive is
+// proven as it is written (its bytes confirmed as they are synced) and
+// sealed once whole, so a stop during the extraction leaves the files
+// written so far proven: the next start removes them.
 func TestExtractedFilesAreProvenAtOnce(t *testing.T) {
-	dir := t.TempDir()
-	archive := filepath.Join(dir, "pkg.zip")
-	os.WriteFile(archive, zipOf(t, map[string]string{"bin/a.exe": "satu", "bin/b.dll": "dua"}), 0o644)
-	l := owned.Open(dir, nil)
-	place := filepath.Join(dir, "staging", "ffmpeg-ab12", "files")
-	reserve := func(p string) error { r, _ := l.Rel(p); return l.Reserve(r) }
-	seal := func(p, sum string, n int64) error { r, _ := l.Rel(p); return l.SealAs(r, sum, n) }
-	files := []File{{From: "bin/a.exe", To: "a.exe"}, {From: "bin/b.dll", To: "b.dll"}}
-	if err := extract(archive, files, place, 1<<20, reserve, seal); err != nil {
-		t.Fatal(err)
+	big := strings.Repeat("dll bytes ", 40000) // 400 kB: confirmed early, mid-file
+	for _, tc := range []struct {
+		name  string
+		prove bool
+		seal  bool
+	}{{"proven while written, stopped before the seal", true, false}, {"sealed once whole", false, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			archive := filepath.Join(dir, "pkg.zip")
+			os.WriteFile(archive, zipOf(t, map[string]string{"bin/a.exe": "satu", "bin/b.dll": big}), 0o644)
+			l := owned.Open(dir, nil)
+			place := filepath.Join(dir, "staging", "ffmpeg-ab12", "files")
+			reserve := func(p string) error { r, _ := l.Rel(p); return l.Reserve(r) }
+			var prove func(string, *os.File) (*owned.Proof, error)
+			var seal func(string, string, int64) error
+			if tc.prove {
+				prove = func(p string, f *os.File) (*owned.Proof, error) { r, _ := l.Rel(p); return l.Prove(r, f, 0) }
+			}
+			if tc.seal {
+				seal = func(p, sum string, n int64) error { r, _ := l.Rel(p); return l.SealAs(r, sum, n) }
+			}
+			files := []File{{From: "bin/a.exe", To: "a.exe"}, {From: "bin/b.dll", To: "b.dll"}}
+			if err := extract(archive, files, place, 1<<20, reserve, prove, seal); err != nil {
+				t.Fatal(err)
+			}
+			// Stopped here: the next run proves them, and they go.
+			owned.Open(dir, nil).RemoveTree("staging/ffmpeg-ab12")
+			if _, err := os.Stat(filepath.Join(dir, "staging", "ffmpeg-ab12")); err == nil {
+				t.Error("Keepin's extracted files stayed after a stop")
+			}
+		})
 	}
-	// Stopped here, before the install went on: the next run proves them.
-	l2 := owned.Open(dir, nil)
-	l2.RemoveTree("staging/ffmpeg-ab12")
-	if _, err := os.Stat(filepath.Join(dir, "staging", "ffmpeg-ab12")); err == nil {
-		t.Error("Keepin's extracted files stayed after a stop")
+}
+
+// Independent review of RC3-01: a component download confirms its bytes
+// early, so a stop soon after it began (here: while the transfer hangs)
+// leaves them proven rather than in staging for good.
+func TestDownloadConfirmsEarly(t *testing.T) {
+	e := newEnv(t)
+	content := []byte("1" + strings.Repeat(" tool body", 60000)) // 600 kB
+	r := e.pub.exeRelease("1", content)
+	h := &rangeHost{etag: `"v1"`}
+	h.answer = func(w http.ResponseWriter, req *http.Request) bool {
+		w.Header().Set("ETag", `"v1"`)
+		w.Header().Set("Content-Length", fmt.Sprint(len(content)))
+		w.Write(content[:300<<10])
+		w.(http.Flusher).Flush()
+		<-req.Context().Done()
+		return true
+	}
+	e.pub.serve = h.serve(content, "/v1/tool.exe")
+	m := e.manager(t, r)
+	m.Install(YtDlp)
+	// Once the transfer hangs nothing more is written: the ledger is read
+	// then (reading it while Keepin replaces it would make that fail).
+	part := filepath.Join(e.dir, "staging", "yt-dlp-1.part")
+	for d := time.Now().Add(5 * time.Second); time.Now().Before(d); time.Sleep(50 * time.Millisecond) {
+		if st, err := os.Stat(part); err == nil && st.Size() >= 300<<10 {
+			break
+		}
+	}
+	time.Sleep(500 * time.Millisecond)
+	proven := owned.Open(e.dir, nil).Owns("staging/yt-dlp-1.part")
+	m.Cancel(YtDlp)
+	settle(t, m, YtDlp)
+	if !proven {
+		t.Error("300 kB into a download, its bytes are not proven for the next run")
 	}
 }

@@ -27,6 +27,7 @@ type host struct {
 	manifest []byte
 	app      []byte
 	served   int
+	stall    int // bytes of the app served before the answer stalls; 0 none
 }
 
 func newHost(t *testing.T) *host {
@@ -39,6 +40,18 @@ func newHost(t *testing.T) *host {
 			w.Write(h.manifest)
 		case "/Keepin.exe":
 			h.served++
+			if h.stall > 0 {
+				// Part of the body, then nothing until the client goes:
+				// a transfer that a stop cuts.
+				part, total := h.app[:h.stall], len(h.app)
+				h.mu.Unlock()
+				w.Header().Set("Content-Length", fmt.Sprint(total))
+				w.Write(part)
+				w.(http.Flusher).Flush()
+				<-r.Context().Done()
+				h.mu.Lock()
+				return
+			}
 			w.Write(h.app)
 		case "/plain":
 			http.Redirect(w, r, "http://example.invalid/manifest.json", http.StatusFound)
@@ -467,6 +480,7 @@ func TestCutDownloadGoesOnlyWhileItIsKeepins(t *testing.T) {
 func TestHardStopDuringADownloadLeavesItProven(t *testing.T) {
 	h, s, dir := newHost(t), newSigner(t), t.TempDir()
 	h.publish(t, s, 7, "0.5.0", []byte(strings.Repeat("Keepin 0.5.0 ", 80000)))
+	h.stall = 600 << 10
 	c := checker(t, h, s, dir)
 	if _, err := c.Check(context.Background()); err != nil {
 		t.Fatal(err)
@@ -478,7 +492,7 @@ func TestHardStopDuringADownloadLeavesItProven(t *testing.T) {
 	// downloadTo itself leaves the part, as a kill does; Download would
 	// remove it in this run.
 	err := c.downloadTo(ctx, a, part, func(done, total int64) {
-		if done > 600<<10 {
+		if done >= 600<<10 {
 			cancel()
 		}
 	})

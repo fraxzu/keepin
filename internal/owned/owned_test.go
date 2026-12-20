@@ -467,3 +467,52 @@ func TestTwoStopsWhileRewriting(t *testing.T) {
 		t.Fatal("Keepin's content after two stops is not proven")
 	}
 }
+
+// A Writer confirms early (and then every few MB): a stop soon after a
+// download began leaves its bytes proven, and Rename carries the mark of
+// a file opened in this run only once the file has moved (independent
+// reviews of RC3-01).
+func TestWriterConfirmsEarly(t *testing.T) {
+	const rel = "staging/deno-2.9.9.part"
+	dir := t.TempDir()
+	l := Open(dir, nil)
+	if err := l.Reserve(rel); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, filepath.FromSlash(rel))
+	os.MkdirAll(filepath.Dir(p), 0o755)
+	f, _ := os.Create(p)
+	pr, err := l.Prove(rel, f, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := pr.Writer(f)
+	chunk := make([]byte, 64<<10)
+	for i := 0; i < 5; i++ { // 320 kB, never confirmed by the caller
+		if _, err := w.Write(chunk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.Close()
+	if !Open(dir, nil).Owns(rel) {
+		t.Fatal("a download stopped after 320 kB is not proven")
+	}
+
+	// Rename: a move that fails marks nothing; one that succeeds moves
+	// the mark.
+	if err := l.Reserve("staging/none.part"); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Rename("staging/none.part", "staging/moved.part"); err == nil {
+		t.Fatal("a missing file was moved")
+	}
+	if l.opened["staging/moved.part"] {
+		t.Error("a failed move marked its target opened")
+	}
+	if err := l.Rename(rel, "bin/deno/2.9.9/deno.part"); err != nil {
+		t.Fatal(err)
+	}
+	if l.opened[rel] || !l.opened["bin/deno/2.9.9/deno.part"] {
+		t.Error("the opened mark did not move with the file")
+	}
+}
