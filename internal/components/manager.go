@@ -988,8 +988,8 @@ func (m *Manager) install(ctx context.Context, rel Release, it *item) error {
 	place := filepath.Join(stage, "files")
 	if rel.Archive == "zip" {
 		var limit int64 = 1 << 30
-		reserve := m.reserve
-		if err := extract(pkg, rel.Files, place, limit, reserve); err != nil {
+		seal := func(p, sum string, n int64) error { return m.own.SealAs(m.rel(p), sum, n) }
+		if err := extract(pkg, rel.Files, place, limit, m.reserve, seal); err != nil {
 			return err
 		}
 	} else {
@@ -1488,7 +1488,9 @@ func (m *Manager) downloadFrom(ctx context.Context, rel Release, it *item, pt *p
 			proof.Write(buf[:n])
 			done += int64(n)
 			m.progress(rel.Name, it, done)
-			if done-mark >= 4<<20 {
+			// Confirmed early once, then every 4 MB: a stop leaves little
+			// that nothing proves (independent review of RC3-01).
+			if done-mark >= 4<<20 || (mark == start && done-start >= 256<<10) {
 				if err := confirm(done); err != nil {
 					return err
 				}

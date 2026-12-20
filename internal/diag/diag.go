@@ -168,6 +168,12 @@ func (l *Log) pruneLocked() {
 	if !l.pruned.IsZero() && now.Sub(l.pruned) < time.Hour {
 		return
 	}
+	if l.pruned.IsZero() {
+		// Copies a rewrite left at a stop go when their content proves
+		// them; a file merely named alike stays (Codex review RC3-02).
+		fsutil.RemoveOwnTemps(l.Dir, current)
+		fsutil.RemoveOwnTemps(l.Dir, previous)
+	}
 	l.pruned = now
 	cutoff := now.Add(-MaxAge)
 	for _, name := range []string{previous, current} {

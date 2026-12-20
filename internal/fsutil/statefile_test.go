@@ -170,3 +170,22 @@ func TestOnlyAProvenCopyGoes(t *testing.T) {
 		t.Error("a missing copy is proven")
 	}
 }
+
+// A link named and hashed as a copy is never followed or removed.
+func TestALinkIsNeverACopy(t *testing.T) {
+	dir, elsewhere := t.TempDir(), t.TempDir()
+	target := filepath.Join(elsewhere, "mine.json")
+	os.WriteFile(target, []byte("x"), 0o644)
+	link := filepath.Join(dir, ownTemp("history.json", "x"))
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("no symlink here: %v", err)
+	}
+	var d doc
+	(&StateFile{Path: filepath.Join(dir, "history.json"), Schema: 1}).Load(&d)
+	if _, err := os.Lstat(link); err != nil {
+		t.Error("the link was removed")
+	}
+	if b, err := os.ReadFile(target); err != nil || string(b) != "x" {
+		t.Error("the file behind the link was touched")
+	}
+}

@@ -104,8 +104,11 @@ func hashFile(p string) (string, int64, error) {
 // nothing else (PRD 9.2.5). An entry whose name escapes the archive, a
 // link, a name listed twice, or a listed file that is missing or not a
 // regular file fails the whole extraction.
-// reserve, when set, enters each file in the ledger before it is created.
-func extract(archive string, files []File, dir string, limit int64, reserve func(path string) error) error {
+// reserve, when set, enters each file in the ledger before it is created;
+// seal, when set, records each one's SHA-256 and size once it is synced,
+// so a stop during the extraction leaves the files written so far proven
+// (independent review of RC3-01).
+func extract(archive string, files []File, dir string, limit int64, reserve func(path string) error, seal func(path, sum string, n int64) error) error {
 	zr, err := zip.OpenReader(archive)
 	if err != nil {
 		return apperr.Wrap(apperr.ToolIntegrity, err, "opening the archive")
@@ -141,8 +144,14 @@ func extract(archive string, files []File, dir string, limit int64, reserve func
 				return apperr.Wrap(apperr.FolderDenied, err, "staging %s", to)
 			}
 		}
-		if err := copyEntry(zf, dst, limit); err != nil {
+		sum, n, err := copyEntry(zf, dst, limit)
+		if err != nil {
 			return err
+		}
+		if seal != nil {
+			if err := seal(dst, sum, n); err != nil {
+				return apperr.Wrap(apperr.StateWriteFailed, err, "recording %s", to)
+			}
 		}
 	}
 	for _, f := range files {
@@ -153,30 +162,36 @@ func extract(archive string, files []File, dir string, limit int64, reserve func
 	return nil
 }
 
-func copyEntry(zf *zip.File, dst string, limit int64) error {
+// copyEntry writes one entry to dst, a new file, synced; it returns the
+// SHA-256 and size of what it wrote.
+func copyEntry(zf *zip.File, dst string, limit int64) (string, int64, error) {
 	r, err := zf.Open()
 	if err != nil {
-		return apperr.Wrap(apperr.ToolIntegrity, err, "reading %s", zf.Name)
+		return "", 0, apperr.Wrap(apperr.ToolIntegrity, err, "reading %s", zf.Name)
 	}
 	defer r.Close()
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return apperr.Wrap(apperr.FolderDenied, err, "creating the component folder")
+		return "", 0, apperr.Wrap(apperr.FolderDenied, err, "creating the component folder")
 	}
 	w, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o755)
 	if err != nil {
-		return apperr.Wrap(apperr.FolderDenied, err, "writing the component")
+		return "", 0, apperr.Wrap(apperr.FolderDenied, err, "writing the component")
 	}
-	n, err := io.Copy(w, io.LimitReader(r, limit+1))
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(w, h), io.LimitReader(r, limit+1))
+	if err == nil {
+		err = w.Sync()
+	}
 	if cerr := w.Close(); err == nil {
 		err = cerr
 	}
 	if err != nil {
-		return apperr.Wrap(apperr.ToolIntegrity, err, "extracting %s", zf.Name)
+		return "", 0, apperr.Wrap(apperr.ToolIntegrity, err, "extracting %s", zf.Name)
 	}
 	if n > limit || n != int64(zf.UncompressedSize64) {
-		return apperr.New(apperr.ToolIntegrity, "%s has an unexpected size", zf.Name)
+		return "", 0, apperr.New(apperr.ToolIntegrity, "%s has an unexpected size", zf.Name)
 	}
-	return nil
+	return hex.EncodeToString(h.Sum(nil)), n, nil
 }
 
 var errNotFound = errors.New("components: no such component")

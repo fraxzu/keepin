@@ -3,6 +3,7 @@ package components
 import (
 	"bytes"
 	"fmt"
+	"keepin.my.id/desktop/internal/owned"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -374,5 +375,28 @@ func TestReplacedPartialIsNeitherResumedNorTrimmed(t *testing.T) {
 				t.Error("the other file was not kept whole in staging\\kept")
 			}
 		})
+	}
+}
+
+// Independent review of RC3-01: each file extracted from an archive is
+// sealed once it is synced, so a stop during the extraction leaves the
+// files written so far proven: the next start removes them.
+func TestExtractedFilesAreProvenAtOnce(t *testing.T) {
+	dir := t.TempDir()
+	archive := filepath.Join(dir, "pkg.zip")
+	os.WriteFile(archive, zipOf(t, map[string]string{"bin/a.exe": "satu", "bin/b.dll": "dua"}), 0o644)
+	l := owned.Open(dir, nil)
+	place := filepath.Join(dir, "staging", "ffmpeg-ab12", "files")
+	reserve := func(p string) error { r, _ := l.Rel(p); return l.Reserve(r) }
+	seal := func(p, sum string, n int64) error { r, _ := l.Rel(p); return l.SealAs(r, sum, n) }
+	files := []File{{From: "bin/a.exe", To: "a.exe"}, {From: "bin/b.dll", To: "b.dll"}}
+	if err := extract(archive, files, place, 1<<20, reserve, seal); err != nil {
+		t.Fatal(err)
+	}
+	// Stopped here, before the install went on: the next run proves them.
+	l2 := owned.Open(dir, nil)
+	l2.RemoveTree("staging/ffmpeg-ab12")
+	if _, err := os.Stat(filepath.Join(dir, "staging", "ffmpeg-ab12")); err == nil {
+		t.Error("Keepin's extracted files stayed after a stop")
 	}
 }

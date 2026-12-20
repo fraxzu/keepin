@@ -169,16 +169,31 @@ func (l *Ledger) Reserve(rel string) error {
 	if !ok {
 		return fmt.Errorf("owned: %q is outside the data folder", rel)
 	}
-	if _, err := os.Lstat(l.abs(rel)); err == nil && !l.Owns(rel) {
-		return fmt.Errorf("%w: %s", ErrForeign, rel)
+	var cur Entry
+	if st, err := os.Lstat(l.abs(rel)); err == nil {
+		if !l.Owns(rel) {
+			return fmt.Errorf("%w: %s", ErrForeign, rel)
+		}
+		// Open since an earlier run and proven now: its current content
+		// proves it from here on, whatever this run writes next
+		// (independent review of RC3-01).
+		l.mu.Lock()
+		e, known := l.recs[rel]
+		earlier := known && e.Open && !l.opened[rel]
+		l.mu.Unlock()
+		if earlier && st.Mode().IsRegular() {
+			if sum, n, herr := hashFile(l.abs(rel)); herr == nil {
+				cur = Entry{Size: n, SHA256: sum}
+			}
+		}
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.reserveLocked(rel)
+	l.reserveLocked(rel, cur)
 	return l.saveLocked()
 }
 
-func (l *Ledger) reserveLocked(rel string) {
+func (l *Ledger) reserveLocked(rel string, cur Entry) {
 	e, known := l.recs[rel]
 	since := l.now().UTC().Add(-2 * time.Second)
 	switch {
@@ -187,8 +202,12 @@ func (l *Ledger) reserveLocked(rel string) {
 	case known && e.Open:
 		// Open since an earlier run, and proven by its content (Reserve
 		// checked): this run writes it from now on; what it confirmed
-		// still proves it until the next checkpoint.
+		// still proves it until the next checkpoint, and its content now
+		// until it changes.
 		e.Since = since
+		if cur.SHA256 != "" {
+			e.PrevSize, e.PrevSHA256 = cur.Size, cur.SHA256
+		}
 	case known:
 		e = Entry{Open: true, Since: since, PrevSize: e.Size, PrevSHA256: e.SHA256}
 	default:
@@ -500,14 +519,6 @@ func (l *Ledger) Rename(from, to string) error {
 		l.recs[k] = e
 		l.session[k] = true
 	}
-	for k := range l.opened {
-		switch {
-		case k == from:
-			l.opened[to] = true
-		case strings.HasPrefix(k, from+"/"):
-			l.opened[to+strings.TrimPrefix(k, from)] = true
-		}
-	}
 	if len(moved) > 0 {
 		if err := l.saveLocked(); err != nil {
 			for k := range moved {
@@ -529,6 +540,17 @@ func (l *Ledger) Rename(from, to string) error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	// Opened in this run goes with the file, once it has moved.
+	var carried []string
+	for k := range l.opened {
+		if k == from || strings.HasPrefix(k, from+"/") {
+			carried = append(carried, k)
+		}
+	}
+	for _, k := range carried {
+		delete(l.opened, k)
+		l.opened[to+strings.TrimPrefix(k, from)] = true
+	}
 	for k := range l.recs {
 		if k == from || strings.HasPrefix(k, from+"/") {
 			delete(l.recs, k)

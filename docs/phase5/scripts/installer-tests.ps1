@@ -85,7 +85,12 @@ $mine = @((Join-Path $data "Video saya.mp4"), (Join-Path $data "logs\rekaman.mp4
   (Join-Path $data "bin\yt-dlp\$ver\catatan-di-folder-komponen.txt"),
   (Join-Path $data "cache\yt-dlp\my-videos\footage.m4v"), (Join-Path $data "cache\deno\budget.xlsx"),
   (Join-Path $data "updates\Keepin-fedcba9876543210.exe"),
-  (Join-Path $outside "di-luar.mp4"), (Join-Path $app "catatan-saya.txt"))
+  (Join-Path $outside "di-luar.mp4"), (Join-Path $app "catatan-saya.txt"),
+  # Codex review RC3-02: named like an atomic write's copy, and RC3-01: a
+  # file put at a partial download's path while Keepin was stopped.
+  (Join-Path $data ".settings-personal.json"), (Join-Path $data ".history.json-family.mp4"),
+  (Join-Path $data ".history.json.damaged-photo.jpg"), (Join-Path $data "updates\.manifest.json-notes.txt"),
+  (Join-Path $data "logs\.keepin.log-photo.jpg"), (Join-Path $data "staging\deno-9.9.9.part"))
 $sums = @{}
 $i = 0
 foreach ($f in $mine) {
@@ -93,6 +98,19 @@ foreach ($f in $mine) {
   [IO.File]::WriteAllBytes($f, [Text.Encoding]::UTF8.GetBytes("milik pengguna $i " + [guid]::NewGuid()))
   $sums[$f] = Hash $f; $i++
 }
+# The ledger holds deno-9.9.9.part open since a few seconds ago, as a stop
+# during a download leaves it; the file there now is the user's (RC3-01).
+$ledgerPath = Join-Path $data "owned.json"
+$ledger = if (Test-Path $ledgerPath) { Get-Content $ledgerPath -Raw | ConvertFrom-Json } else { [pscustomobject]@{ schemaVersion = 1; files = [pscustomobject]@{} } }
+if (-not $ledger.files) { $ledger | Add-Member -Force -NotePropertyName files -NotePropertyValue ([pscustomobject]@{}) }
+$ledger.files | Add-Member -Force -NotePropertyName "staging/deno-9.9.9.part" -NotePropertyValue ([pscustomobject]@{ open = $true; since = (Get-Date).ToUniversalTime().AddSeconds(-4).ToString("o") })
+[IO.File]::WriteAllText($ledgerPath, ($ledger | ConvertTo-Json -Depth 6))
+# A copy of history.json an atomic write left at a stop: its name carries
+# its content's SHA-256, so it goes at the next start (RC3-02).
+$histBody = [Text.Encoding]::UTF8.GetBytes("{`"schemaVersion`":1}`n")
+$histSum = -join ([Security.Cryptography.SHA256]::Create().ComputeHash($histBody) | ForEach-Object { $_.ToString("x2") })
+$ownCopy = Join-Path $data ".history.json-0123456789abcdef-$histSum.tmp"
+[IO.File]::WriteAllBytes($ownCopy, $histBody)
 function Check-Mine([string]$when) {
   $bad = @($mine | Where-Object { -not (Test-Path $_) -or (Hash $_) -ne $sums[$_] })
   Check ($bad.Count -eq 0) "every user file byte-identical $when ($($mine.Count) files$(if ($bad.Count) { '; changed: ' + ($bad -join ', ') }))"
@@ -110,6 +128,7 @@ function Invoke-Name($p, [string]$name) {
 $p = Start-K
 Start-Sleep -Seconds 3
 Check (Test-Path $ytexe) "the start-up sweep keeps the installed yt-dlp"
+Check (-not (Test-Path $ownCopy)) "the start removes the copy an atomic write left (proven by its content)"
 Check-Mine "after the start-up sweep"
 Check (Invoke-Name $p "Pengaturan") "Settings opened"
 Check (Invoke-Name $p "Hapus yt-dlp") "Hapus yt-dlp"

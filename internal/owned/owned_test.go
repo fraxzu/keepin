@@ -439,3 +439,31 @@ func TestOpenEntryWithoutAFileExpires(t *testing.T) {
 		t.Fatal("the user's file was removed")
 	}
 }
+
+// Independent review of RC3-01: two stops in a row while a record is
+// rewritten. The first leaves Keepin's new content, proven by what it
+// entered; the next run enters other content and stops before writing it.
+// The content on disk is still Keepin's.
+func TestTwoStopsWhileRewriting(t *testing.T) {
+	const rel = "staging/a.part.json"
+	dir := t.TempDir()
+	if err := Open(dir, nil).WriteFile(rel, []byte("A"), nil); err != nil {
+		t.Fatal(err)
+	}
+	enter := func(l *Ledger, body string) {
+		t.Helper()
+		if err := l.Reserve(rel); err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256([]byte(body))
+		if err := l.Checkpoint(rel, int64(len(body)), hex.EncodeToString(sum[:])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	enter(Open(dir, nil), "B")
+	put(t, dir, rel, "B")      // replaced, then stopped before the seal
+	enter(Open(dir, nil), "C") // stopped before the replace
+	if !Open(dir, nil).Owns(rel) {
+		t.Fatal("Keepin's content after two stops is not proven")
+	}
+}

@@ -460,3 +460,36 @@ func TestCutDownloadGoesOnlyWhileItIsKeepins(t *testing.T) {
 		})
 	}
 }
+
+// Independent review of RC3-01: a download stopped hard (the process
+// killed mid-transfer) leaves its confirmed bytes in the ledger, so the
+// next run removes it rather than leaving it in updates\ for good.
+func TestHardStopDuringADownloadLeavesItProven(t *testing.T) {
+	h, s, dir := newHost(t), newSigner(t), t.TempDir()
+	h.publish(t, s, 7, "0.5.0", []byte(strings.Repeat("Keepin 0.5.0 ", 80000)))
+	c := checker(t, h, s, dir)
+	if _, err := c.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	a := *c.State().Available
+	part := filepath.Join(dir, "Keepin-"+a.SHA256[:16]+".exe.part")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// downloadTo itself leaves the part, as a kill does; Download would
+	// remove it in this run.
+	err := c.downloadTo(ctx, a, part, func(done, total int64) {
+		if done > 600<<10 {
+			cancel()
+		}
+	})
+	if err == nil {
+		t.Fatal("the stopped download finished")
+	}
+	if _, err := os.Stat(part); err != nil {
+		t.Fatal("no part left to test with")
+	}
+	checker(t, h, s, dir).Check(context.Background())
+	if _, err := os.Stat(part); err == nil {
+		t.Error("Keepin's stopped download stayed after the next check")
+	}
+}

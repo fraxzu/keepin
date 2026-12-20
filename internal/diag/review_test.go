@@ -4,6 +4,8 @@ package diag
 // regression tests once the findings were fixed.
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,5 +64,31 @@ func TestOldEntriesLeaveTheDisk(t *testing.T) {
 	ev, _ := l.Events()
 	if lines > len(ev) {
 		t.Errorf("%d entries on disk, %d within 7 days: older ones kept beyond MaxAge", lines, len(ev))
+	}
+}
+
+// A copy a rewrite left at a stop goes at the first entry when its content
+// proves it; files merely named alike stay (Codex review RC3-02).
+func TestLeftRewriteCopyGoes(t *testing.T) {
+	dir := t.TempDir()
+	body := "x\n"
+	sum := sha256.Sum256([]byte(body))
+	left := "." + current + "-0123456789abcdef-" + hex.EncodeToString(sum[:]) + ".tmp"
+	mine := []string{"." + current + "-photo.jpg", current + ".tmp", "." + current + "-0123456789abcdef-" + hex.EncodeToString(sum[:]) + ".jpg"}
+	os.WriteFile(filepath.Join(dir, left), []byte(body), 0o644)
+	for _, n := range mine {
+		os.WriteFile(filepath.Join(dir, n), []byte(body), 0o644)
+	}
+	l := &Log{Dir: dir}
+	if err := l.Record(Event{Kind: "start", Version: "0.5.0"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, left)); err == nil {
+		t.Error("the copy a stop left stayed")
+	}
+	for _, n := range mine {
+		if _, err := os.Stat(filepath.Join(dir, n)); err != nil {
+			t.Errorf("removed: %s", n)
+		}
 	}
 }
