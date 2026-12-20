@@ -1,12 +1,13 @@
 # Keepin Desktop untuk Windows
 
-**Dokumen kebutuhan produk (PRD) · v1.4 · 20 Desember 2026**
+**Dokumen kebutuhan produk (PRD) · v1.4.1 · 21 Desember 2026**
 
 | Atribut | Keputusan |
 | --- | --- |
 | Produk | Keepin Desktop, aplikasi Windows pendamping [keepin.my.id](https://keepin.my.id/) |
 | Status | Acuan pengembangan Phase 1–5. Implementasi dan kelulusan setiap fase perlu dibuktikan terpisah. |
 | Sasaran awal | Windows x64, distribusi `Keepin.exe` dan installer per pengguna |
+| Klarifikasi v1.4.1 | §10.1 merinci penyimpanan dan perlindungan berkas untuk pengujian U18. |
 | Keputusan v1.4 | yt-dlp wajib untuk pencarian dan unduhan di kelima platform. Pengguna dapat menunda pemasangan dan tetap mengakses data lokal. Target ukuran dan waktu buka mengikuti K07. |
 | Keputusan v1.3 | Tampilkan resolusi MP4 yang tersedia untuk video aktif. Ganti label generik “Tertinggi” dengan angka resolusi setelah format diketahui. |
 | Keputusan v1.2 | Pemilik menetapkan Go + MyGo native untuk UI Windows. |
@@ -499,7 +500,7 @@ Menghapus komponen mencabut izin pemasangan otomatis. Pemasangan ulang dan perub
 
 ## 10. Data lokal dan privasi
 
-### 10.1 Lokasi dan masa simpan yang diusulkan
+### 10.1 Lokasi dan masa simpan data
 
 ```text
 %LOCALAPPDATA%\Keepin\
@@ -508,7 +509,10 @@ Menghapus komponen mencabut izin pemasangan otomatis. Pemasangan ulang dan perub
     queue.json          Pekerjaan belum selesai dan titik pemulihan
     components.json     Versi, penerbit, nama aset dan hash terverifikasi
     bin\                Komponen terpasang per versi
-    staging\            Paket baru yang belum aktif
+    owned.json          Catatan berkas yang dikelola Keepin
+    staging\            Paket komponen sementara dan unduhan parsial
+    staging\kept\       Berkas yang disisihkan utuh saat terjadi benturan nama
+    updates\            Manifes, status dan paket pembaruan aplikasi
     logs\               Diagnostik lokal terbatas
 
 <Folder Unduhan Windows>\Keepin\
@@ -524,6 +528,16 @@ Gunakan lokasi folder Unduhan yang diberikan Windows, termasuk bila pengguna mem
 | `history.json` | ID pekerjaan, judul, platform, format, ukuran, jalur akhir dan waktu selesai | Usulan 500 hasil terakhir. Bersihkan per entri atau seluruhnya. Mematikan riwayat menghentikan pencatatan baru. |
 | `queue.json` | ID, kelompok tempelan, nomor baris, identitas media, tautan publik minimum untuk pemulihan, opsi, tujuan, percobaan, status dan posisi tiap trek | Sampai pekerjaan selesai atau dibuang. Data pemulihan dijelaskan terpisah dari riwayat. |
 | `components.json` | Nama, versi, penerbit, ukuran, jalur relatif, hash dan status pemasangan | Sampai dihapus atau diganti. Izin tetap dikelola melalui pengaturan. |
+| `owned.json` | Versi skema, jalur relatif dan status penulisan. Untuk berkas selesai, simpan ukuran dan SHA-256. | Perbarui secara atomik. Hapus catatan saat berkas keluar dari pengelolaan Keepin. Saat pengguna memilih hapus data, proses catatan ini terakhir. |
+| `staging\` | Paket komponen, bagian yang dapat dilanjutkan dan catatan pemulihan | Simpan selama diperlukan untuk pemasangan atau pemulihan. Bersihkan hanya bagian yang terbukti milik Keepin. |
+| `staging\kept\` | Berkas yang sudah ada di jalur yang perlu ditulis dan tidak dapat dipastikan milik Keepin | Pertahankan isinya tanpa batas waktu, termasuk saat upgrade dan uninstall. Pengguna menentukan sendiri kapan berkas dipindah atau dihapus. |
+| `updates\` | Status pemeriksaan, manifes, status penerapan dan paket pembaruan | Simpan selama dibutuhkan. Bersihkan paket yang telah diterapkan atau kedaluwarsa bila kepemilikannya terverifikasi. Pertahankan salinan pemulihan sesuai §9.4. |
+
+**Perlindungan berkas (F09, U18).** Saat membuka aplikasi, memasang atau menghapus komponen, memperbarui, melakukan rollback dan mencopot aplikasi, pertahankan semua berkas yang kepemilikannya meragukan. Aturan ini berlaku juga saat pengguna memilih hapus data. Nama, ekstensi, folder dan waktu modifikasi saja tidak membuktikan kepemilikan. Untuk berkas selesai yang tercatat, cocokkan ukuran dan SHA-256. Untuk unduhan yang terputus, pastikan berkas masih sama sebelum melanjutkan, menimpa atau menghapusnya. Uji dengan berkas pengganti di jalur yang sama dan berkas pribadi yang namanya mirip berkas sementara.
+
+Jika jalur tulis terhalang, sisihkan berkas yang tidak dikenal secara utuh ke nama unik di `staging\kept\` tanpa menimpa tujuan. Jika pemindahan aman tidak memungkinkan, hentikan penulisan dan pertahankan berkas asal. Jangan ikuti symlink atau junction. Hapus hanya direktori kosong yang dikelola aplikasi.
+
+**Cache alat bantu.** Gunakan folder sementara terpisah di `%TEMP%` untuk setiap eksekusi yt-dlp dan Deno. Bersihkan folder kerja tersebut saat eksekusi selesai. Pertahankan isi cache lama dalam profil jika kepemilikannya tidak bisa diverifikasi, termasuk saat uninstall.
 
 ### 10.2 Konsistensi berkas
 
