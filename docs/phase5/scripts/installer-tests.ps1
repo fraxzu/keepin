@@ -2,7 +2,9 @@
 # (/DIR), Keepin's data to a scratch profile (KEEPIN_DATA_DIR and the
 # uninstaller's /KeepinData). Per-user: an HKCU uninstall entry and a
 # Start-menu shortcut, both checked and removed. No screen capture.
-param([Parameter(Mandatory)][string]$Bin, [Parameter(Mandatory)][string]$Work)
+param([Parameter(Mandatory)][string]$Bin, [Parameter(Mandatory)][string]$Work, [Parameter(Mandatory)][string]$Seed)
+# $Seed: a profile holding a real, verified yt-dlp (bin\yt-dlp\<version>\
+# and components.json), to test the start-up sweep and Hapus on it.
 $ErrorActionPreference = "Stop"
 trap { "ERROR at line $($_.InvocationInfo.ScriptLineNumber): $($_.InvocationInfo.Line.Trim()) :: $_"; break }
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -73,13 +75,52 @@ Check ((Probe) -eq "0.5.0-rc.1-test") "a version that does not come up is taken 
 foreach ($k in KeepinProcs) { Close-K $k }
 Start-Sleep -Seconds 1
 
-"--- the user's files, inside and outside the profile and the app folder"
-$mine = @((Join-Path $data "Video saya.mp4"), (Join-Path $data "logs\rekaman.mp4"), (Join-Path $data "bin\catatan.txt"), (Join-Path $outside "di-luar.mp4"), (Join-Path $app "catatan-saya.txt"))
-foreach ($f in $mine) { New-Item -ItemType Directory -Force -Path (Split-Path $f) | Out-Null; Set-Content -Path $f -Value "milik pengguna" }
+"--- the user's files in every folder Keepin uses, a real yt-dlp, the start-up sweep and Hapus"
+Copy-Item -Path (Join-Path $Seed "*") -Destination $data -Recurse -Force
+$ver = (Get-ChildItem (Join-Path $data "bin\yt-dlp") -Directory | Select-Object -First 1).Name
+$ytexe = Join-Path $data "bin\yt-dlp\$ver\yt-dlp.exe"
+$mine = @((Join-Path $data "Video saya.mp4"), (Join-Path $data "logs\rekaman.mp4"), (Join-Path $data "bin\catatan.txt"),
+  (Join-Path $data "staging\film.mp4"), (Join-Path $data "staging\project\pribadi.mp3"),
+  (Join-Path $data "bin\yt-dlp\old\klip.mp4"), (Join-Path $data "bin\ffmpeg\music\lokal.m4a"),
+  (Join-Path $data "bin\yt-dlp\$ver\catatan-di-folder-komponen.txt"),
+  (Join-Path $data "cache\yt-dlp\my-videos\footage.m4v"), (Join-Path $data "cache\deno\budget.xlsx"),
+  (Join-Path $data "updates\Keepin-fedcba9876543210.exe"),
+  (Join-Path $outside "di-luar.mp4"), (Join-Path $app "catatan-saya.txt"))
+$sums = @{}
+$i = 0
+foreach ($f in $mine) {
+  New-Item -ItemType Directory -Force -Path (Split-Path $f) | Out-Null
+  [IO.File]::WriteAllBytes($f, [Text.Encoding]::UTF8.GetBytes("milik pengguna $i " + [guid]::NewGuid()))
+  $sums[$f] = Hash $f; $i++
+}
+function Check-Mine([string]$when) {
+  $bad = @($mine | Where-Object { -not (Test-Path $_) -or (Hash $_) -ne $sums[$_] })
+  Check ($bad.Count -eq 0) "every user file byte-identical $when ($($mine.Count) files$(if ($bad.Count) { '; changed: ' + ($bad -join ', ') }))"
+}
+function Find-With($p, [string]$name, $pattern) {
+  $c = New-Object System.Windows.Automation.PropertyCondition($U::NameProperty, $name)
+  try { foreach ($e in $U::FromHandle($p.MainWindowHandle).FindAll($Desc, $c)) { $o = $null; if ($e.Current.IsEnabled -and $e.TryGetCurrentPattern($pattern, [ref]$o)) { return $o } } } catch {}
+  $null
+}
+function Invoke-Name($p, [string]$name) {
+  $d = (Get-Date).AddSeconds(10)
+  while ((Get-Date) -lt $d) { $p.Refresh(); $o = Find-With $p $name ([System.Windows.Automation.InvokePattern]::Pattern); if ($o) { $o.Invoke(); return $true }; Start-Sleep -Milliseconds 200 }
+  $false
+}
 $p = Start-K
+Start-Sleep -Seconds 3
+Check (Test-Path $ytexe) "the start-up sweep keeps the installed yt-dlp"
+Check-Mine "after the start-up sweep"
+Check (Invoke-Name $p "Pengaturan") "Settings opened"
+Check (Invoke-Name $p "Hapus yt-dlp") "Hapus yt-dlp"
+$d = (Get-Date).AddSeconds(15); while ((Test-Path $ytexe) -and (Get-Date) -lt $d) { Start-Sleep -Milliseconds 300 }
+Check (-not (Test-Path $ytexe)) "Hapus removed Keepin's yt-dlp.exe"
+Check-Mine "after Hapus yt-dlp"
 Check ((Run-Uninstall @()) -ne 0) "a silent uninstall while Keepin runs stops"
 Check (Test-Path $exe) "and Keepin stays installed"
 Close-K $p
+$p = Start-K; Start-Sleep -Seconds 2; Close-K $p
+Check-Mine "after another start (sweep)"
 
 "--- silent uninstall, data kept"
 $before = @(Get-ChildItem $data -Recurse -File | ForEach-Object { $_.FullName })
@@ -90,15 +131,15 @@ Check (-not (Test-Path $uninstKey)) "uninstall entry removed"
 Check (-not (Test-Path $shortcut)) "shortcut removed"
 $after = @(Get-ChildItem $data -Recurse -File | ForEach-Object { $_.FullName })
 Check ($before.Count -eq $after.Count -and $before.Count -gt 3) "every data file kept ($($after.Count))"
-foreach ($f in $mine) { Check ((Get-Content $f) -eq "milik pengguna") "kept: $f" }
+Check-Mine "after a silent uninstall keeping data"
 Check (@(Get-ChildItem $app -Force | Where-Object { $_.Name -like "unins*" }).Count -eq 0) "no uninstaller left in the app folder"
 
 "--- reinstall, then silent uninstall removing Keepin's data"
 Check ((Run-Setup $new @()) -eq 0) "reinstall exits 0"
 $p = Start-K; Start-Sleep -Seconds 2; Close-K $p
 Check ((Run-Uninstall @("/KeepinRemoveData=yes")) -eq 0) "uninstall with data removal exits 0"
-foreach ($f in @("settings.json", "updates\update.json", "updates\manifest.json", "updates\apply.json")) { Check (-not (Test-Path (Join-Path $data $f))) "removed: $f" }
-foreach ($f in $mine) { Check ((Get-Content $f -ErrorAction SilentlyContinue) -eq "milik pengguna") "kept: $f" }
+foreach ($f in @("settings.json", "components.json", "owned.json", "updates\update.json", "updates\manifest.json", "updates\apply.json")) { Check (-not (Test-Path (Join-Path $data $f))) "removed: $f" }
+Check-Mine "after an uninstall removing Keepin's data"
 
 "--- interactive uninstall: Yes, then Yes to the data question"
 Check ((Run-Setup $new @()) -eq 0) "install exits 0"
@@ -131,7 +172,7 @@ Check (Click-In "*Keepin*Uninstall*" "Yes" 30) "Yes to removing Keepin's data"
 Check (Click-In "*Keepin*Uninstall*" "OK" 60) "finished"
 Start-Sleep -Seconds 3
 Check (-not (Test-Path (Join-Path $data "logs\keepin.log"))) "Keepin's log removed"
-foreach ($f in $mine) { Check ((Get-Content $f -ErrorAction SilentlyContinue) -eq "milik pengguna") "kept: $f" }
+Check-Mine "after the interactive uninstall with data removal"
 
 "--- leftovers"
 Check ((KeepinProcs).Count -eq 0) "no process left"

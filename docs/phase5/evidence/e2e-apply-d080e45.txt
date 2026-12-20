@@ -1,0 +1,24 @@
+--- 0. a build without the update channel (0.5.0-e2e.0, older than the offer), same profile: closing applies nothing
+PASS  no-channel window shows
+PASS  no-channel build swapped nothing
+PASS  Keepin.exe is not v2
+--- 1. v1 runs with v2 downloaded; closing it applies v2
+PASS  v1 window shows
+PASS  Keepin.exe is v2 after close
+PASS  Keepin.exe.prev is v1
+PASS  no Keepin.exe.new left
+PASS  apply.json installed v1 -> v2 (installed)
+--- 2. v2 starts, shows its window 12 s, closes: healthy, download removed
+PASS  v2 window shows
+PASS  healthy after 10 s with the window (healthy)
+PASS  applied download removed
+PASS  last valid copy kept
+--- 3. v2 as if it failed twice: the third start takes it back
+PASS  v2 exits at once
+PASS  Keepin.exe is v1 again
+PASS  v1 was started in its place
+PASS  v1 window shows
+PASS  apply.json rolled back, told once, v2 refused
+PASS  Keepin.exe.bad removed by v1
+PASS  no Keepin left running
+failures: 0

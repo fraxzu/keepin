@@ -39,7 +39,7 @@ function Find-Keepin { Get-Process -Name Keepin -ErrorAction SilentlyContinue | 
 $fails = 0
 function Check([bool]$ok, [string]$what) { if ($ok) { "PASS  $what" } else { "FAIL  $what"; $script:fails++ } }
 
-"--- 0. a build without the update channel, same profile: closing applies nothing"
+"--- 0. a build without the update channel (0.5.0-e2e.0, older than the offer), same profile: closing applies nothing"
 Copy-Item (Join-Path $Bin "Keepin-nochannel.exe") $exePath -Force
 $p = Start-Process $exePath -PassThru
 Check (Wait-Window $p 20) "no-channel window shows"

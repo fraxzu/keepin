@@ -7,3 +7,18 @@ feature/phase5-prep @e2dc5aa CI: success (gh run list)
 {"c":"success","jobs":[{"c":"success","n":"Windows · race detector"},{"c":"success","n":"Windows · vet, test, build"}],"sha":"68042fa"}
 
 [exited with code 0]
+
+--- RC.3 round
+bbb02cb run 50590666934: success
+bbb02cb run 50590663320: success
+8663e38 run 50592696267: success
+8663e38 run 50592692103: failure
+f90308c run 50593666551: success
+f90308c run 50593663162: cancelled
+493ddd2 run 50594124349: success
+493ddd2 run 50594117782: success
+d080e45 run 50594776590: success
+d080e45 run 50594771227: success
+8663e38 run 50592692103: vet/test/build failed once on TestHistoryScreen (missing-file check runs off the window thread; the test did not wait for it); the other run on 8663e38 passed. Test fixed in f90308c.
+f90308c run 50593663162: race job cancelled when 493ddd2 was pushed; the other run on f90308c passed both jobs.
+Android ARM64 shared core (local, d080e45): 29 packages build and vet; 21/21 test binaries link.
