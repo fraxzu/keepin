@@ -193,7 +193,7 @@ func (c *Client) media(videoID string, ans *playerAnswer) (*platform.Media, erro
 		droppedHost, droppedContainer        int
 		droppedCodec, droppedSpatial         int
 		hasKeptAdaptiveHD, hasKeptAAC        bool
-		maxKept, maxDropped                  int
+		maxKept, maxMuxed, maxDropped        int
 		playerLoudness                       *number
 	)
 	if ans.PlayerConfig.AudioConfig.LoudnessDB != nil {
@@ -275,6 +275,9 @@ func (c *Client) media(videoID string, ans *playerAnswer) (*platform.Media, erro
 				}
 				continue
 			}
+			if s.HasVideo() && s.HasAudio() && s.Container == "mp4" && mp4VideoCodec(s.VideoCodec) {
+				maxMuxed = max(maxMuxed, s.ShortSide())
+			}
 			if s.HasVideo() && !s.HasAudio() && s.Container == "mp4" && mp4VideoCodec(s.VideoCodec) {
 				maxKept = max(maxKept, s.ShortSide())
 				if s.ShortSide() > 360 {
@@ -349,7 +352,7 @@ func (c *Client) media(videoID string, ans *playerAnswer) (*platform.Media, erro
 	// parameter, OTF) while the native route keeps 480p or less: the
 	// fallback is asked for a better one (owner, 2026-12-20). A source that
 	// only has 480p or 360p keeps its own classes, never upscaled.
-	if maxDropped > maxKept && maxKept <= maxNativeOnly {
+	if best := max(maxKept, maxMuxed); maxDropped > 360 && maxDropped > best && best <= maxNativeOnly {
 		return m, (&apperr.Error{Code: apperr.NoFormat, Detail: "higher classes need the fallback"}).WithFallback()
 	}
 	if hasKeptAdaptiveHD && !hasKeptAAC && droppedAAC > 0 {

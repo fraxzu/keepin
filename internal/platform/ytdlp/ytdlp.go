@@ -89,7 +89,7 @@ func (c *Client) Fetch(ctx context.Context, l link.Link) (*platform.Media, error
 	if err != nil {
 		return nil, err
 	}
-	if l.Platform == link.YouTube && deno == nil && needsJS(warn) && offeredClass(m) <= 360 {
+	if l.Platform == link.YouTube && deno == nil && needsJS(warn) && offeredClass(m) <= maxWithoutJS {
 		return nil, apperr.NeedTool(string(components.Deno), "the YouTube fallback needs a JavaScript runtime")
 	}
 	return m, nil
@@ -100,6 +100,11 @@ var jsNeed = regexp.MustCompile(`No supported JavaScript runtime|Signature solvi
 func needsJS(stderr []byte) bool { return jsNeed.Match(stderr) }
 
 func traceEnabled() bool { return os.Getenv("KEEPIN_TRACE") == "1" }
+
+// maxWithoutJS is the highest class taken from a fallback that needed a
+// JavaScript runtime and had none: the same bound as the native route's
+// (480p) before it asks the fallback (owner, 2026-12-20).
+const maxWithoutJS = 480
 
 // offeredClass is the highest video class Keepin offers from m: a VP9 or
 // muxed HD it cannot save in MP4 does not count.
@@ -362,6 +367,11 @@ func (c *Client) parse(ctx context.Context, raw []byte, l link.Link) (*platform.
 		}
 	}
 	m.Streams = kept
+	// Every probe refused (401/403) and nothing left: the source refused
+	// Keepin, which is not a missing format (PRD 11, owner 2026-12-20).
+	if len(m.Streams) == 0 && probeStats.failed > 0 && probeStats.refused == probeStats.failed {
+		return nil, apperr.New(apperr.SourceRefused, "%s refused every format", l.Platform)
+	}
 	// Finalize AudioOriginal strictly across surviving audio-only streams:
 	// when any audio-only stream carries an explicit "original" marker, only
 	// those tracks get AudioOriginal = true. Otherwise promote neutral tracks
@@ -537,7 +547,7 @@ func needsProbe(s platform.Stream) bool {
 }
 
 type probeReport struct {
-	ran, fragmented, failed, retried, skippedKept, skippedDropped int
+	ran, fragmented, failed, retried, refused, skippedKept, skippedDropped int
 }
 
 // hasSufficientMeta reports whether yt-dlp already gave enough metadata
@@ -698,7 +708,7 @@ func (c *Client) probeAll(ctx context.Context, m *platform.Media, idx []int) pro
 			info, err := probe()
 			// A passing failure (a timeout, a reset, 408, 429, 5xx) is tried
 			// once more; a definite one is not (owner, 2026-12-20).
-			if err != nil && !definite(err) && ctx.Err() == nil {
+			if err != nil && !definite(err) && !errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
 				select {
 				case <-time.After(probeRetryWait):
 					mu.Lock()
@@ -709,14 +719,21 @@ func (c *Client) probeAll(ctx context.Context, m *platform.Media, idx []int) pro
 				}
 			}
 			if err != nil {
+				var se *statusError
+				refused := errors.As(err, &se) && (se.code == http.StatusUnauthorized || se.code == http.StatusForbidden)
 				mu.Lock()
 				rep.failed++
+				if refused {
+					rep.refused++
+				}
 				mu.Unlock()
 				// Kept, marked unverified, only when the failure may pass and
 				// yt-dlp's metadata is complete (codec and dimensions); a file
 				// refused, gone or not an MP4 goes, so a valid alternative is
 				// chosen instead.
-				if definite(err) || !hasSufficientMeta(*s) {
+				// A stream only yt-dlp's own client may fetch (TikTok) is
+				// refused to Keepin's probe by design: its metadata decides.
+				if (definite(err) && s.Fetcher == "") || !hasSufficientMeta(*s) {
 					s.VideoCodec = unknown
 				} else {
 					s.Unverified = true

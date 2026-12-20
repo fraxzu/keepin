@@ -323,6 +323,14 @@ func (m *Model) compChanged(st components.Status) {
 		delete(m.starting, st.Name)
 		m.held[st.Name] = true
 	}
+	// The component a shown result named as finding better is ready: the
+	// same link is looked up again, once.
+	if st.Phase == components.Ready && prev.Phase != components.Ready && m.state.Peek() == lkResult {
+		if lk := m.result.Peek(); lk != nil && lk.Needs == string(st.Name) {
+			m.search()
+			return
+		}
+	}
 	if st.Phase == components.Ready && prev.Phase != components.Ready && m.state.Peek() == lkTool && m.need.Peek() == st.Name {
 		m.ctx.Announce(m.now("tool.announce.ready", toolName(m.lang.Peek(), st.Name)))
 		m.search()

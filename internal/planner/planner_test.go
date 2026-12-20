@@ -374,3 +374,16 @@ func TestVerifiedBeatsUnverifiedAtTheSameClass(t *testing.T) {
 		}
 	}
 }
+
+// A size known only from the source's word is an estimate.
+func TestUnverifiedSizeIsAnEstimate(t *testing.T) {
+	m := &platform.Media{Duration: time.Minute, Streams: []platform.Stream{
+		{ID: "u", Container: "mp4", VideoCodec: "avc1.4D401F", Width: 1280, Height: 720, Size: 9_000_000, Unverified: true},
+		{ID: "a", Container: "mp4", AudioCodec: "mp4a.40.2", Size: 1_000_000},
+	}}
+	for _, o := range Options(m) {
+		if o.Class == 720 && !o.SizeEstimated {
+			t.Fatalf("720p from an unverified stream is not an estimate: %+v", o)
+		}
+	}
+}

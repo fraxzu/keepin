@@ -142,6 +142,10 @@ type Lookup struct {
 	Link    link.Link
 	Media   *platform.Media
 	Options []planner.Option
+	// Needs names an optional component that may give a better format
+	// than these (Deno for YouTube's fallback): the formats stand, and the
+	// user may install it and look again (PRD 4.3).
+	Needs string
 }
 
 // Lookup finds the link in text and reads its media (PRD 6.1, 7.1).
@@ -185,8 +189,16 @@ func (e *Engine) Lookup(ctx context.Context, text string) (*Lookup, error) {
 		// A component still to install is asked for (the user can say
 		// Nanti); any other failure of the fallback keeps what the native
 		// route read.
-		if native != nil && ctx.Err() == nil && apperr.CodeOf(err) != apperr.ToolRequired {
-			return native, nil
+		if native != nil && ctx.Err() == nil {
+			switch {
+			case apperr.CodeOf(err) != apperr.ToolRequired:
+				return native, nil
+			case apperr.ToolOf(err) != string(components.YtDlp):
+				// An optional component (Deno) may find better: the native
+				// formats stay offered, with it named (owner, 2026-12-20).
+				native.Needs = apperr.ToolOf(err)
+				return native, nil
+			}
 		}
 		return nil, err
 	}
@@ -198,6 +210,30 @@ func (e *Engine) Lookup(ctx context.Context, text string) (*Lookup, error) {
 		return nil, apperr.New(apperr.NoFormat, "no format Keepin can save")
 	}
 	return &Lookup{Link: l, Media: m, Options: opts}, nil
+}
+
+// confirmOffered checks, for an option built on a stream whose probe
+// failed (its codec and size were the source's word), that the saved file
+// is what was offered: the same codec family and class. A file that is
+// not fails, rather than be kept under a claim it does not meet (owner,
+// 2026-12-20).
+func confirmOffered(opt planner.Option, r *mp4check.Report) error {
+	unverified := false
+	for _, s := range opt.Streams {
+		unverified = unverified || s.Unverified
+	}
+	if !unverified || opt.Kind != planner.Video {
+		return nil
+	}
+	v := r.Video()
+	if v == nil {
+		return apperr.New(apperr.MediaInvalid, "the result has no video track")
+	}
+	if codecRank(v.Codec) != codecRank(opt.VideoCodec) || min(v.Width, v.Height) != opt.Class {
+		return apperr.New(apperr.MediaInvalid, "the result is %s %dx%d, not the %s %dp offered",
+			v.Codec, v.Width, v.Height, planner.CodecName(opt.VideoCodec), opt.Class)
+	}
+	return nil
 }
 
 // topVideo is the highest video option, nil without video.
@@ -232,7 +268,8 @@ func fallbackBetter(native, fb []planner.Option) bool {
 	case n == nil:
 		return true
 	case f.Class != n.Class:
-		return f.Class > n.Class
+		// A higher class that loses the sound native has is not better.
+		return f.Class > n.Class && (!f.NoAudio || n.NoAudio)
 	}
 	if rf, rn := codecRank(f.VideoCodec), codecRank(n.VideoCodec); rf != rn {
 		return rf > rn
@@ -508,6 +545,9 @@ func (e *Engine) Run(ctx context.Context, job Job, progress func(Progress)) (res
 		res.MP4, err = mp4check.File(out, want)
 		if err != nil {
 			return nil, apperr.Wrap(apperr.MediaInvalid, err, "result check")
+		}
+		if err := confirmOffered(opt, res.MP4); err != nil {
+			return nil, err
 		}
 		res.Duration = res.MP4.Duration
 	case planner.WebM:

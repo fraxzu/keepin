@@ -76,3 +76,35 @@ func TestFallbackForHigherClassesLeftOut(t *testing.T) {
 		})
 	}
 }
+
+// Kept muxed formats count, and the fallback is asked only when a class
+// above 360p was left out: an old video with muxed 360p kept and adaptive
+// 360p/240p left out keeps its own formats; a muxed 720p kept is enough
+// (review of the owner's fixes).
+func TestFallbackCountsMuxedAndNeedsHD(t *testing.T) {
+	muxed := func(h int) map[string]any {
+		return map[string]any{"itag": 18, "url": "https://rr1.googlevideo.com/videoplayback?itag=18",
+			"mimeType": `video/mp4; codecs="avc1.42001E, mp4a.40.2"`, "width": h * 16 / 9, "height": h, "bitrate": 500000}
+	}
+	for _, c := range []struct {
+		name    string
+		muxedH  int
+		dropped []int
+		want    bool
+	}{
+		{"muxed 360p, adaptive 360p/240p left out", 360, []int{360, 240}, false},
+		{"muxed 720p, 1080p left out", 720, []int{1080}, false},
+		{"muxed 360p, 720p left out", 360, []int{720}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ans := answerWith(nil, c.dropped, "avc1.4D401F", "video/mp4")
+			ans["streamingData"].(map[string]any)["formats"] = []any{muxed(c.muxedH)}
+			cl, _, _ := server(t, ans)
+			_, err := cl.Fetch(context.Background(), id)
+			var ae *apperr.Error
+			if got := errors.As(err, &ae) && ae.Fallback; got != c.want {
+				t.Fatalf("fallback = %v (%v), want %v", got, err, c.want)
+			}
+		})
+	}
+}

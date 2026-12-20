@@ -40,6 +40,8 @@ type fakeLooker struct {
 	// was canceled, as a slow server would.
 	videos map[string]fakeVideo
 	late   map[string]chan struct{}
+	// needs is the component every lookup names as finding better.
+	needs string
 }
 
 type fakeVideo struct {
@@ -62,7 +64,7 @@ var bunnyOptions = planner.Options(&platform.Media{Duration: 634566 * time.Milli
 func (f *fakeLooker) Lookup(ctx context.Context, text string) (*engine.Lookup, error) {
 	f.mu.Lock()
 	f.calls++
-	block, err := f.block, f.err
+	block, err, needs := f.block, f.err, f.needs
 	var v fakeVideo
 	var known bool
 	var late chan struct{}
@@ -93,7 +95,7 @@ func (f *fakeLooker) Lookup(ctx context.Context, text string) (*engine.Lookup, e
 	}
 	return &engine.Lookup{Link: l, Media: &platform.Media{Platform: "youtube", ID: l.ID,
 		Title:  "Big Buck Bunny 60fps 4K - Official Blender Foundation Short Film",
-		Author: "Blender", Duration: 634566 * time.Millisecond, PageURL: l.URL}, Options: bunnyOptions}, nil
+		Author: "Blender", Duration: 634566 * time.Millisecond, PageURL: l.URL}, Options: bunnyOptions, Needs: needs}, nil
 }
 
 // Thumbnail returns a generated 16:9 picture.

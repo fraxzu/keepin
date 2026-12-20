@@ -53,6 +53,8 @@ type fakeTools struct {
 	// client fetches a format when yt-dlp is asked to download it.
 	client  *http.Client
 	ytFetch int
+	// ytWarn is what yt-dlp prints on stderr.
+	ytWarn string
 }
 
 func (f *fakeTools) Run(ctx context.Context, c tool.Command) error {
@@ -64,6 +66,9 @@ func (f *fakeTools) Run(ctx context.Context, c tool.Command) error {
 		f.mu.Unlock()
 		if i := slices.Index(c.Args, "-o"); i >= 0 {
 			return f.download(ctx, out, c.Args[slices.Index(c.Args, "-f")+1], c.Args[i+1], c.Stdout)
+		}
+		if c.Stderr != nil && f.ytWarn != "" {
+			fmt.Fprint(c.Stderr, f.ytWarn)
 		}
 		fmt.Fprint(c.Stdout, out)
 		return nil

@@ -84,6 +84,9 @@ func newCDN(t *testing.T) *cdn {
 		c.probes[filepath.Base(r.URL.Path)]++
 		c.mu.Unlock()
 		switch filepath.Base(r.URL.Path) {
+		case "refused.mp4": // TikTok's media servers refuse other clients
+			http.Error(w, "refused", http.StatusForbidden)
+			return
 		case "busy.mp4": // a passing failure: the server is busy
 			http.Error(w, "busy", http.StatusServiceUnavailable)
 			return
@@ -616,5 +619,32 @@ func TestProbeFailuresDefiniteOrPassing(t *testing.T) {
 		if o.Class == 720 && !o.SizeEstimated {
 			t.Errorf("720p from an unverified stream is not marked estimated: %+v", o)
 		}
+	}
+}
+
+// A stream only yt-dlp's own client may fetch (TikTok) is refused to
+// Keepin's probe by design: kept on yt-dlp's metadata, unverified; and when
+// every probe of other streams is refused (403), the source refused
+// Keepin, which is not a missing format (review of the owner's fixes).
+func TestProbeRefusalsFetcherAndSource(t *testing.T) {
+	old := probeRetryWait
+	probeRetryWait = time.Millisecond
+	defer func() { probeRetryWait = old }()
+	c := newCDN(t)
+	tt := "https://www.tiktok.com/@a/video/7059698374567611694"
+	js := fmt.Sprintf(`{"_type":"video","id":"7059698374567611694","webpage_url":"%s","duration":6,
+"formats":[{"format_id":"play","url":"%s/refused.mp4","protocol":"https","ext":"mp4","vcodec":"h264","acodec":"aac","width":576,"height":1024}]}`, tt, c.srv.URL)
+	m, err := client(&fakeRunner{json: map[string]string{tt: js}}, c, components.YtDlp).Fetch(context.Background(), parse(t, tt))
+	if err != nil {
+		t.Fatalf("TikTok play format: %v", err)
+	}
+	if len(m.Streams) != 1 || !m.Streams[0].Unverified {
+		t.Fatalf("streams = %+v, want the play format kept, unverified", m.Streams)
+	}
+	page := "https://www.instagram.com/reel/Cabcdefghij/"
+	js2 := fmt.Sprintf(`{"_type":"video","id":"Cabcdefghij","webpage_url":"%s","duration":6,
+"formats":[{"format_id":"v","url":"%s/refused.mp4","protocol":"https","ext":"mp4","vcodec":"","acodec":""}]}`, page, c.srv.URL)
+	if _, err := client(&fakeRunner{json: map[string]string{page: js2}}, c, components.YtDlp).Fetch(context.Background(), parse(t, page)); apperr.CodeOf(err) != apperr.SourceRefused {
+		t.Fatalf("every probe refused: %v, want source_refused", err)
 	}
 }
