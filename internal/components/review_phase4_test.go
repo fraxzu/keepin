@@ -128,6 +128,7 @@ func TestCompletePartialIsNotDownloadedAgain(t *testing.T) {
 	e, r, h, content := cutEnv(t, 0)
 	m := e.manager(t, r)
 	os.MkdirAll(filepath.Join(e.dir, "staging"), 0o755)
+	m.own.Reserve(m.rel(m.partPath(r))) // made by Keepin
 	os.WriteFile(m.partPath(r), content, 0o644)
 	m.savePartial(r, &partial{SchemaVersion: 1, Asset: r.Asset, URL: r.URL, Size: r.Size, SHA256: r.SHA256, ETag: `"v1"`, Stored: r.Size})
 	e.dec.SetDecision(YtDlp, Granted, r.Publisher) // a partial exists only after consent

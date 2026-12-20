@@ -377,8 +377,12 @@ func (c *Checker) Download(ctx context.Context, progress func(done, total int64)
 	// A file of that name Keepin made before (a damaged copy) goes; one
 	// that is not Keepin's is never used or written over.
 	if _, err := os.Lstat(final); err == nil {
+		// Keepin's earlier copy (damaged) goes; a file it cannot prove is
+		// its own is moved whole into staging\kept, never removed.
 		if removed, _ := c.cfg.Owned.Remove(c.rel(final)); !removed {
-			return "", fmt.Errorf("%w: %s", owned.ErrForeign, name)
+			if _, err := c.cfg.Owned.SetAside(c.rel(final)); err != nil {
+				return "", fmt.Errorf("%w: %s", owned.ErrForeign, name)
+			}
 		}
 	}
 	err := c.downloadTo(ctx, a, part, progress)
@@ -423,7 +427,15 @@ func (c *Checker) downloadTo(ctx context.Context, a Artifact, part string, progr
 		return fmt.Errorf("update: the download server answered %d", res.StatusCode)
 	}
 	if err := c.cfg.Owned.Reserve(c.rel(part)); err != nil {
-		return err
+		if !errors.Is(err, owned.ErrForeign) {
+			return err
+		}
+		if _, aerr := c.cfg.Owned.SetAside(c.rel(part)); aerr != nil {
+			return err
+		}
+		if err := c.cfg.Owned.Reserve(c.rel(part)); err != nil {
+			return err
+		}
 	}
 	f, err := os.OpenFile(part, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o644)
 	if err != nil {

@@ -32,6 +32,7 @@ run time. The comparison that preceded the decision is kept in
 │   link · fsutil · apperr · platform                           │
 │   jobs (queue, queue.json) · history · settings · i18n        │
 │   update (signed manifest, daily check) · diag (local logs)   │
+│   owned (ledger of Keepin's own files)                        │
 └───────────────────────────────────────────────────────────────┘
 ```
 
@@ -97,6 +98,30 @@ the files Keepin manages go. `cmd/keepin-release` makes the owner's key
 pair offline and signs a release's manifest after asking the build its
 version. `internal/diag` (core) keeps a local log of codes, platforms,
 stages and versions only.
+
+**Keepin's own files (Codex review RC2-01, RC2-02).** Keepin removes
+only files it can prove it made. `internal/owned` keeps the data folder's
+ledger, `owned.json`. A file is entered before Keepin creates it, and
+sealed with its size and SHA-256 once complete. It counts as Keepin's
+only while the ledger holds it, it is reached without a link or junction,
+and it keeps its sealed content.
+
+The component manager and the update checker go through the ledger.
+Component files installed before the ledger existed are proven by their
+record in `components.json` with a matching hash. The start-up sweep,
+upgrades, Hapus and the uninstall clean-up remove nothing else, and a
+folder is removed only when it is empty.
+
+A file Keepin cannot prove is its own but which sits at a path Keepin
+needs (a changed component file, a partial download an earlier version
+left, a damaged update download) is never removed and never blocks: it
+is moved whole into `staging\kept\` and the work goes on. A damaged
+ledger is kept as `owned.json.damaged` and a new one starts; a ledger
+from a newer Keepin is held as it is, never written over, and only the
+files this run made count as Keepin's.
+
+yt-dlp and Deno keep their caches in a private temporary folder per run,
+outside the data folder, which is removed once the run ends.
 
 **yt-dlp gate (PRD v1.4).** yt-dlp is required for every search and
 download. The gate is in the app and the queue, not in the engine:

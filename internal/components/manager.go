@@ -288,6 +288,27 @@ func (m *Manager) adopt(rec *Installed) {
 	}
 }
 
+// reserve enters a path Keepin is about to write; a file there it cannot
+// prove is its own (an earlier Keepin's, or changed) is moved whole into
+// staging\kept first: never removed, and never in the way.
+func (m *Manager) reserve(abs string) error {
+	err := m.own.Reserve(m.rel(abs))
+	if errors.Is(err, owned.ErrForeign) {
+		if _, aerr := m.own.SetAside(m.rel(abs)); aerr == nil {
+			err = m.own.Reserve(m.rel(abs))
+		}
+	}
+	return err
+}
+
+// setAsideUnproven moves a file at abs that Keepin cannot prove is its own
+// into staging\kept; a file it can prove, or none, stays.
+func (m *Manager) setAsideUnproven(abs string) {
+	if _, err := os.Lstat(abs); err == nil && !m.own.Owns(m.rel(abs)) {
+		_, _ = m.own.SetAside(m.rel(abs))
+	}
+}
+
 // rel is a path's ledger form, relative to the data folder.
 func (m *Manager) rel(abs string) string {
 	r, _ := m.own.Rel(abs)
@@ -965,7 +986,7 @@ func (m *Manager) install(ctx context.Context, rel Release, it *item) error {
 	place := filepath.Join(stage, "files")
 	if rel.Archive == "zip" {
 		var limit int64 = 1 << 30
-		reserve := func(p string) error { return m.own.Reserve(m.rel(p)) }
+		reserve := m.reserve
 		if err := extract(pkg, rel.Files, place, limit, reserve); err != nil {
 			return err
 		}
@@ -1026,6 +1047,7 @@ func (m *Manager) install(ctx context.Context, rel Release, it *item) error {
 	}
 	aside := filepath.Join(stage, "previous")
 	var movedAside, placedFiles []string
+	var asideErr error
 	restore := func() {
 		for _, f := range placedFiles {
 			if m.own.Rename(m.rel(filepath.Join(final, f)), m.rel(filepath.Join(stage, "failed", f))) != nil {
@@ -1056,11 +1078,17 @@ func (m *Manager) install(ctx context.Context, rel Release, it *item) error {
 				return nil
 			}
 			sub, _ := filepath.Rel(final, p)
-			if m.own.Rename(r, m.rel(filepath.Join(aside, sub))) == nil {
-				movedAside = append(movedAside, sub)
+			if err := m.own.Rename(r, m.rel(filepath.Join(aside, sub))); err != nil {
+				asideErr = err
+				return filepath.SkipAll
 			}
+			movedAside = append(movedAside, sub)
 			return nil
 		})
+	}
+	if asideErr != nil {
+		restore()
+		return apperr.Wrap(apperr.ToolIntegrity, asideErr, "the component is in use; try again when it is done")
 	}
 	if err := os.MkdirAll(final, 0o755); err != nil {
 		restore()
@@ -1069,17 +1097,10 @@ func (m *Manager) install(ctx context.Context, rel Release, it *item) error {
 	for _, f := range rel.Files {
 		sub := filepath.FromSlash(f.To)
 		target := filepath.Join(final, sub)
-		// A file at a path Keepin's record names that no longer has its
-		// recorded content (a repair) cannot be proven Keepin's: it is not
-		// removed, but kept whole in staging\kept, out of the way.
-		if _, err := os.Lstat(target); err == nil && !m.own.Owns(m.rel(target)) && it.inst != nil && it.inst.Dir == inst.Dir {
-			if _, listed := it.inst.Files[f.To]; listed {
-				keptAs := filepath.Join(m.cfg.Dir, "staging", "kept", string(rel.Name)+"-"+rel.Version+"-"+randID()+"-"+filepath.Base(sub))
-				if os.MkdirAll(filepath.Dir(keptAs), 0o755) == nil {
-					_ = os.Rename(target, keptAs)
-				}
-			}
-		}
+		// A file there Keepin cannot prove is its own (changed, or left by
+		// a Keepin before the ledger) is not removed but kept whole in
+		// staging\kept, out of the way (RC2-01).
+		m.setAsideUnproven(target)
 		if err := m.own.Rename(m.rel(filepath.Join(place, sub)), m.rel(target)); err != nil {
 			restore()
 			if errors.Is(err, owned.ErrForeign) {
@@ -1096,8 +1117,13 @@ func (m *Manager) install(ctx context.Context, rel Release, it *item) error {
 		restore()
 		return err
 	}
-	if old != nil && old.Dir != inst.Dir && it.users == 0 {
-		m.removeVersion(rel.Name, old.Version, old)
+	if old != nil && old.Dir != inst.Dir {
+		// Proven by its record now, so a later sweep can remove it even
+		// if it is in use at this moment.
+		m.adopt(old)
+		if it.users == 0 {
+			m.removeVersion(rel.Name, old.Version, old)
+		}
 	}
 	return nil
 }
@@ -1264,8 +1290,11 @@ func (m *Manager) readPartial(rel Release) *partial {
 	p := m.partPath(rel)
 	// Only a partial download and record the ledger proves are Keepin's
 	// are gone on with; anything else there is not touched.
-	if !m.own.Owns(m.rel(p) + ".json") {
+	if !m.own.Owns(m.rel(p)+".json") || !m.own.Owns(m.rel(p)) {
+		m.setAsideUnproven(p + ".json")
+		m.setAsideUnproven(p)
 		_, _ = m.own.Remove(m.rel(p))
+		_, _ = m.own.Remove(m.rel(p) + ".json")
 		return nil
 	}
 	raw, err := os.ReadFile(p + ".json")
@@ -1388,7 +1417,7 @@ func (m *Manager) downloadFrom(ctx context.Context, rel Release, it *item, pt *p
 	}
 	// Entered before it is created: a file there that is not Keepin's is
 	// neither used nor written over.
-	if err := m.own.Reserve(m.rel(m.partPath(rel))); err != nil {
+	if err := m.reserve(m.partPath(rel)); err != nil {
 		return apperr.Wrap(apperr.FolderDenied, err, "staging the download")
 	}
 	f, err := os.OpenFile(m.partPath(rel), flag, 0o644)

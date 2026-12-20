@@ -96,3 +96,51 @@ func TestRepairKeepsWhatItCannotProve(t *testing.T) {
 		t.Errorf("kept aside = %q", b)
 	}
 }
+
+// Reviewer finding: a partial download an earlier Keepin (rc.2) left at
+// the fixed path, which the ledger never knew, does not block an install:
+// it is moved whole into staging\kept and the install goes on.
+func TestEarlierPartialDoesNotBlock(t *testing.T) {
+	e := newEnv(t)
+	r := e.pub.exeRelease("1", []byte("tool 1"))
+	m := e.manager(t, r)
+	part := m.partPath(r)
+	os.MkdirAll(filepath.Dir(part), 0o755)
+	os.WriteFile(part, []byte("bagian lama"), 0o644)
+	os.WriteFile(part+".json", []byte(`{"schemaVersion":1}`), 0o644)
+	m = e.manager(t, r)
+	m.Install(YtDlp)
+	if s := settle(t, m, YtDlp); s.Phase != Ready {
+		t.Fatalf("install over an earlier partial: %+v %v", s, s.Err)
+	}
+	kept, _ := filepath.Glob(filepath.Join(e.dir, "staging", "kept", "*"+filepath.Base(part)))
+	if len(kept) != 1 {
+		t.Fatalf("the earlier partial was not kept aside: %v", kept)
+	}
+	if b, _ := os.ReadFile(kept[0]); string(b) != "bagian lama" {
+		t.Errorf("kept aside = %q", b)
+	}
+}
+
+// Reviewer finding: a ledger of a newer Keepin is held, never written
+// over, and still lets this Keepin install and remove what it made now.
+func TestHeldLedgerStillInstalls(t *testing.T) {
+	e := newEnv(t)
+	newer := []byte(`{"schemaVersion":99,"files":{"bin/yt-dlp/9/x":{}}}`)
+	os.WriteFile(filepath.Join(e.dir, "owned.json"), newer, 0o644)
+	r := e.pub.exeRelease("1", []byte("tool 1"))
+	m := e.manager(t, r)
+	m.Install(YtDlp)
+	if s := settle(t, m, YtDlp); s.Phase != Ready {
+		t.Fatalf("install with a held ledger: %+v %v", s, s.Err)
+	}
+	if err := m.Remove(YtDlp); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(e.dir, "bin", "yt-dlp", "1", "tool.exe")); err == nil {
+		t.Error("what this Keepin made now stayed after Hapus")
+	}
+	if b, _ := os.ReadFile(filepath.Join(e.dir, "owned.json")); string(b) != string(newer) {
+		t.Errorf("the newer ledger was written over: %s", b)
+	}
+}

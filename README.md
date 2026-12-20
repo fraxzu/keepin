@@ -153,6 +153,7 @@ internal/update/          signed update manifest and the daily check (core)
 internal/diag/            local diagnostics with nothing personal (core)
 internal/history/         finished downloads, history.json (core)
 internal/selfupdate/      puts an update in place on close, takes it back (host)
+internal/owned/           ledger of the files Keepin made, the only ones it removes (core)
 internal/dataclean/       the uninstaller's removal of Keepin's own files (host)
 cmd/keepin-release/       the owner's offline release tool: keys, signing (host)
 installer/                Inno Setup script of the per-user installer

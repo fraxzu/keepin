@@ -178,4 +178,16 @@ func TestLedgerNeverFollowsAJunction(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(elsewhere, "klip.mp4")); string(b) != "pengguna" {
 		t.Fatal("a file behind a junction was removed")
 	}
+	// Nor is a file moved through one (reviewer finding: Rename).
+	if err := l.Reserve("staging/a.bin"); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "staging"), "a.bin", "keepin")
+	l.Seal("staging/a.bin")
+	if err := l.Rename("staging/a.bin", "staging/x/a.bin"); err == nil {
+		t.Error("a file was moved through a junction")
+	}
+	if _, err := os.Lstat(filepath.Join(elsewhere, "a.bin")); err == nil {
+		t.Error("a file landed behind a junction")
+	}
 }

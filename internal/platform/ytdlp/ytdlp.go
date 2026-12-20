@@ -148,17 +148,19 @@ func (c *Client) run(ctx context.Context, exe string, deno *components.Lease, pa
 		args = append(args, "--js-runtimes", "deno:"+deno.Exe)
 	}
 	env := []string{"DENO_NO_UPDATE_CHECK=1"}
-	if work, err := os.MkdirTemp(c.TempRoot, "keepin-ytdlp-"); err == nil {
-		defer removeRunDir(work)
-		args = append(args, "--cache-dir", filepath.Join(work, "yt-dlp"))
-		env = append(env, "DENO_DIR="+filepath.Join(work, "deno"))
-	} else {
-		args = append(args, "--no-cache-dir")
+	// A private folder for this run, or no run: without one Deno would
+	// keep its cache in a folder of its own choosing.
+	work, err := os.MkdirTemp(c.TempRoot, "keepin-ytdlp-")
+	if err != nil {
+		return nil, nil, apperr.Wrap(apperr.FolderDenied, err, "creating the run's temporary folder")
 	}
+	defer removeRunDir(work)
+	args = append(args, "--cache-dir", filepath.Join(work, "yt-dlp"))
+	env = append(env, "DENO_DIR="+filepath.Join(work, "deno"))
 	args = append(args, "--no-playlist", "--socket-timeout", "30", "-J", "--", page)
 	stdout := &tool.Limited{Max: maxJSON}
 	stderr := &tool.Limited{Max: maxStderr}
-	err := c.Runner.Run(ctx, tool.Command{Path: exe, Args: args, Env: env, Stdout: stdout, Stderr: stderr})
+	err = c.Runner.Run(ctx, tool.Command{Path: exe, Args: args, Env: env, Stdout: stdout, Stderr: stderr})
 	if err != nil {
 		if ctx.Err() != nil {
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -960,6 +962,18 @@ func (p *progressLines) Write(b []byte) (int, error) {
 // Links and junctions in it are not followed or removed; a folder goes
 // only once empty.
 func removeRunDir(dir string) {
+	// A process the run started may still hold a file a moment after it
+	// was ended: tried once more.
+	for try := 0; try < 2; try++ {
+		removeRunFiles(dir)
+		if _, err := os.Lstat(dir); err != nil {
+			return
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+}
+
+func removeRunFiles(dir string) {
 	var dirs []string
 	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		switch {

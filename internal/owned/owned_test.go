@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func put(t *testing.T, dir, rel, body string) {
@@ -103,9 +104,15 @@ func TestRenameAndWriteFile(t *testing.T) {
 	if !l.Owns("staging/x-1.part.json") || l.Owns("staging/x-1.part.json.new") {
 		t.Fatal("WriteFile ownership")
 	}
+	// A file Keepin cannot prove at a path it needs is moved whole into
+	// staging/kept, never removed, and no longer blocks Keepin.
 	put(t, dir, "staging/y.json", "personal")
-	if err := l.WriteFile("staging/y.json", []byte("{}"), nil); !errors.Is(err, ErrForeign) || read(dir, "staging/y.json") != "personal" {
+	if err := l.WriteFile("staging/y.json", []byte("{}"), nil); err != nil || read(dir, "staging/y.json") != "{}" {
 		t.Fatalf("WriteFile over a foreign file: %v", err)
+	}
+	kept, _ := filepath.Glob(filepath.Join(dir, "staging", "kept", "*-y.json"))
+	if len(kept) != 1 || read(dir, "staging/kept/"+filepath.Base(kept[0])) != "personal" {
+		t.Fatalf("the foreign file was not kept whole aside: %v", kept)
 	}
 }
 
@@ -146,5 +153,94 @@ func TestNoLinkFollowed(t *testing.T) {
 	l.RemoveTree("bin")
 	if read(elsewhere, "yt-dlp.exe") != "personal" {
 		t.Fatal("a file behind a junction was removed")
+	}
+}
+
+// A stop between rewriting a file and sealing it leaves it proven, by its
+// new content (written after it was entered) or by its old one (Codex
+// review: ledger saved before the move).
+func TestStopBetweenWriteAndSeal(t *testing.T) {
+	dir := t.TempDir()
+	l := Open(dir, nil)
+	if err := l.WriteFile("staging/a.part.json", []byte(`{"stored":1}`), nil); err != nil {
+		t.Fatal(err)
+	}
+	// Entered for the next write, stopped before the file changed.
+	if err := l.Reserve("staging/a.part.json"); err != nil {
+		t.Fatal(err)
+	}
+	if !Open(dir, nil).Owns("staging/a.part.json") {
+		t.Fatal("the old content no longer proves the file")
+	}
+	// Stopped after the file changed, before the seal.
+	time.Sleep(10 * time.Millisecond)
+	put(t, dir, "staging/a.part.json", `{"stored":2}`)
+	l2 := Open(dir, nil)
+	if !l2.Owns("staging/a.part.json") {
+		t.Fatal("the new content is not proven")
+	}
+	if err := l2.WriteFile("staging/a.part.json", []byte(`{"stored":3}`), nil); err != nil {
+		t.Fatalf("the next write was refused: %v", err)
+	}
+}
+
+// A rename saves the target's entries first: after the move, a new
+// session proves the file at its new place.
+func TestRenameSurvivesARestart(t *testing.T) {
+	dir := t.TempDir()
+	l := Open(dir, nil)
+	l.Reserve("staging/x/f.exe")
+	put(t, dir, "staging/x/f.exe", "tool")
+	l.Seal("staging/x/f.exe")
+	if err := l.Rename("staging/x/f.exe", "bin/x/1/f.exe"); err != nil {
+		t.Fatal(err)
+	}
+	if !Open(dir, nil).Owns("bin/x/1/f.exe") {
+		t.Fatal("the moved file is not proven after a restart")
+	}
+}
+
+// A ledger of a newer Keepin is never written over; what this session
+// enters is still proven, so Keepin keeps working.
+func TestNewerLedgerHeldButSessionWorks(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, File, `{"schemaVersion":9,"files":{}}`)
+	l := Open(dir, nil)
+	if err := l.Reserve("staging/a.part"); err != nil {
+		t.Fatal(err)
+	}
+	put(t, dir, "staging/a.part", "keepin")
+	if !l.Owns("staging/a.part") {
+		t.Fatal("this session's file is not proven")
+	}
+	if err := l.WriteFile("staging/a.part.json", []byte("{}"), nil); err != nil {
+		t.Fatalf("WriteFile with a held ledger: %v", err)
+	}
+	if read(dir, File) != `{"schemaVersion":9,"files":{}}` {
+		t.Fatal("a newer ledger was written over")
+	}
+}
+
+// A damaged ledger is kept as owned.json.damaged and a new one begins:
+// Keepin goes on, and what the damaged one held stays on disk.
+func TestDamagedLedgerStartsAnew(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, "staging/old.part", "earlier")
+	put(t, dir, File, "{damaged")
+	l := Open(dir, nil)
+	if l.Owns("staging/old.part") {
+		t.Fatal("a file the damaged ledger held is proven")
+	}
+	if err := l.Reserve("staging/new.part"); err != nil {
+		t.Fatal(err)
+	}
+	if read(dir, File+".damaged") != "{damaged" {
+		t.Fatal("the damaged ledger was not kept beside the new one")
+	}
+	if !Open(dir, nil).Owns("staging/new.part") && read(dir, "staging/new.part") == "" {
+		put(t, dir, "staging/new.part", "x")
+	}
+	if read(dir, "staging/old.part") != "earlier" {
+		t.Fatal("a file was removed")
 	}
 }

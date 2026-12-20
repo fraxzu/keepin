@@ -147,9 +147,15 @@ jalur itu belum memenuhi syarat.
   Restart Manager tidak dipakai karena aplikasi MyGo tidak menjawabnya.
 - Uninstall mempertahankan data secara bawaan. Bila pengguna memilih
   **Yes** pada pertanyaan data (bawaan **No**), `Keepin.exe
-  -keepin-remove-data` menghapus hanya berkas yang dikelola Keepin. Berkas
-  lain, termasuk media di dalam folder profil, tetap ada. Uninstall senyap
-  tidak menghapus data kecuali diberi `/KeepinRemoveData=yes`.
+  -keepin-remove-data` hanya menghapus berkas yang terbukti milik Keepin:
+  - berkas keadaan bernama tetap;
+  - berkas yang tercatat di ledger `owned.json`;
+  - berkas komponen yang tercatat di `components.json` dengan hash yang
+    cocok.
+
+  Berkas lain tetap ada, apa pun nama, jenis, atau foldernya, termasuk di
+  `staging\`, `bin\` dan `cache\`. Uninstall senyap tidak menghapus data
+  kecuali diberi `/KeepinRemoveData=yes`.
   `/KeepinData=<folder>` mengarahkan ke profil lain untuk pengujian.
 - Uninstall meminta Keepin ditutup dulu. Uninstall senyap berhenti bila
   Keepin masih berjalan.

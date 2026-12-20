@@ -298,6 +298,36 @@ func TestProgressAndStaleDownloads(t *testing.T) {
 	}
 }
 
+// Reviewer finding: a damaged copy of the download, or a file Keepin
+// never made under its name, does not block the update: it is moved whole
+// into staging\kept and the update is downloaded again.
+func TestDamagedDownloadIsFetchedAgain(t *testing.T) {
+	h, s, dir := newHost(t), newSigner(t), t.TempDir()
+	h.publish(t, s, 7, "0.5.0", []byte("Keepin 0.5.0"))
+	c := checker(t, h, s, dir)
+	c.Check(context.Background())
+	path, err := c.Download(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(path, []byte("Keepin 0.5.0 rusak"), 0o644)
+	again := checker(t, h, s, dir)
+	p, err := again.Download(context.Background(), nil)
+	if err != nil || p != path || h.served != 2 {
+		t.Fatalf("after damage: %s %v, served %d", p, err, h.served)
+	}
+	if b, _ := os.ReadFile(p); string(b) != "Keepin 0.5.0" {
+		t.Errorf("downloaded %q", b)
+	}
+	kept, _ := filepath.Glob(filepath.Join(dir, "staging", "kept", "*"+filepath.Base(path)))
+	if len(kept) != 1 {
+		t.Fatalf("the damaged copy was not kept aside: %v", kept)
+	}
+	if b, _ := os.ReadFile(kept[0]); string(b) != "Keepin 0.5.0 rusak" {
+		t.Errorf("kept aside = %q", b)
+	}
+}
+
 // A failed check is tried again after an hour, not at every start, nor
 // only a day later.
 func TestFailedCheckRetriesWithinTheDay(t *testing.T) {

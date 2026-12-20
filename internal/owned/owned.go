@@ -46,6 +46,10 @@ type Entry struct {
 	Since  time.Time `json:"since"`
 	Size   int64     `json:"size,omitempty"`
 	SHA256 string    `json:"sha256,omitempty"`
+	// PrevSize and PrevSHA256 are the sealed content an open entry is
+	// replacing: until the new content is sealed, either proves the file.
+	PrevSize   int64  `json:"prevSize,omitempty"`
+	PrevSHA256 string `json:"prevSha256,omitempty"`
 }
 
 type body struct {
@@ -60,17 +64,21 @@ type Ledger struct {
 	file fsutil.StateFile
 	mu   sync.Mutex
 	recs map[string]Entry
-	// held: the ledger could not be read (damaged, newer): nothing is
-	// proven, so nothing is removed, and it is not overwritten.
+	// held: the ledger belongs to a newer Keepin or could not be read: it
+	// is not overwritten, and only what this session entered is proven.
 	held bool
-	now  func() time.Time
+	// session are the paths entered since Open.
+	session map[string]bool
+	now     func() time.Time
 }
 
-// Open reads the ledger of dir. A ledger that cannot be read proves
-// nothing: Keepin then removes nothing, and new entries are kept in memory
-// only.
+// Open reads the ledger of dir. A damaged ledger is kept beside it as
+// owned.json.damaged at the first save and a new one begins (PRD 10.2):
+// what it held is no longer proven, so it stays on disk. A ledger of a
+// newer Keepin, or one that could not be read, is never written over;
+// only what this session enters is proven then.
 func Open(dir string, replace func(src, dst string) error) *Ledger {
-	l := &Ledger{dir: dir, recs: map[string]Entry{}, now: time.Now,
+	l := &Ledger{dir: dir, recs: map[string]Entry{}, session: map[string]bool{}, now: time.Now,
 		file: fsutil.StateFile{Path: filepath.Join(dir, File), Schema: 1, Replace: replace}}
 	var b body
 	switch err := l.file.Load(&b); {
@@ -80,7 +88,8 @@ func Open(dir string, replace func(src, dst string) error) *Ledger {
 				l.recs[rel] = e
 			}
 		}
-	case errors.Is(err, fs.ErrNotExist):
+	case errors.Is(err, fsutil.ErrDamagedFile):
+		// A new ledger; the first save keeps the damaged one beside it.
 	default:
 		l.held = true
 	}
@@ -121,28 +130,67 @@ func (l *Ledger) saveLocked() error {
 	return l.file.Save(body{SchemaVersion: 1, Files: l.recs})
 }
 
-// Reserve enters rel before Keepin creates it. A file already there that
-// the ledger does not hold is someone else's: ErrForeign, and it is left
-// as it is. Reserving a path the ledger already holds keeps its entry
-// open.
+// Reserve enters rel before Keepin creates or rewrites it. A file already
+// there that Keepin cannot prove is its own is someone else's: ErrForeign,
+// and it is left as it is (SetAside moves it out of the way, whole). A
+// sealed file Keepin rewrites stays proven by its old content until the
+// new one is sealed.
 func (l *Ledger) Reserve(rel string) error {
 	rel, ok := clean(rel)
 	if !ok {
 		return fmt.Errorf("owned: %q is outside the data folder", rel)
 	}
+	if _, err := os.Lstat(l.abs(rel)); err == nil && !l.Owns(rel) {
+		return fmt.Errorf("%w: %s", ErrForeign, rel)
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if _, known := l.recs[rel]; !known {
-		if _, err := os.Lstat(l.abs(rel)); err == nil {
-			return fmt.Errorf("%w: %s", ErrForeign, rel)
-		}
-	}
-	e := l.recs[rel]
-	if !e.Open || e.Since.IsZero() {
+	l.reserveLocked(rel)
+	return l.saveLocked()
+}
+
+func (l *Ledger) reserveLocked(rel string) {
+	e, known := l.recs[rel]
+	switch {
+	case known && e.Open && !e.Since.IsZero():
+		// Already open (a download going on): kept as it is.
+	case known && !e.Open:
+		e = Entry{Open: true, Since: l.now().UTC().Add(-2 * time.Second), PrevSize: e.Size, PrevSHA256: e.SHA256}
+	default:
 		e = Entry{Open: true, Since: l.now().UTC().Add(-2 * time.Second)}
 	}
 	l.recs[rel] = e
-	return l.saveLocked()
+	l.session[rel] = true
+}
+
+// SetAside moves a file Keepin cannot prove is its own out of a path
+// Keepin needs, whole, into staging/kept: it is never removed, and it no
+// longer blocks Keepin (a file an earlier Keepin left there, or a changed
+// copy). It returns where it went.
+func (l *Ledger) SetAside(rel string) (string, error) {
+	rel, ok := clean(rel)
+	if !ok || l.throughLink(rel) {
+		return "", fmt.Errorf("owned: %q cannot be set aside", rel)
+	}
+	st, err := os.Lstat(l.abs(rel))
+	if err != nil {
+		return "", err
+	}
+	if !st.Mode().IsRegular() {
+		return "", fmt.Errorf("%w: %s is not a plain file", ErrForeign, rel)
+	}
+	to := "staging/kept/" + fmt.Sprintf("%d", l.now().UnixNano()) + "-" + filepath.Base(l.abs(rel))
+	if err := os.MkdirAll(filepath.Dir(l.abs(to)), 0o755); err != nil {
+		return "", err
+	}
+	if err := os.Rename(l.abs(rel), l.abs(to)); err != nil {
+		return "", err
+	}
+	l.mu.Lock()
+	delete(l.recs, rel)
+	_ = l.saveLocked()
+	l.mu.Unlock()
+	return to, nil
 }
 
 // Seal records rel's current size and hash: from now on it is Keepin's
@@ -189,6 +237,7 @@ func (l *Ledger) SealAs(rel, sum string, n int64) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.recs[rel] = Entry{Since: l.now().UTC(), Size: n, SHA256: sum}
+	l.session[rel] = true
 	return l.saveLocked()
 }
 
@@ -214,23 +263,27 @@ func (l *Ledger) Owns(rel string) bool {
 	}
 	l.mu.Lock()
 	e, known := l.recs[rel]
-	held := l.held
+	unproven := l.held && !l.session[rel]
 	l.mu.Unlock()
-	if !known || held || l.throughLink(rel) {
+	if !known || unproven || l.throughLink(rel) {
 		return false
 	}
 	st, err := os.Lstat(l.abs(rel))
 	if err != nil || !st.Mode().IsRegular() {
 		return false
 	}
+	same := func(size int64, sha string) bool {
+		if sha == "" || st.Size() != size {
+			return false
+		}
+		sum, _, err := hashFile(l.abs(rel))
+		return err == nil && sum == sha
+	}
 	if e.Open {
-		return !st.ModTime().Before(e.Since)
+		// Written since it was entered, or still the content it replaces.
+		return !st.ModTime().Before(e.Since) || same(e.PrevSize, e.PrevSHA256)
 	}
-	if st.Size() != e.Size {
-		return false
-	}
-	sum, _, err := hashFile(l.abs(rel))
-	return err == nil && sum == e.SHA256
+	return same(e.Size, e.SHA256)
 }
 
 // Remove deletes rel when it is Keepin's, and forgets it when it is gone.
@@ -267,31 +320,59 @@ func (l *Ledger) Rename(from, to string) error {
 	if !ok1 || !ok2 {
 		return fmt.Errorf("owned: rename outside the data folder")
 	}
+	if l.throughLink(from) || l.throughLink(to) {
+		return fmt.Errorf("owned: a link or junction on the way: %s or %s", from, to)
+	}
 	if _, err := os.Lstat(l.abs(to)); err == nil {
 		return fmt.Errorf("%w: %s", ErrForeign, to)
 	}
 	if err := os.MkdirAll(filepath.Dir(l.abs(to)), 0o755); err != nil {
 		return err
 	}
+	// The target's entries are saved before the move, so a stop in between
+	// leaves the moved files proven (a rename keeps their content and
+	// times); the source's go after.
+	l.mu.Lock()
+	moved := map[string]Entry{}
+	for k, e := range l.recs {
+		switch {
+		case k == from:
+			moved[to] = e
+		case strings.HasPrefix(k, from+"/"):
+			moved[to+strings.TrimPrefix(k, from)] = e
+		}
+	}
+	for k, e := range moved {
+		l.recs[k] = e
+		l.session[k] = true
+	}
+	if len(moved) > 0 {
+		if err := l.saveLocked(); err != nil {
+			for k := range moved {
+				delete(l.recs, k)
+			}
+			l.mu.Unlock()
+			return err
+		}
+	}
+	l.mu.Unlock()
 	if err := os.Rename(l.abs(from), l.abs(to)); err != nil {
+		l.mu.Lock()
+		for k := range moved {
+			delete(l.recs, k)
+		}
+		_ = l.saveLocked()
+		l.mu.Unlock()
 		return err
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	moved := false
-	for k, e := range l.recs {
-		switch {
-		case k == from:
+	for k := range l.recs {
+		if k == from || strings.HasPrefix(k, from+"/") {
 			delete(l.recs, k)
-			l.recs[to] = e
-			moved = true
-		case strings.HasPrefix(k, from+"/"):
-			delete(l.recs, k)
-			l.recs[to+strings.TrimPrefix(k, from)] = e
-			moved = true
 		}
 	}
-	if moved {
+	if len(moved) > 0 {
 		return l.saveLocked()
 	}
 	return nil
@@ -371,11 +452,28 @@ func (l *Ledger) WriteFile(rel string, data []byte, replace func(src, dst string
 	}
 	tmp := rel + ".new"
 	if err := l.Reserve(tmp); err != nil {
-		return err
+		if !errors.Is(err, ErrForeign) {
+			return err
+		}
+		if _, aerr := l.SetAside(tmp); aerr != nil {
+			return err
+		}
+		if err := l.Reserve(tmp); err != nil {
+			return err
+		}
 	}
-	if _, err := os.Lstat(l.abs(rel)); err == nil && !l.Owns(rel) {
-		l.Forget(tmp)
-		return fmt.Errorf("%w: %s", ErrForeign, rel)
+	// The target is entered (open, its old content still proving it)
+	// before it is replaced: a stop in between leaves it proven.
+	if err := l.Reserve(rel); err != nil {
+		if !errors.Is(err, ErrForeign) {
+			return err
+		}
+		if _, aerr := l.SetAside(rel); aerr != nil {
+			return err
+		}
+		if err := l.Reserve(rel); err != nil {
+			return err
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(l.abs(tmp)), 0o755); err != nil {
 		return err
@@ -406,6 +504,7 @@ func (l *Ledger) WriteFile(rel string, data []byte, replace func(src, dst string
 	l.mu.Lock()
 	delete(l.recs, tmp)
 	l.recs[rel] = Entry{Since: l.now().UTC(), Size: int64(len(data)), SHA256: hex.EncodeToString(sum[:])}
+	l.session[rel] = true
 	err = l.saveLocked()
 	l.mu.Unlock()
 	return err

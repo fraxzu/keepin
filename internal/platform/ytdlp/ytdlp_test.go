@@ -437,6 +437,22 @@ func TestRunCachesAreTemporary(t *testing.T) {
 	}
 }
 
+// Without a private folder for the run there is no run: Deno would
+// otherwise keep its cache in a folder of its own choosing.
+func TestNoRunWithoutItsTemporaryFolder(t *testing.T) {
+	notAFolder := filepath.Join(t.TempDir(), "file")
+	os.WriteFile(notAFolder, []byte("x"), 0o644)
+	page := "https://www.tiktok.com/@a/video/7059698374567611694"
+	ran := false
+	r := &fakeRunner{json: map[string]string{page: `{"_type":"video","id":"7059698374567611694","webpage_url":"` + page + `","duration":6,"formats":[]}`}}
+	r.seen = func([]string) { ran = true }
+	cl := client(r, nil, components.YtDlp)
+	cl.TempRoot = notAFolder
+	if _, err := cl.Fetch(context.Background(), parse(t, page)); err == nil || ran {
+		t.Fatalf("ran without its temporary folder: ran=%v err=%v", ran, err)
+	}
+}
+
 func TestKeepsFragmentedMP4FromProbe(t *testing.T) {
 	c := newCDN(t)
 	page := "https://www.youtube.com/watch?v=V3BwDnShUCk"
