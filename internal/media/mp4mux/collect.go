@@ -1,6 +1,7 @@
 package mp4mux
 
 import (
+	"encoding/binary"
 	"fmt"
 	"math"
 	"os"
@@ -34,6 +35,9 @@ type track struct {
 	// mediaDur is the sum of the sample durations.
 	mediaDur uint64
 	edits    []mp4.ElstEntry
+	// fragNoFlags is true when fragment samples were collected for a video
+	// track and every sample had Flags == 0 (no trun/tfhd/trex flags at all).
+	fragNoFlags bool
 }
 
 // inputFile is one opened, parsed input.
@@ -115,6 +119,9 @@ func (in *inputFile) tracks(index int) ([]*track, error) {
 			if s.off < 0 || s.off+int64(s.size) > in.size {
 				return nil, fmt.Errorf("%w: sample data lies outside the file (truncated download?)", ErrInput)
 			}
+		}
+		if t.fragNoFlags && t.handler == "vide" {
+			t.detectSyncFromNALUs()
 		}
 	}
 	return out, nil
@@ -212,6 +219,8 @@ func (in *inputFile) collectFragments(byID map[uint32]*track) error {
 	// next is each track's decode time after its last sample.
 	next := map[uint32]uint64{}
 	started := map[uint32]bool{}
+	fragSamples := map[uint32]int{}
+	hasFlags := map[uint32]bool{}
 	for id, t := range byID {
 		if len(t.samples) > 0 {
 			next[id], started[id] = t.mediaDur, true
@@ -223,8 +232,9 @@ func (in *inputFile) collectFragments(byID map[uint32]*track) error {
 			if moof == nil {
 				continue
 			}
+			moofEnd := int64(moof.StartPos + moof.Size())
 			var prevEnd int64 = -1
-			for _, traf := range moof.Trafs {
+			for ti, traf := range moof.Trafs {
 				tfhd := traf.Tfhd
 				if tfhd == nil {
 					return fmt.Errorf("%w: traf without tfhd", ErrInput)
@@ -272,16 +282,22 @@ func (in *inputFile) collectFragments(byID map[uint32]*track) error {
 					trun.AddSampleDefaultValues(tfhd, trex[tfhd.TrackID])
 					if trun.HasDataOffset() {
 						pos = base + int64(trun.DataOffset)
+					} else if ti == 0 && !tfhd.HasBaseDataOffset() && len(trun.Samples) > 0 && pos < moofEnd {
+						return fmt.Errorf("%w: fragment sample data lacks offset and starts inside moof", ErrInput)
 					}
 					for _, s := range trun.Samples {
 						if t != nil {
+							fragSamples[tfhd.TrackID]++
+							if s.Flags != 0 {
+								hasFlags[tfhd.TrackID] = true
+							}
 							t.samples = append(t.samples, sample{
 								off: pos, size: s.Size, dur: s.Dur, cto: s.CompositionTimeOffset,
-								// A sync sample is one whose sample_is_non_sync_sample
-								// flag is clear (ISO/IEC 14496-12 8.8.3.1);
-								// sample_depends_on is informative only, and
-								// YouTube leaves it 0 (unknown).
-								sync: s.Flags&mp4.NonSyncSampleFlags == 0 || t.handler == "soun",
+								// A sync sample must have sample_is_non_sync_sample clear
+								// and must not declare sample_depends_on == 1 (depends on
+								// another picture). YouTube leaves sample_depends_on == 0
+								// (unknown) on keyframes, which stays accepted.
+								sync: (s.Flags&mp4.NonSyncSampleFlags == 0 && (s.Flags>>24)&0x3 != 1) || t.handler == "soun",
 							})
 							t.mediaDur += uint64(s.Dur)
 						}
@@ -294,7 +310,130 @@ func (in *inputFile) collectFragments(byID map[uint32]*track) error {
 			}
 		}
 	}
+	for id, t := range byID {
+		if t.handler == "vide" && fragSamples[id] > 0 && !hasFlags[id] {
+			t.fragNoFlags = true
+		}
+	}
 	return nil
+}
+
+// detectSyncFromNALUs inspects length-prefixed AVC/HEVC NAL unit headers
+// when a fragmented video track had Flags == 0 on every sample. Without
+// this guard, every sample would look like a sync sample and mux.go would
+// omit stss, breaking seeking and WhatsApp trimming.
+func (t *track) detectSyncFromNALUs() {
+	stsd := t.trak.Mdia.Minf.Stbl.Stsd
+	if len(stsd.Children) == 0 {
+		return
+	}
+	vse, ok := stsd.Children[0].(*mp4.VisualSampleEntryBox)
+	if !ok {
+		return
+	}
+	var isHEVC bool
+	nalLenSize := 4
+	switch {
+	case vse.AvcC != nil || vse.Type() == "avc1" || vse.Type() == "avc3":
+		isHEVC = false
+	case vse.HvcC != nil || vse.Type() == "hvc1" || vse.Type() == "hev1":
+		isHEVC = true
+		if vse.HvcC != nil {
+			if n := int(vse.HvcC.LengthSizeMinusOne) + 1; n == 1 || n == 2 || n == 4 {
+				nalLenSize = n
+			}
+		}
+	default:
+		return
+	}
+	detected := make([]bool, len(t.samples))
+	syncCount := 0
+	for i, s := range t.samples {
+		isSync, parsed := sampleIsSyncNALU(t.file, s.off, s.size, nalLenSize, isHEVC)
+		if !parsed {
+			return
+		}
+		detected[i] = isSync
+		if isSync {
+			syncCount++
+		}
+	}
+	if syncCount == 0 {
+		return
+	}
+	for i := range t.samples {
+		t.samples[i].sync = detected[i]
+	}
+}
+
+// sampleIsSyncNALU walks length-prefixed AVC or HEVC NAL units in one
+// sample without loading the payload into memory. It returns (isIDR, true)
+// when the sample is validly framed and contains at least one VCL NAL unit.
+func sampleIsSyncNALU(f *os.File, off int64, size uint32, nalLenSize int, isHEVC bool) (bool, bool) {
+	if f == nil || size == 0 {
+		return false, false
+	}
+	var buf [6]byte
+	hdrBytes := 1
+	if isHEVC {
+		hdrBytes = 2
+	}
+	pos := int64(0)
+	end := int64(size)
+	sawVCL := false
+	isSync := false
+	for pos < end {
+		if pos+int64(nalLenSize) > end {
+			return false, false
+		}
+		if _, err := f.ReadAt(buf[:nalLenSize], off+pos); err != nil {
+			return false, false
+		}
+		var nalLen int64
+		switch nalLenSize {
+		case 1:
+			nalLen = int64(buf[0])
+		case 2:
+			nalLen = int64(binary.BigEndian.Uint16(buf[:2]))
+		case 4:
+			nalLen = int64(binary.BigEndian.Uint32(buf[:4]))
+		default:
+			return false, false
+		}
+		pos += int64(nalLenSize)
+		if nalLen < int64(hdrBytes) || pos+nalLen > end {
+			return false, false
+		}
+		if _, err := f.ReadAt(buf[:hdrBytes], off+pos); err != nil {
+			return false, false
+		}
+		if buf[0]&0x80 != 0 {
+			// forbidden_zero_bit must be 0 in valid AVC/HEVC NAL units.
+			return false, false
+		}
+		if isHEVC {
+			nalType := (buf[0] >> 1) & 0x3f
+			if nalType >= 19 && nalType <= 21 {
+				isSync = true
+			}
+			if nalType <= 31 {
+				sawVCL = true
+			}
+		} else {
+			nalType := buf[0] & 0x1f
+			if nalType == 5 {
+				isSync = true
+			}
+			if nalType >= 1 && nalType <= 5 {
+				sawVCL = true
+			}
+		}
+		pos += nalLen
+	}
+	if !sawVCL {
+		return false, false
+	}
+	return isSync, true
 }
 
 // closeAll closes the inputs.

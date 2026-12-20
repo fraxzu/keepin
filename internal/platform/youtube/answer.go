@@ -30,6 +30,11 @@ type playerAnswer struct {
 			} `json:"thumbnails"`
 		} `json:"thumbnail"`
 	} `json:"videoDetails"`
+	PlayerConfig struct {
+		AudioConfig struct {
+			LoudnessDB *number `json:"loudnessDb"`
+		} `json:"audioConfig"`
+	} `json:"playerConfig"`
 	StreamingData struct {
 		ExpiresInSeconds number         `json:"expiresInSeconds"`
 		Formats          []playerFormat `json:"formats"`
@@ -54,6 +59,7 @@ type playerFormat struct {
 	AudioSampleRate   number            `json:"audioSampleRate"`
 	SpatialAudioType  string            `json:"spatialAudioType"`
 	IsDrc             bool              `json:"isDrc"`
+	LoudnessDB        *number           `json:"loudnessDb"`
 	Type              string            `json:"type"`
 	TargetDurationSec number            `json:"targetDurationSec"`
 	LastModified      string            `json:"lastModified"`

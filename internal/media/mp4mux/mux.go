@@ -473,15 +473,22 @@ func (p *plan) ftyp(audioOnly bool) *mp4.FtypBox {
 	if audioOnly {
 		return mp4.NewFtyp("M4A ", 0x200, []string{"M4A ", "isom", "iso2", "mp41"})
 	}
-	brands := []string{"isom", "iso2", "mp41"}
+	brands := []string{"isom", "iso2"}
 	for _, pt := range p.tracks {
+		var b string
 		switch pt.t.trak.Mdia.Minf.Stbl.Stsd.Children[0].Type() {
 		case "avc1", "avc3":
-			brands = append(brands, "avc1")
+			b = "avc1"
 		case "av01":
-			brands = append(brands, "av01")
+			b = "av01"
+		case "vp09":
+			b = "vp09"
+		}
+		if b != "" && !slices.Contains(brands, b) {
+			brands = append(brands, b)
 		}
 	}
+	brands = append(brands, "mp41")
 	return mp4.NewFtyp("isom", 0x200, brands)
 }
 
@@ -532,9 +539,16 @@ func (pt *planTrack) trak(id uint32, now time.Time, co64 bool) (*mp4.TrakBox, er
 	}
 	if pt.t.handler == "soun" {
 		tkhd.Volume = 0x0100
+		tkhd.AlternateGroup = 1
 		tkhd.Width, tkhd.Height = 0, 0
 	} else {
 		tkhd.Volume = 0
+		if pt.t.handler == "vide" && tkhd.Width == 0 && tkhd.Height == 0 {
+			if vse, ok := src.Mdia.Minf.Stbl.Stsd.Children[0].(*mp4.VisualSampleEntryBox); ok {
+				tkhd.Width = mp4.Fixed32(uint32(vse.Width) << 16)
+				tkhd.Height = mp4.Fixed32(uint32(vse.Height) << 16)
+			}
+		}
 	}
 	trak.AddChild(&tkhd)
 
@@ -574,7 +588,7 @@ func (pt *planTrack) trak(id uint32, now time.Time, co64 bool) (*mp4.TrakBox, er
 	dinf := &mp4.DinfBox{}
 	dinf.AddChild(mp4.CreateDref())
 	minf.AddChild(dinf)
-	stbl, err := pt.stbl(co64)
+	stbl, err := pt.stbl(id, co64)
 	if err != nil {
 		return nil, err
 	}
@@ -584,11 +598,104 @@ func (pt *planTrack) trak(id uint32, now time.Time, co64 bool) (*mp4.TrakBox, er
 	return trak, nil
 }
 
+// cloneStsdForTrack returns a cloned stsd for audio tracks with an esds box
+// so ES_ID matches the output track ID and zero bitrate fields are filled
+// without mutating the source box.
+func cloneStsdForTrack(src *mp4.StsdBox, id uint32, t *track) *mp4.StsdBox {
+	if t.handler != "soun" {
+		return src
+	}
+	ase, ok := src.Children[0].(*mp4.AudioSampleEntryBox)
+	if !ok || ase.Esds == nil {
+		return src
+	}
+	esdsCopy := *ase.Esds
+	esdsCopy.ESDescriptor.EsID = uint16(id)
+	if esdsCopy.ESDescriptor.DecConfigDescriptor != nil {
+		decCopy := *esdsCopy.ESDescriptor.DecConfigDescriptor
+		if decCopy.AvgBitrate == 0 || decCopy.MaxBitrate == 0 {
+			avg, maxRate := audioBitrates(t.samples, t.timescale)
+			if decCopy.AvgBitrate == 0 {
+				decCopy.AvgBitrate = avg
+			}
+			if decCopy.MaxBitrate == 0 {
+				decCopy.MaxBitrate = maxRate
+			}
+			if decCopy.MaxBitrate < decCopy.AvgBitrate {
+				decCopy.MaxBitrate = decCopy.AvgBitrate
+			}
+		}
+		esdsCopy.ESDescriptor.DecConfigDescriptor = &decCopy
+	}
+	aseCopy := *ase
+	aseCopy.Esds = &esdsCopy
+	aseCopy.Children = make([]mp4.Box, len(ase.Children))
+	for i, c := range ase.Children {
+		if c == ase.Esds {
+			aseCopy.Children[i] = &esdsCopy
+		} else {
+			aseCopy.Children[i] = c
+		}
+	}
+	stsdCopy := *src
+	stsdCopy.Children = make([]mp4.Box, len(src.Children))
+	copy(stsdCopy.Children, src.Children)
+	stsdCopy.Children[0] = &aseCopy
+	if src.Mp4a == ase {
+		stsdCopy.Mp4a = &aseCopy
+	}
+	return &stsdCopy
+}
+
+func bitrateFrom(bytes, dur uint64, timescale uint32) uint32 {
+	if dur == 0 || timescale == 0 {
+		return 0
+	}
+	bps := math.Round(float64(bytes) * 8 * float64(timescale) / float64(dur))
+	if bps >= math.MaxUint32 {
+		return math.MaxUint32
+	}
+	return uint32(bps)
+}
+
+// audioBitrates computes rounded average bitrate and peak 1-second rolling
+// window bitrate in bits per second.
+func audioBitrates(samples []sample, timescale uint32) (avg, maxRate uint32) {
+	if len(samples) == 0 || timescale == 0 {
+		return 0, 0
+	}
+	var totalBytes, totalDur uint64
+	var winBytes, winDur uint64
+	l := 0
+	ts := uint64(timescale)
+	for r, s := range samples {
+		totalBytes += uint64(s.size)
+		totalDur += uint64(s.dur)
+		winBytes += uint64(s.size)
+		winDur += uint64(s.dur)
+		for l < r && winDur-uint64(samples[l].dur) >= ts {
+			winBytes -= uint64(samples[l].size)
+			winDur -= uint64(samples[l].dur)
+			l++
+		}
+		if winDur >= ts {
+			if rate := bitrateFrom(winBytes, winDur, timescale); rate > maxRate {
+				maxRate = rate
+			}
+		}
+	}
+	avg = bitrateFrom(totalBytes, totalDur, timescale)
+	if maxRate < avg {
+		maxRate = avg
+	}
+	return avg, maxRate
+}
+
 // stbl rebuilds the sample tables.
-func (pt *planTrack) stbl(co64 bool) (*mp4.StblBox, error) {
+func (pt *planTrack) stbl(id uint32, co64 bool) (*mp4.StblBox, error) {
 	t := pt.t
 	stbl := mp4.NewStblBox()
-	stbl.AddChild(t.trak.Mdia.Minf.Stbl.Stsd)
+	stbl.AddChild(cloneStsdForTrack(t.trak.Mdia.Minf.Stbl.Stsd, id, t))
 
 	stts := &mp4.SttsBox{}
 	for i, s := range t.samples {

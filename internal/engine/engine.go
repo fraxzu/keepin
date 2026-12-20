@@ -142,6 +142,10 @@ type Lookup struct {
 	Link    link.Link
 	Media   *platform.Media
 	Options []planner.Option
+	// Needs names an optional component that may give a better format
+	// than these (Deno for YouTube's fallback): the formats stand, and the
+	// user may install it and look again (PRD 4.3).
+	Needs string
 }
 
 // Lookup finds the link in text and reads its media (PRD 6.1, 7.1).
@@ -155,10 +159,16 @@ func (e *Engine) Lookup(ctx context.Context, text string) (*Lookup, error) {
 		return nil, err
 	}
 	var m *platform.Media
+	// native is what the native route could read when it still asks for
+	// the fallback for a better format (HD, AAC): kept, should the
+	// fallback fail or offer nothing better.
+	var native *Lookup
 	if l.Platform == link.YouTube {
 		m, err = e.YouTube.Fetch(ctx, l.ID)
-		if err == nil {
+		if m != nil {
 			m.PageURL = l.URL
+		}
+		if err == nil {
 			if opts := planner.Options(m); len(opts) > 0 {
 				return &Lookup{Link: l, Media: m, Options: opts}, nil
 			}
@@ -168,16 +178,122 @@ func (e *Engine) Lookup(ctx context.Context, text string) (*Lookup, error) {
 		if !errors.As(err, &ae) || !ae.Fallback {
 			return nil, err
 		}
+		if m != nil {
+			if opts := planner.Options(m); len(opts) > 0 {
+				native = &Lookup{Link: l, Media: m, Options: opts}
+			}
+		}
 	}
 	m, err = e.viaYtDlp(ctx, l)
 	if err != nil {
+		// A component still to install is asked for (the user can say
+		// Nanti); any other failure of the fallback keeps what the native
+		// route read.
+		if native != nil && ctx.Err() == nil {
+			switch {
+			case apperr.CodeOf(err) != apperr.ToolRequired:
+				return native, nil
+			case apperr.ToolOf(err) != string(components.YtDlp):
+				// An optional component (Deno) may find better: the native
+				// formats stay offered, with it named (owner, 2026-12-20).
+				native.Needs = apperr.ToolOf(err)
+				return native, nil
+			}
+		}
 		return nil, err
 	}
 	opts := planner.Options(m)
+	if native != nil && !fallbackBetter(native.Options, opts) {
+		return native, nil // the fallback offers nothing better
+	}
 	if len(opts) == 0 {
 		return nil, apperr.New(apperr.NoFormat, "no format Keepin can save")
 	}
 	return &Lookup{Link: l, Media: m, Options: opts}, nil
+}
+
+// confirmOffered checks, for an option built on a stream whose probe
+// failed (its codec and size were the source's word), that the saved file
+// is what was offered: the same codec family and class. A file that is
+// not fails, rather than be kept under a claim it does not meet (owner,
+// 2026-12-20).
+func confirmOffered(opt planner.Option, r *mp4check.Report) error {
+	unverified := false
+	for _, s := range opt.Streams {
+		unverified = unverified || s.Unverified
+	}
+	if !unverified || opt.Kind != planner.Video {
+		return nil
+	}
+	v := r.Video()
+	if v == nil {
+		return apperr.New(apperr.MediaInvalid, "the result has no video track")
+	}
+	if codecRank(v.Codec) != codecRank(opt.VideoCodec) || min(v.Width, v.Height) != opt.Class {
+		return apperr.New(apperr.MediaInvalid, "the result is %s %dx%d, not the %s %dp offered",
+			v.Codec, v.Width, v.Height, planner.CodecName(opt.VideoCodec), opt.Class)
+	}
+	return nil
+}
+
+// topVideo is the highest video option, nil without video.
+func topVideo(opts []planner.Option) *planner.Option {
+	var best *planner.Option
+	for i := range opts {
+		if o := &opts[i]; o.Kind == planner.Video && (best == nil || o.Class > best.Class) {
+			best = o
+		}
+	}
+	return best
+}
+
+// topClass is the highest video class of options, 0 without video.
+func topClass(opts []planner.Option) int {
+	if o := topVideo(opts); o != nil {
+		return o.Class
+	}
+	return 0
+}
+
+// fallbackBetter reports whether the fallback's options beat the native
+// route's: a higher top class, or at the same class a codec that plays
+// more widely (H.264 over AV1), the video's own AAC track rather than one
+// borrowed from a low muxed file, or sound rather than none. Anything else
+// keeps the native route, which runs no tool (owner, 2026-12-20).
+func fallbackBetter(native, fb []planner.Option) bool {
+	n, f := topVideo(native), topVideo(fb)
+	switch {
+	case f == nil:
+		return false
+	case n == nil:
+		return true
+	case f.Class != n.Class:
+		// A higher class that loses the sound native has is not better.
+		return f.Class > n.Class && (!f.NoAudio || n.NoAudio)
+	}
+	if rf, rn := codecRank(f.VideoCodec), codecRank(n.VideoCodec); rf != rn {
+		return rf > rn
+	}
+	if bf, bn := borrowedAudio(f), borrowedAudio(n); bf != bn {
+		return !bf
+	}
+	return n.NoAudio && !f.NoAudio
+}
+
+// codecRank: H.264 plays everywhere, AV1 needs a recent decoder.
+func codecRank(codec string) int {
+	switch {
+	case strings.HasPrefix(codec, "avc1"), strings.HasPrefix(codec, "avc3"):
+		return 2
+	case strings.HasPrefix(codec, "av01"):
+		return 1
+	}
+	return 0
+}
+
+// borrowedAudio reports a video whose sound comes from another, muxed file.
+func borrowedAudio(o *planner.Option) bool {
+	return len(o.Streams) == 2 && o.Streams[1].HasVideo()
 }
 
 func (e *Engine) viaYtDlp(ctx context.Context, l link.Link) (*platform.Media, error) {
@@ -429,6 +545,9 @@ func (e *Engine) Run(ctx context.Context, job Job, progress func(Progress)) (res
 		res.MP4, err = mp4check.File(out, want)
 		if err != nil {
 			return nil, apperr.Wrap(apperr.MediaInvalid, err, "result check")
+		}
+		if err := confirmOffered(opt, res.MP4); err != nil {
+			return nil, err
 		}
 		res.Duration = res.MP4.Duration
 	case planner.WebM:
@@ -842,9 +961,11 @@ func (e *Engine) refresher(m *platform.Media, s platform.Stream) transfer.Refres
 	}
 	return func(ctx context.Context) (transfer.Source, error) {
 		fresh, err := e.YouTube.Fetch(ctx, m.ID)
-		if err != nil {
+		if err != nil && fresh == nil {
 			return transfer.Source{}, err
 		}
+		// A fallback asked for a better format does not matter here: the
+		// stream being saved is looked for in what was read.
 		for _, f := range fresh.Streams {
 			if f.ID == s.ID && f.AudioTrack == s.AudioTrack {
 				return transfer.Source{URL: f.URL, Header: f.Header, Size: f.Size, Identity: f.Identity}, nil

@@ -80,7 +80,11 @@ func optionName(l i18n.Lang, o planner.Option) string {
 // dimensions and codec, as "MP4 · 1080p, 1080 × 1920, H.264".
 func optionSpoken(l i18n.Lang, o planner.Option) string {
 	if o.Kind == planner.Video {
-		return fmt.Sprintf("%s, %d × %d, %s", optionName(l, o), o.Width, o.Height, planner.CodecName(o.VideoCodec))
+		spoken := fmt.Sprintf("%s, %d × %d, %s", optionName(l, o), o.Width, o.Height, planner.CodecName(o.VideoCodec))
+		if planner.IsAV1(o.VideoCodec) {
+			spoken += ", " + i18n.T(l, "format.av1.note")
+		}
+		return spoken
 	}
 	if o.Container == planner.MP3 {
 		return fmt.Sprintf("%s, %s", optionName(l, o), i18n.T(l, "format.mp3.note"))
@@ -101,6 +105,7 @@ func downloadScreen(m *Model, root ui.Element) {
 			// The quality and the one Download stay in view while the
 			// formats scroll below, also in a narrow window.
 			ui.Show(func() bool { return m.state.Get() == lkResult }, func() { pickRow(m) })
+			ui.Show(func() bool { return m.state.Get() == lkResult && needsFor(m) != "" }, func() { needsNote(m) })
 		})
 		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.PaddingX(contentPad), s.PaddingBottom(contentPad), s.Gap(16)).Children(func() {
@@ -405,6 +410,11 @@ func optionDetails(l i18n.Lang, o planner.Option) []string {
 		if o.FPS > 0 {
 			out = append(out, i18n.F(l, "format.fps", o.FPS))
 		}
+		// AV1 is offered where H.264 has no such class; not every device
+		// plays it (owner, 2026-12-20).
+		if planner.IsAV1(o.VideoCodec) {
+			out = append(out, i18n.T(l, "format.av1.note"))
+		}
 		return out
 	}
 	if o.Container == planner.MP3 {
@@ -598,4 +608,29 @@ func lineReason(l i18n.Lang, p link.Line) string {
 		return i18n.T(l, "line.nolink")
 	}
 	return i18n.T(l, "line.invalid")
+}
+
+// needsFor is the optional component that may give a better format than
+// the ones shown (Deno for YouTube's fallback), "" for none.
+func needsFor(m *Model) components.Name {
+	lk := m.result.Get()
+	if lk == nil || lk.Needs == "" || m.d.Components == nil {
+		return ""
+	}
+	return components.Name(lk.Needs)
+}
+
+// needsNote says that a higher quality may come with that component, with
+// Pasang; the formats shown stay usable (owner, 2026-12-20).
+func needsNote(m *Model) {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center), s.Wrap(true)).Children(func() {
+		ui.Text(func() string {
+			l := m.lang.Get()
+			return i18n.F(l, "result.needs", toolName(l, needsFor(m)))
+		}).Style(metaText, s.Grow(1), s.Basis(0), s.MinWidth(200))
+		button("secondary", iconDownload, func() string {
+			l := m.lang.Get()
+			return i18n.F(l, "tool.install", toolName(l, needsFor(m)))
+		}, func() { m.install(needsFor(m)) }).Style(smallPill)
+	})
 }

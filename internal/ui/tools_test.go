@@ -376,3 +376,31 @@ func TestMP3SaysItNeedsFFmpeg(t *testing.T) {
 	})
 	h.until("badge gone", func() bool { return !h.tt.HasText("Perlu FFmpeg") })
 }
+
+// A result that names Deno as finding better keeps its formats, says so
+// with Pasang, and is looked up again once Deno is ready (owner,
+// 2026-12-20).
+func TestResultNamesTheComponentThatFindsBetter(t *testing.T) {
+	h, comps := newToolHarness(t, 960, 760, false, settings.Defaults())
+	h.looker.mu.Lock()
+	h.looker.needs = "deno"
+	h.looker.mu.Unlock()
+	h.search(bunnyURL)
+	h.until("result", func() bool { return h.tt.HasText("Kualitas lebih tinggi mungkin tersedia dengan Deno.") })
+	if _, ok := h.tt.AccessNamed("Pasang Deno"); !ok {
+		t.Fatal("no Pasang Deno")
+	}
+	h.tt.Click("Pasang Deno")
+	if comps.count(&comps.installs) != 1 {
+		t.Fatalf("installs = %v", comps.installs)
+	}
+	h.looker.mu.Lock()
+	h.looker.needs = ""
+	before := h.looker.calls
+	h.looker.mu.Unlock()
+	comps.set(components.Deno, func(s *components.Status) {
+		s.Phase = components.Ready
+		s.Installed = &components.Installed{Version: s.Release.Version, Publisher: s.Release.Publisher, Asset: s.Release.Asset}
+	})
+	h.until("looked up again", func() bool { h.looker.mu.Lock(); defer h.looker.mu.Unlock(); return h.looker.calls == before+1 })
+}

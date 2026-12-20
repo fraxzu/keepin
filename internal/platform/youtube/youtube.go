@@ -19,6 +19,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -98,6 +99,10 @@ func (c *Client) mediaAllowed(u *url.URL) bool {
 }
 
 // Fetch reads the metadata and streams of the video with the given ID.
+// When adaptive HD or every separate AAC stream had to be left out, it
+// returns the media it could read together with a fallback error: the
+// caller tries the fallback route, and keeps this media should that route
+// fail or offer nothing better.
 func (c *Client) Fetch(ctx context.Context, videoID string) (*platform.Media, error) {
 	if !link.ValidVideoID(videoID) {
 		return nil, apperr.New(apperr.InvalidLink, "malformed video ID")
@@ -182,23 +187,146 @@ func (c *Client) media(videoID string, ans *playerAnswer) (*platform.Media, erro
 			m.Thumbnails = append(m.Thumbnails, platform.Thumbnail{URL: t.URL, Width: int(t.Width), Height: int(t.Height)})
 		}
 	}
-	var ciphered, drm int
-	all := append(append([]playerFormat{}, ans.StreamingData.Formats...), ans.StreamingData.AdaptiveFormats...)
-	for i := range all {
-		f := &all[i]
-		switch {
-		case len(f.DrmFamilies) > 0:
-			drm++
-			continue
-		case f.URL == "":
-			ciphered++
+	var (
+		ciphered, drm, droppedHD, droppedAAC int
+		droppedN, droppedOTF, droppedTarget  int
+		droppedHost, droppedContainer        int
+		droppedCodec, droppedSpatial         int
+		hasKeptAdaptiveHD, hasKeptAAC        bool
+		maxKept, maxMuxed, maxDropped        int
+		playerLoudness                       *number
+	)
+	if ans.PlayerConfig.AudioConfig.LoudnessDB != nil {
+		playerLoudness = ans.PlayerConfig.AudioConfig.LoudnessDB
+	}
+	type audioMark struct {
+		idx          int
+		hasTrack     bool
+		explicitOrig bool
+		isDefault    bool
+	}
+	var audioMarks []audioMark
+	processList := func(list []playerFormat, adaptive bool) {
+		for i := range list {
+			f := &list[i]
+			if len(f.DrmFamilies) > 0 {
+				drm++
+				continue
+			}
+			cls, isAACTrack := classifyFormat(f)
+			isHD := cls > 360
+			if f.URL == "" {
+				ciphered++
+				if adaptive && isHD {
+					droppedHD++
+				}
+				if adaptive {
+					maxDropped = max(maxDropped, cls)
+				}
+				if isAACTrack {
+					droppedAAC++
+				}
+				continue
+			}
+			s, mark, reason := c.stream(f, playerLoudness)
+			if reason != "" {
+				switch reason {
+				case "n":
+					droppedN++
+					if adaptive && isHD {
+						droppedHD++
+					}
+					if adaptive {
+						maxDropped = max(maxDropped, cls)
+					}
+					if isAACTrack {
+						droppedAAC++
+					}
+				case "otf":
+					droppedOTF++
+					if adaptive && isHD {
+						droppedHD++
+					}
+					if adaptive {
+						maxDropped = max(maxDropped, cls)
+					}
+					if isAACTrack {
+						droppedAAC++
+					}
+				case "target_dur":
+					droppedTarget++
+					if adaptive && isHD {
+						droppedHD++
+					}
+					if adaptive {
+						maxDropped = max(maxDropped, cls)
+					}
+					if isAACTrack {
+						droppedAAC++
+					}
+				case "host":
+					droppedHost++
+				case "container":
+					droppedContainer++
+				case "codec":
+					droppedCodec++
+				case "spatial":
+					droppedSpatial++
+				}
+				continue
+			}
+			if s.HasVideo() && s.HasAudio() && s.Container == "mp4" && mp4VideoCodec(s.VideoCodec) {
+				maxMuxed = max(maxMuxed, s.ShortSide())
+			}
+			if s.HasVideo() && !s.HasAudio() && s.Container == "mp4" && mp4VideoCodec(s.VideoCodec) {
+				maxKept = max(maxKept, s.ShortSide())
+				if s.ShortSide() > 360 {
+					hasKeptAdaptiveHD = true
+				}
+			}
+			if !s.HasVideo() && s.HasAudio() && s.Container == "mp4" && aacCodec(s.AudioCodec) {
+				hasKeptAAC = true
+			}
+			if !s.HasVideo() && s.HasAudio() {
+				audioMarks = append(audioMarks, audioMark{
+					idx:          len(m.Streams),
+					hasTrack:     mark.hasTrack,
+					explicitOrig: mark.explicitOrig,
+					isDefault:    mark.isDefault,
+				})
+			}
+			m.Streams = append(m.Streams, s)
+		}
+	}
+	processList(ans.StreamingData.Formats, false)
+	processList(ans.StreamingData.AdaptiveFormats, true)
+	// Prefer explicit "original" in DisplayName strictly over AudioIsDefault:
+	// when any track is explicitly marked original, only those tracks get
+	// AudioOriginal = true.
+	anyExplicitOrig := false
+	for _, am := range audioMarks {
+		if am.explicitOrig {
+			anyExplicitOrig = true
+			break
+		}
+	}
+	for _, am := range audioMarks {
+		if !am.hasTrack {
+			m.Streams[am.idx].AudioOriginal = true
 			continue
 		}
-		s, ok := c.stream(f)
-		if !ok {
-			continue
+		if anyExplicitOrig {
+			m.Streams[am.idx].AudioOriginal = am.explicitOrig
+		} else {
+			m.Streams[am.idx].AudioOriginal = am.isDefault
 		}
-		m.Streams = append(m.Streams, s)
+	}
+	if traceEnabled() {
+		fmt.Fprintf(os.Stderr,
+			"keepin-trace platform=youtube kept=%d kept_adaptive_hd=%v kept_aac=%v dropped_hd=%d dropped_aac=%d reasons={ciphered:%d n:%d otf:%d target_dur:%d host:%d drm:%d container:%d codec:%d spatial:%d}\n",
+			len(m.Streams), hasKeptAdaptiveHD, hasKeptAAC, droppedHD, droppedAAC,
+			ciphered, droppedN, droppedOTF, droppedTarget, droppedHost, drm, droppedContainer, droppedCodec, droppedSpatial,
+		)
 	}
 	// A precise duration, from the video streams, rather than YouTube's
 	// whole seconds.
@@ -220,27 +348,99 @@ func (c *Client) media(videoID string, ans *playerAnswer) (*platform.Media, erro
 		}
 		return nil, &apperr.Error{Code: apperr.NoFormat, Detail: "YouTube listed no streams for this client", Fallback: true}
 	}
+	// A higher class left out for a technical reason (a signature, the n
+	// parameter, OTF) while the native route keeps 480p or less: the
+	// fallback is asked for a better one (owner, 2026-12-20). A source that
+	// only has 480p or 360p keeps its own classes, never upscaled.
+	if best := max(maxKept, maxMuxed); maxDropped > 360 && maxDropped > best && best <= maxNativeOnly {
+		return m, (&apperr.Error{Code: apperr.NoFormat, Detail: "higher classes need the fallback"}).WithFallback()
+	}
+	if hasKeptAdaptiveHD && !hasKeptAAC && droppedAAC > 0 {
+		return m, (&apperr.Error{Code: apperr.NoFormat, Detail: "standalone AAC audio streams need the fallback"}).WithFallback()
+	}
 	return m, nil
 }
 
-// stream converts one listed format. It keeps formats whose URL plays as
-// given, of the original dynamics, whole, and of a known codec.
-func (c *Client) stream(f *playerFormat) (platform.Stream, bool) {
-	u, err := url.Parse(f.URL)
-	if err != nil || !c.mediaAllowed(u) || u.Query().Has("n") {
-		// A URL with an "n" parameter needs a challenge solved first.
-		return platform.Stream{}, false
+type trackMark struct {
+	hasTrack     bool
+	explicitOrig bool
+	isDefault    bool
+}
+
+func traceEnabled() bool { return os.Getenv("KEEPIN_TRACE") == "1" }
+
+func aacCodec(c string) bool { return c == "mp4a.40.2" || c == "mp4a.40.5" || c == "mp4a.40.29" }
+
+func mp4VideoCodec(c string) bool {
+	return strings.HasPrefix(c, "avc1") || strings.HasPrefix(c, "avc3") || strings.HasPrefix(c, "av01")
+}
+
+// maxNativeOnly is the highest class the native route keeps without asking
+// the fallback for a higher one it had to leave out.
+const maxNativeOnly = 480
+
+// classifyFormat returns the class (short side) of an MP4 video format
+// Keepin can save (H.264, AV1), 0 for any other, and whether the format is
+// stereo AAC audio of its own.
+func classifyFormat(f *playerFormat) (class int, isStandaloneAAC bool) {
+	mediaType, params, err := mime.ParseMediaType(f.MimeType)
+	if err != nil {
+		return 0, false
 	}
-	if f.IsDrc || f.Type == "FORMAT_STREAM_TYPE_OTF" || f.TargetDurationSec > 0 {
-		return platform.Stream{}, false
+	kind, container, _ := strings.Cut(mediaType, "/")
+	codecs := splitCodecs(params["codecs"])
+	switch kind {
+	case "video":
+		if container != "mp4" || len(codecs) == 0 || !mp4VideoCodec(codecs[0]) {
+			break
+		}
+		w, h := int(f.Width), int(f.Height)
+		if w > 0 && h > 0 {
+			class = min(w, h)
+		} else if h > 0 {
+			class = h
+		}
+	case "audio":
+		if container == "mp4" && len(codecs) > 0 && aacCodec(codecs[0]) && f.AudioChannels <= 2 && f.SpatialAudioType == "" {
+			isStandaloneAAC = true
+		}
+	}
+	return class, isStandaloneAAC
+}
+
+func splitCodecs(raw string) []string {
+	codecs := strings.Split(raw, ",")
+	for i := range codecs {
+		codecs[i] = strings.TrimSpace(codecs[i])
+	}
+	return codecs
+}
+
+// stream converts one listed format. It keeps formats whose URL plays as
+// given, whole, and of a known codec; DRC streams are kept and marked
+// IsDrc so the planner prefers non-DRC tracks when available.
+func (c *Client) stream(f *playerFormat, playerLoudness *number) (platform.Stream, trackMark, string) {
+	u, err := url.Parse(f.URL)
+	if err != nil || !c.mediaAllowed(u) {
+		return platform.Stream{}, trackMark{}, "host"
+	}
+	if u.Query().Has("n") {
+		// A URL with an "n" parameter needs a challenge solved first.
+		return platform.Stream{}, trackMark{}, "n"
+	}
+	if f.Type == "FORMAT_STREAM_TYPE_OTF" {
+		return platform.Stream{}, trackMark{}, "otf"
+	}
+	if f.TargetDurationSec > 0 {
+		return platform.Stream{}, trackMark{}, "target_dur"
 	}
 	mediaType, params, err := mime.ParseMediaType(f.MimeType)
 	if err != nil {
-		return platform.Stream{}, false
+		return platform.Stream{}, trackMark{}, "container"
 	}
 	kind, container, _ := strings.Cut(mediaType, "/")
 	if container != "mp4" && container != "webm" {
-		return platform.Stream{}, false
+		return platform.Stream{}, trackMark{}, "container"
 	}
 	s := platform.Stream{
 		ID:            strconv.Itoa(int(f.Itag)),
@@ -256,18 +456,22 @@ func (c *Client) stream(f *playerFormat) (platform.Stream, bool) {
 		Duration:      time.Duration(f.ApproxDurationMs) * time.Millisecond,
 		AudioChannels: int(f.AudioChannels),
 		SampleRate:    int(f.AudioSampleRate),
+		IsDrc:         f.IsDrc,
 		Identity:      f.LastModified,
 		// YouTube's adaptive MP4 streams are DASH, fragmented.
 		Fragmented: container == "mp4" && f.IndexRange != nil,
 	}
-	codecs := strings.Split(params["codecs"], ",")
-	for i := range codecs {
-		codecs[i] = strings.TrimSpace(codecs[i])
+	if f.LoudnessDB != nil {
+		s.LoudnessDB = float64(*f.LoudnessDB)
+	} else if playerLoudness != nil {
+		s.LoudnessDB = float64(*playerLoudness)
 	}
+	codecs := splitCodecs(params["codecs"])
+	var mark trackMark
 	switch kind {
 	case "video":
 		if len(codecs) == 0 || codecs[0] == "" {
-			return platform.Stream{}, false
+			return platform.Stream{}, trackMark{}, "codec"
 		}
 		s.VideoCodec = codecs[0]
 		if len(codecs) > 1 {
@@ -275,25 +479,29 @@ func (c *Client) stream(f *playerFormat) (platform.Stream, bool) {
 		}
 	case "audio":
 		if len(codecs) == 0 || codecs[0] == "" {
-			return platform.Stream{}, false
+			return platform.Stream{}, trackMark{}, "codec"
 		}
 		s.AudioCodec = codecs[0]
 		if f.AudioChannels > 2 || f.SpatialAudioType != "" {
-			return platform.Stream{}, false
+			return platform.Stream{}, trackMark{}, "spatial"
 		}
 		if t := f.AudioTrack; t != nil {
 			s.AudioTrack = t.ID
-			s.AudioOriginal = strings.Contains(strings.ToLower(t.DisplayName), "original") || t.AudioIsDefault
-			if strings.Contains(strings.ToLower(t.DisplayName), "descriptive") {
-				s.AudioOriginal = false
+			dn := strings.ToLower(t.DisplayName)
+			isDubbed := strings.Contains(dn, "descriptive") || strings.Contains(dn, "dub")
+			s.AudioDubbed = isDubbed
+			mark = trackMark{
+				hasTrack:     true,
+				explicitOrig: strings.Contains(dn, "original") && !isDubbed,
+				isDefault:    t.AudioIsDefault && !isDubbed,
 			}
 		} else {
 			s.AudioOriginal = true
 		}
 	default:
-		return platform.Stream{}, false
+		return platform.Stream{}, trackMark{}, "container"
 	}
-	return s, true
+	return s, mark, ""
 }
 
 func firstPositive(a, b number) number {

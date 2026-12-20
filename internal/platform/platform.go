@@ -71,16 +71,30 @@ type Stream struct {
 	Duration      time.Duration
 	AudioChannels int
 	SampleRate    int
-	// AudioTrack is the audio track ID of a video with several (dubs), and
-	// AudioOriginal tells that this is the original track.
-	AudioTrack    string
-	AudioOriginal bool
+	// AudioTrack is the audio track ID of a video with several (dubs),
+	// AudioOriginal tells that this is the original track, AudioDubbed marks
+	// dubbed/descriptive tracks so they never outrank neutral/original tracks,
+	// AudioLanguagePref is the extractor's language preference (higher wins),
+	// IsDrc marks dynamic-range-compressed (Stable Volume) audio, and
+	// LoudnessDB is the source loudness metadata when reported (0 if absent).
+	AudioTrack        string
+	AudioOriginal     bool
+	AudioDubbed       bool
+	AudioLanguagePref int
+	IsDrc             bool
+	LoudnessDB        float64
 	// Identity is a strong marker of the source version (YouTube's
 	// lastModified), used to check that a refreshed URL serves the same
 	// bytes.
 	Identity string
 	// Fragmented tells that the source is a fragmented MP4 (DASH).
 	Fragmented bool
+	// Unverified marks a stream whose own probe failed for a passing
+	// reason while its source's metadata was complete: its codec, size and
+	// dimensions are the source's word, not read from the file. A verified
+	// stream of the same class is preferred, and the result is checked
+	// after the download as always.
+	Unverified bool
 	// Fetcher is who transfers the stream: "" for Keepin's own transfer,
 	// "yt-dlp" where only yt-dlp's client is served (TikTok's media
 	// servers refuse other clients' connections).
