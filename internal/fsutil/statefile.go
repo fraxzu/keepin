@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 )
@@ -54,16 +53,12 @@ func (f *StateFile) Load(v any) error {
 	defer f.mu.Unlock()
 	// Copies WriteAtomic made but never moved into place, of the file or
 	// of its .damaged copy, left by a stop in between: the files
-	// themselves are whole, old or new (PRD 10.2).
+	// themselves are whole, old or new (PRD 10.2). Only a copy whose
+	// content proves it goes; a name alike alone is someone else's file
+	// (Codex review RC3-02).
 	dir, base := filepath.Dir(f.Path), filepath.Base(f.Path)
-	if entries, err := os.ReadDir(dir); err == nil {
-		for _, e := range entries {
-			n := e.Name()
-			if !e.IsDir() && (strings.HasPrefix(n, "."+base+"-") || strings.HasPrefix(n, "."+base+".damaged-")) {
-				os.Remove(filepath.Join(dir, n))
-			}
-		}
-	}
+	RemoveOwnTemps(dir, base)
+	RemoveOwnTemps(dir, base+".damaged")
 	var raw []byte
 	var err error
 	for try := 0; ; try++ {

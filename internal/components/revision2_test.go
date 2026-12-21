@@ -417,7 +417,9 @@ func TestLostReplacementIsBrokenNotReady(t *testing.T) {
 	l.Release()
 	var held *os.File
 	m.cfg.Replace = func(src, dst string) error {
-		held, _ = os.Open(filepath.Join(dir, "avcodec.dll")) // a file of the new folder
+		if held == nil {
+			held, _ = os.Open(filepath.Join(dir, "avcodec.dll")) // a file of the new folder
+		}
 		return os.ErrPermission
 	}
 	if err := m.Install(FFmpeg); err != nil {

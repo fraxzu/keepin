@@ -18,6 +18,7 @@ import (
 var core = []string{
 	"apperr",
 	"components",
+	"diag",
 	"engine",
 	"fsutil",
 	"history",
@@ -37,6 +38,8 @@ var core = []string{
 	"settings",
 	"tool",
 	"transfer",
+	"update",
+	"owned",
 }
 
 // forbidden are imports the core must not take: OS-specific APIs, process

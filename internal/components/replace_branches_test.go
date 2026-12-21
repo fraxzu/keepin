@@ -100,7 +100,7 @@ func TestReplacementWhenTheFolderInUseCannotComeBack(t *testing.T) {
 	var held *os.File
 	m.cfg.Replace = func(src, dst string) error {
 		ms, _ := filepath.Glob(filepath.Join(e.dir, "staging", "ffmpeg-*", "previous", "avutil.dll"))
-		if len(ms) == 1 {
+		if len(ms) == 1 && held == nil {
 			held, _ = os.Open(ms[0])
 		}
 		return os.ErrPermission

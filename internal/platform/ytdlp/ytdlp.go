@@ -19,11 +19,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -49,8 +52,11 @@ type Client struct {
 	Tools  Tools
 	// HTTP probes formats whose codecs or size yt-dlp does not state.
 	HTTP *http.Client
-	// CacheDir holds yt-dlp's and Deno's caches, inside Keepin's data.
-	CacheDir string
+	// TempRoot is where each run gets a private folder for yt-dlp's and
+	// Deno's caches, removed with what it holds once the run ends; ""
+	// means the system's temporary folder. Nothing of the tools is kept in
+	// Keepin's data folder (PRD 10.1; Codex review RC2-02).
+	TempRoot string
 	// Timeout bounds one yt-dlp run.
 	Timeout time.Duration
 }
@@ -142,16 +148,19 @@ func (c *Client) run(ctx context.Context, exe string, deno *components.Lease, pa
 		args = append(args, "--js-runtimes", "deno:"+deno.Exe)
 	}
 	env := []string{"DENO_NO_UPDATE_CHECK=1"}
-	if c.CacheDir != "" {
-		args = append(args, "--cache-dir", c.CacheDir+"/yt-dlp")
-		env = append(env, "DENO_DIR="+c.CacheDir+"/deno")
-	} else {
-		args = append(args, "--no-cache-dir")
+	// A private folder for this run, or no run: without one Deno would
+	// keep its cache in a folder of its own choosing.
+	work, err := os.MkdirTemp(c.TempRoot, "keepin-ytdlp-")
+	if err != nil {
+		return nil, nil, apperr.Wrap(apperr.FolderDenied, err, "creating the run's temporary folder")
 	}
+	defer removeRunDir(work)
+	args = append(args, "--cache-dir", filepath.Join(work, "yt-dlp"))
+	env = append(env, "DENO_DIR="+filepath.Join(work, "deno"))
 	args = append(args, "--no-playlist", "--socket-timeout", "30", "-J", "--", page)
 	stdout := &tool.Limited{Max: maxJSON}
 	stderr := &tool.Limited{Max: maxStderr}
-	err := c.Runner.Run(ctx, tool.Command{Path: exe, Args: args, Env: env, Stdout: stdout, Stderr: stderr})
+	err = c.Runner.Run(ctx, tool.Command{Path: exe, Args: args, Env: env, Stdout: stdout, Stderr: stderr})
 	if err != nil {
 		if ctx.Err() != nil {
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -946,4 +955,46 @@ func (p *progressLines) Write(b []byte) (int, error) {
 		p.fn(done, max(total, 0))
 	}
 	return len(b), nil
+}
+
+// removeRunDir removes a run's private folder: made new for this run
+// under a name no one else holds, it holds only what the run wrote.
+// Links and junctions in it are not followed or removed; a folder goes
+// only once empty.
+func removeRunDir(dir string) {
+	// A process the run started may still hold a file a moment after it
+	// was ended: tried once more a little later, without holding up the
+	// answer.
+	if removeRunFiles(dir) {
+		go func() {
+			time.Sleep(time.Second)
+			removeRunFiles(dir)
+		}()
+	}
+}
+
+// removeRunFiles removes the run's plain files and then its empty
+// folders; held reports that the run's folder is still there.
+func removeRunFiles(dir string) (held bool) {
+	var dirs []string
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+		case d.IsDir():
+			dirs = append(dirs, p)
+		case d.Type().IsRegular():
+			if os.Remove(p) != nil {
+				held = true
+			}
+		}
+		return nil
+	})
+	sort.Slice(dirs, func(i, j int) bool { return len(dirs[i]) > len(dirs[j]) })
+	for _, d := range dirs {
+		_ = os.Remove(d)
+	}
+	if _, err := os.Lstat(dir); err == nil {
+		held = true
+	}
+	return held
 }

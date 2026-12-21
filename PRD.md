@@ -1,14 +1,16 @@
 # Keepin Desktop untuk Windows
 
-**Dokumen kebutuhan produk (PRD) · v1.3 · 17 Desember 2026**
+**Dokumen kebutuhan produk (PRD) · v1.4.1 · 21 Desember 2026**
 
 | Atribut | Keputusan |
 | --- | --- |
 | Produk | Keepin Desktop, aplikasi Windows pendamping [keepin.my.id](https://keepin.my.id/) |
 | Status | Acuan pengembangan Phase 1–5. Implementasi dan kelulusan setiap fase perlu dibuktikan terpisah. |
 | Sasaran awal | Windows x64, distribusi `Keepin.exe` dan installer per pengguna |
+| Klarifikasi v1.4.1 | §10.1 merinci penyimpanan dan perlindungan berkas untuk pengujian U18. |
+| Keputusan v1.4 | yt-dlp wajib untuk pencarian dan unduhan di kelima platform. Pengguna dapat menunda pemasangan dan tetap mengakses data lokal. Target ukuran dan waktu buka mengikuti K07. |
 | Keputusan v1.3 | Tampilkan resolusi MP4 yang tersedia untuk video aktif. Ganti label generik “Tertinggi” dengan angka resolusi setelah format diketahui. |
-| Keputusan v1.2 | Pemilik menetapkan Go + MyGo native untuk UI Windows. Batas ukuran `Keepin.exe` < 25 MB dan installer < 15 MB. Target RAM, CPU, dan waktu buka tetap berlaku. |
+| Keputusan v1.2 | Pemilik menetapkan Go + MyGo native untuk UI Windows. |
 | Penanggung jawab | Pemilik proyek memutuskan lingkup dan rilis. Claude (Opus) mengerjakan implementasi. Codex meninjau secara independen. |
 | Folder proyek | `C:\Users\Fraxzu\Downloads\keepin-desktop` |
 | Kanal rilis yang direncanakan | `keepin.my.id/desktop` dan GitHub Releases |
@@ -42,12 +44,12 @@
 | ID | Ketentuan yang harus dipenuhi |
 | --- | --- |
 | K01 | Satu tautan mendapat pratinjau. Beberapa tautan, satu per baris, otomatis masuk antrean dengan kualitas bawaan. Antrean tetap terlihat dari layar utama. |
-| K02 | Sebelum memasang yt-dlp, FFmpeg, atau Deno, tampilkan ukuran unduhan dan minta izin sekali untuk masing-masing komponen. Tampilkan progres, verifikasi SHA-256 rilis resmi, dan simpan pilihan. Sediakan pemasangan, pembaruan, dan penghapusan manual. |
+| K02 | yt-dlp wajib terpasang dan terverifikasi sebelum pencarian atau unduhan, termasuk YouTube. Tawarkan pemasangan saat pembukaan pertama. FFmpeg dan Deno opsional. Tampilkan ukuran dan minta izin terpisah sekali per komponen. Tampilkan progres, verifikasi asal dan SHA-256, serta ingat pilihan. Pengaturan menyediakan Pasang, Perbarui, Perbaiki dan Hapus. |
 | K03 | Gunakan [skill resmi Astryx by Meta](https://astryx.atmeta.com/docs/cli-skill-places) untuk merancang dan meninjau UI. Terapkan pola desainnya secara native dengan Go dan MyGo (`github.com/egoist/mygo/ui`), tanpa WebView atau Electron. Media diambil dan diproses pada komputer pengguna. |
 | K04 | Jalur utama YouTube memakai player API dari Go dengan profil klien `visionos`. yt-dlp menjadi cadangan YouTube dan jalur utama TikTok, Instagram, Facebook, serta X. |
 | K05 | Go dan `mp4ff` menggabungkan video dan audio menjadi MP4 progresif dengan durasi benar dan `moov` di depan. FFmpeg khusus MP3. Deno khusus jalur cadangan yt-dlp yang membutuhkannya. |
 | K06 | Riwayat dan pengaturan menggunakan JSON dengan penulisan atomik. Tidak ada SQLite. |
-| K07 | EXE < 25 MB, installer < 15 MB, RAM privat saat diam < 70 MB, waktu buka < 1 detik, CPU saat diam < 1%. [Bagian 12](#12-performa-dan-metode-benchmark) menetapkan cara ukurnya. |
+| K07 | Target ideal dan batas wajib berturut-turut untuk EXE < 30 dan < 50 MB, installer < 20 dan < 30 MB, serta waktu buka P95 < 500 ms dan < 1 detik. RAM privat saat diam < 70 MB dan CPU saat diam < 1%. Lihat [metode ukur](#12-performa-dan-metode-benchmark). |
 | K08 | Urutan pengerjaan mengikuti Phase 1 hingga 5. Setiap fase diserahkan untuk review kode dan pengukuran ulang sebelum dinyatakan lulus. |
 
 ### 1.2 Pembagian kerja
@@ -94,7 +96,7 @@ Pengguna utama ialah orang yang sudah memiliki tautan ke video atau audio yang b
 | F03 | P0 | Pilih folder, beri nama yang aman, cegah penimpaan, dan sorot berkas di Explorer. | 2 |
 | F04 | P0 | UI MyGo mengikuti [panduan Astryx untuk Keepin](#59-penerapan-skill-astryx-di-mygo), mendukung bahasa Indonesia dan Inggris, tema sistem, terang dan gelap, serta alur lengkap dengan papan ketik. | 2 |
 | F05 | P0 | Dukung YouTube, TikTok, Instagram, Facebook dan X lewat jalur yang disepakati. | 3 |
-| F06 | P0 | Kelola komponen sesuai izin, versi, progres, verifikasi dan ruang penyimpanan. | 3 |
+| F06 | P0 | Siapkan yt-dlp pada pembukaan pertama, kendalikan akses ke pencarian dan unduhan, serta kelola izin, versi, progres, perbaikan dan ruang penyimpanan tiap komponen. | 3 dan 5 |
 | F07 | P0 | Antrekan otomatis daftar multibaris, tampilkan progres, jeda jika didukung, lanjutkan, ulangi, dan batalkan per item. | 4 |
 | F08 | P0 | Simpan antrean yang bisa dipulihkan, riwayat lokal yang bisa dihapus, dan preferensi pengguna. | 4 |
 | F09 | P0 | Sediakan EXE mandiri, installer, pembaruan otomatis terverifikasi, pemulihan versi, dan penandatanganan rilis. | 5 |
@@ -106,10 +108,10 @@ Pengguna utama ialah orang yang sudah memiliki tautan ke video atau audio yang b
 
 ### 4.1 Satu tautan cepat
 
-1. Buka Keepin. Fokus langsung pada kolom **Tempel tautan**. Folder tujuan terlihat. Tidak ada tur, akun, ataupun unduhan komponen saat pembukaan pertama.
-2. Tekan `Ctrl+V` atau **Tempel**. Keepin membaca clipboard sekali, mengganti ikon tautan dengan nama platform, lalu otomatis mencari informasi. Untuk teks yang diketik, gunakan **Cari** atau `Enter`.
+1. Saat membuka Keepin, periksa kesiapan yt-dlp secara lokal sesuai bagian 4.3. Jika sudah siap, fokus langsung pada **Tempel tautan** dan tampilkan folder tujuan. Tidak perlu akun.
+2. Tekan `Ctrl+V` atau **Tempel**. Baca clipboard hanya atas tindakan pengguna. Kenali platform secara lokal. Jika yt-dlp siap, cari informasi setelah tempel, atau lewat **Cari** dan `Enter` untuk teks ketikan. Jika belum siap, simpan input tanpa menghubungi platform.
 3. Jika perlu alat tambahan, tampilkan permintaan izin pada area hasil. Setelah pemasangan terverifikasi, pencarian yang sama berlanjut tanpa perlu menempel ulang.
-4. Periksa judul, durasi dan gambar. Pilih tab **Video** atau **Audio**. Ubah folder bila perlu. Tekan **Unduh** pada satu baris format. Satu tindakan menghasilkan satu pekerjaan.
+4. Periksa judul, durasi dan gambar. Pilih tab **Video** atau **Audio**, lalu pilih kualitas melalui daftar atau baris format. Ubah folder bila perlu. Satu tombol **Unduh** di dekat pemilih kualitas membuat satu pekerjaan.
 5. Ringkasan di bawah langsung memperlihatkan pekerjaan baru. Kolom siap dipakai kembali. Cegah klik ganda membuat pekerjaan kedua untuk pilihan yang sama. Memilih tautan lain tidak membatalkan unduhan aktif.
 6. Setelah verifikasi berkas berhasil, tampilkan **Selesai** dan **Buka folder**. File Explorer menyorot hasil. Keepin tidak memutar media otomatis.
 
@@ -124,13 +126,23 @@ Gunakan teks clipboard asli sebelum kontrol input satu baris meratakan karakter 
 | Baris campuran | Masukkan semua tautan valid. Tampilkan baris bermasalah beserta nomor asli dan alasan. Sediakan **Perbaiki** dan **Abaikan**. |
 | Tautan identik dengan pekerjaan yang belum selesai | Tetap buat baris. Tandai **Duplikat** dan tawarkan **Unduh lagi** atau **Lewati** agar bandwidth tidak terpakai dua kali tanpa sengaja. |
 | Beberapa URL dalam satu baris | Tandai baris tersebut dengan **Pisahkan tautan, satu per baris**. Baris lain tetap diproses. |
-| Komponen belum ada | Masukkan pekerjaan lebih dulu. Hanya pekerjaan yang bergantung pada komponen tersebut yang menunggu izin. Satukan permintaan untuk komponen yang sama. |
+| Komponen belum siap | Antrekan item valid. Seluruh platform menunggu yt-dlp. Untuk FFmpeg atau Deno, hanya item yang memerlukannya yang menunggu. Tampilkan satu permintaan per komponen. |
 
-**Contoh penerimaan** — Lima baris berisi satu video YouTube, dua video TikTok berbeda, satu baris kosong, dan satu domain yang tidak didukung. Pengguna langsung melihat *3 masuk antrean · 1 perlu diperiksa*. Jika yt-dlp belum ada, Keepin menampilkan satu permintaan izin untuk kedua video TikTok. Pekerjaan YouTube dengan jalur Go yang tersedia tetap berjalan.
+**Contoh penerimaan** — Lima baris berisi satu video YouTube, dua video TikTok berbeda, satu baris kosong dan satu domain tidak didukung. Pengguna melihat *3 masuk antrean · 1 perlu diperiksa*. Jika yt-dlp belum ada, ketiga item menunggu satu pemasangan bersama. Setelah verifikasi berhasil, jalankan item yang siap sesuai batas paralel. YouTube tetap memakai Go terlebih dahulu.
 
 **Aturan tambahan yang diusulkan** — Kualitas awal ialah MP4 bersuara hingga 1080p. Tampilkan preferensi aktif di layar utama dan berikan akses untuk mengubahnya sebelum menempel daftar. Seseorang yang memilih 720p di Pengaturan mendapat batas 720p untuk tempelan berikutnya. Mengubah preferensi tidak mengubah pekerjaan yang sudah masuk. Daftar panjang diproses bertahap agar layar tetap responsif. Sediakan **Batalkan kelompok ini** untuk menghentikan item yang belum selesai tanpa menghapus hasil yang sudah disimpan.
 
 ### 4.3 Komponen pertama
+
+**yt-dlp wajib untuk pencarian dan unduhan.** Tidak perlu menjalankan proses yt-dlp untuk memeriksa instalasi saat membuka aplikasi. Periksa versi, berkas dan integritasnya secara lokal sebelum membuka akses. Selama pemeriksaan, tampilkan status yang jelas. Jangan menjalankan proses komponen saat diam.
+
+1. Pada profil baru, tampilkan [layar persiapan](#56-contoh-permintaan-pemasangan) dengan pilihan bahasa, **Pasang & Lanjutkan** dan **Nanti**. Unduh hanya setelah ada persetujuan. Satu persetujuan mencakup satu komponen dari penerbit yang disetujui.
+2. **Nanti** mengingat penundaan. Pengaturan, Riwayat, daftar antrean, serta berkas yang sudah diunduh tetap dapat diakses. Pengguna dapat menempel tautan dan melihat status *Menunggu yt-dlp* dengan aksi **Pasang**. Jangan menampilkan permintaan berulang saat aplikasi dibuka kembali.
+3. Selama yt-dlp belum siap, tahan pencarian metadata, pratinjau jaringan, transfer baru, coba lagi dan kelanjutan transfer di semua jalur UI dan antrean. Berlaku juga untuk YouTube native, hasil lama dan antrean yang dipulihkan. Tidak ada pilihan “Pakai YouTube dulu” atau “Lanjut 360p”.
+4. Setelah pemasangan atau perbaikan terverifikasi, lanjutkan tepat sekali hanya permintaan aktif yang menunggu komponen tersebut. Pakai tautan terbaru. Jangan memulai pekerjaan yang dibatalkan, dijeda atau masih memerlukan persetujuan lain. Untuk pemulihan setelah keluar, ikuti bagian 4.4.
+5. Bila gagal, tawarkan **Coba lagi** dan **Nanti**. Bila dibatalkan, hentikan transaksi bersama dan pertahankan input. Tanpa versi valid, fitur tetap terkunci sampai komponen siap. Jika pembaruan gagal dan versi sebelumnya tetap valid, pertahankan versi tersebut.
+
+**Komponen opsional**
 
 Pengguna yang memilih MP3 melihat alasan FFmpeg diperlukan, nama penerbit paket, versi, ukuran unduhan, dan ruang terpasang jika diketahui. **Pasang** meneruskan tugas setelah verifikasi. **Nanti** mengembalikan pilihan format atau menahan item terkait. Persetujuan untuk FFmpeg tidak memberi izin untuk yt-dlp atau Deno.
 
@@ -154,6 +166,8 @@ Arah visual mengikuti Keepin Web. Kolom tempel tetap menjadi pusat perhatian. Na
 Layar **Unduh** terdiri dari kolom tautan yang menetap di atas, area hasil yang dapat digulir, dan ringkasan antrean yang menetap di bawah. Dalam keadaan kosong, ringkasan tetap mengajarkan cara menempel banyak tautan. Pada layar **Antrean**, daftar lengkap menggantikan ringkasan.
 
 ### 5.2 Layar awal
+
+Contoh berikut menunjukkan keadaan siap setelah verifikasi yt-dlp. Untuk profil baru, lihat bagian 5.6.
 
 ```text
 ┌────────────────────────────────────────────────────────────────────────────┐
@@ -184,16 +198,16 @@ Pengguna melihat folder dan kualitas bawaan sebelum menempel. Keterangan platfor
 │ Keepin                                                                  ─  □  ×    │
 ├────────────────────────────────────────────────────────────────────────────────────┤
 │   Unduh       │  ( YouTube   youtu.be/…                  [Hapus] [Tempel] [Cari] ) │
-│   Antrean  3  │                                                                    │
+│   Antrean  3  │  Kualitas  [MP4 · 1080p ▾]        H.264 · 30 fps · ≈124 MB [Unduh] │
 │   Riwayat     │  ┌──────────────┐  Pagi di Pasar Beringharjo                       │
 │               │  │   Gambar     │  YouTube · 04:32                                 │
 │               │  │   pratinjau  │  Unduhan › Keepin                         [Ubah] │
 │               │  └──────────────┘                                                  │
 │               │                                                                    │
 │               │  [Video]   Audio                                                   │
-│               │  MP4 · 1080p    1920 × 1080    H.264       ≈124 MB        [Unduh]  │
-│               │  MP4 · 720p     1280 × 720     H.264        ≈68 MB        [Unduh]  │
-│   Pengaturan  │  MP4 · 360p     640 × 360      H.264        ≈24 MB        [Unduh]  │
+│               │  MP4 · 1080p    1920 × 1080    H.264       ≈124 MB     [Terpilih]  │
+│               │  MP4 · 720p     1280 × 720     H.264        ≈68 MB        [Pilih]  │
+│   Pengaturan  │  MP4 · 360p     640 × 360      H.264        ≈24 MB        [Pilih]  │
 ├────────────────────────────────────────────────────────────────────────────────────┤
 │   Antrean · 1 aktif · 2 menunggu                              [Lihat antrean]      │
 │   Jalan sore.mp4   ━━━━━━━━━━━─────────  55%   3,2 MB/dtk    00:18    [Jeda]       │
@@ -201,7 +215,7 @@ Pengguna melihat folder dan kualitas bawaan sebelum menempel. Keterangan platfor
 ```
 
 - Pertahankan gambar dalam rasio asli dengan ruang netral di sisi yang kosong. Judul maksimal dua baris. Sediakan judul utuh melalui fokus, arah penunjuk, dan pembaca layar. Gagal memuat gambar tidak memblokir hasil.
-- Urutkan format video yang bisa diunduh dari resolusi terbesar. Setiap baris menampilkan kelas resolusi, dimensi sebenarnya, wadah, codec, perkiraan ukuran dan aksi **Unduh**. Tonjolkan tombol pada format yang sesuai preferensi. Hapus lencana **Tertinggi**. Contoh di atas hanya menawarkan 1080p, 720p dan 360p.
+- Urutkan format video dari resolusi terbesar. Tampilkan kelas resolusi, dimensi, wadah, codec, estimasi ukuran dan **Pilih** atau **Terpilih**. Pilihan baris dan pemilih kualitas saling mengikuti. Memilih baris tidak memulai transfer. Pertahankan satu tombol **Unduh** yang bisa dijangkau pada jendela sempit.
 - Saat pratinjau aktif, tampilkan resolusi aktual pada pilihan MP4 untuk video itu. Jika ada pemilih kualitas di konteks ini, gunakan daftar format yang sama dengan baris pratinjau. Hindari entri ganda saat pilihan otomatis dan batas kualitas mengarah ke format yang sama. Mengganti atau menghapus tautan segera mengosongkan hasil sebelumnya.
 - Jika ukuran belum diketahui, tampilkan **Ukuran belum diketahui**. Saat mengunduh gunakan jumlah data yang telah diterima tanpa persen atau sisa waktu palsu.
 - Area bawah menampilkan satu pekerjaan aktif, jumlah menunggu, jumlah yang perlu tindakan, dan akses satu klik ke antrean lengkap. Masalah yang membutuhkan keputusan harus tetap terlihat ketika hasil digulir.
@@ -233,7 +247,7 @@ Pertahankan urutan baris saat progres berubah. Setiap baris memuat judul atau na
 | --- | --- | --- |
 | Unduhan | Folder, kualitas antrean, jumlah pekerjaan aktif | Folder Unduhan Windows dalam subfolder `Keepin`, MP4 hingga 1080p, 2 pekerjaan |
 | Tampilan | Sistem, Terang, Gelap. Bahasa Indonesia dan English | Ikuti tema sistem, Indonesia |
-| Komponen | Ukuran, versi terpasang dan tersedia, izin, progres, pasang, perbarui, hapus | Semua komponen opsional belum terpasang |
+| Komponen | Beri yt-dlp label **Wajib**. Tampilkan ukuran, penerbit, versi terpasang dan tersedia, izin, progres, Pasang, Perbarui, Perbaiki dan Hapus sesuai keadaan. | Profil baru menunggu persetujuan yt-dlp. FFmpeg dan Deno opsional. |
 | Privasi | Simpan riwayat, hapus riwayat, tinjau data sementara | Riwayat lokal aktif, tanpa telemetri |
 | Pembaruan | Periksa sekarang, pembaruan otomatis, catatan rilis, versi aplikasi | Periksa saat dibuka paling sering sekali sehari, pasang saat aman |
 | Tentang | Versi, lisensi, sumber paket, bantuan, ketentuan penggunaan | Bisa membaca versi dan lisensi secara luring |
@@ -242,18 +256,20 @@ Pertahankan urutan baris saat progres berubah. Setiap baris memuat judul atau na
 
 ```text
 ┌──────────────────────────────────────────────────────────────────┐
-│ Komponen untuk TikTok                                            │
+│ Siapkan Keepin untuk mengunduh                                   │
 ├──────────────────────────────────────────────────────────────────┤
-│ Keepin memerlukan yt-dlp untuk membaca dua tautan TikTok.        │
+│ Keepin memerlukan yt-dlp untuk mendukung berbagai platform dan   │
+│ menyediakan pilihan kualitas video yang lebih lengkap.           │
 │ Penerbit paket   yt-dlp/yt-dlp                  Versi 2026.12.12 │
 │ Unduhan          23,7 MB                        Windows x64      │
-│ Izin untuk yt-dlp akan diingat. Ubah kapan saja di Pengaturan.   │
+│ Ruang terpasang  23,7 MB                        Wajib            │
+│ Cukup pasang sekali. Kelola komponennya di Pengaturan.           │
 ├──────────────────────────────────────────────────────────────────┤
-│                                       [Nanti]  [Pasang yt-dlp]   │
+│                                [Nanti]  [Pasang & Lanjutkan]     │
 └──────────────────────────────────────────────────────────────────┘
 ```
 
-Contoh mengacu pada [rilis yt-dlp 2026.12.12](https://github.com/yt-dlp/yt-dlp/releases/tag/2026.12.12). Saat aplikasi berjalan, ambil ukuran aset yang benar untuk versi terpilih. Setelah **Pasang**, panel yang sama memperlihatkan *Mengunduh 8,2 dari 23,7 MB* → *Memeriksa berkas* → *Siap*. Bila gagal, pertahankan aksi pemulihan di tempat yang sama.
+Ukuran dan versi di atas hanya contoh. Ambil angka aktual dari manifes yang disetujui. Tampilkan pilihan bahasa Indonesia dan Inggris serta identitas penerbit. Sesudah persetujuan, tampilkan *Mengunduh 8,2 dari 23,7 MB* → *Memeriksa berkas* → *Siap*, persentase saat total diketahui dan aksi **Batal**. Sampaikan perubahan kepada pembaca layar. Saat gagal, pertahankan pesan dan aksi pemulihan di tempat yang sama.
 
 ### 5.7 Spesifikasi visual
 
@@ -305,7 +321,7 @@ Gunakan [Astryx by Meta](https://astryx.atmeta.com/) untuk memilih pola tata let
 | --- | --- | --- |
 | Jendela dan navigasi | `shell-side-nav`, `AppShell`, `SideNav`, `Layout` | Navigasi menandai layar aktif. Area hasil bergulir sendiri. Ringkasan antrean menempati bagian bawah yang tetap terlihat. |
 | Tempel tautan | `InputGroup`, `Badge`, `Button` | Nama platform, kolom, Tempel dan Cari terbaca sebagai satu kelompok. Kesalahan muncul dekat kolom. Tempelan multibaris tetap diproses utuh. |
-| Pilihan media | `Selector`, `TabList`, `Tab`, `List`, `Button` | Pemilih preferensi menyimpan nilai yang stabil saat bahasa berubah. Video dan Audio berpindah dengan tombol panah. Nama aksesibel tiap aksi Unduh menyertakan format dan resolusi video atau jenis audio. |
+| Pilihan media | `Selector`, `TabList`, `Tab`, `List`, `Button` | Pemilih preferensi menyimpan nilai yang stabil saat bahasa berubah. Video dan Audio berpindah dengan tombol panah. Nama aksesibel tombol Unduh menyertakan format dan resolusi video atau jenis audio. |
 | Transfer dan pemasangan | `ProgressBar`, `Badge` | Tampilkan tahap, nilai dan aksi yang tersedia. Jika total belum diketahui, tampilkan aktivitas serta byte diterima tanpa persen rekaan. |
 | Izin dan pemulihan | `Banner`, `Button` | Pesan tetap terlihat di bagian terkait sampai ditindaklanjuti. Nama komponen, ukuran dan pilihan pengguna harus terbaca sebelum pemasangan. |
 
@@ -362,8 +378,8 @@ Pemilik melaporkan galeri Android pernah menampilkan durasi `0:00` untuk hasil K
 
 ```text
 Tempel → Baca baris → Kenali platform
-  ├─ Satu tautan  → Metadata → Pratinjau → Pilihan pengguna → Antrean
-  └─ Banyak baris → Antrean dengan preferensi bawaan → Metadata per item
+  ├─ Satu tautan  → Cek yt-dlp → Metadata → Pratinjau → Pilihan pengguna → Antrean
+  └─ Banyak baris → Antrean dengan preferensi bawaan → Cek yt-dlp → Metadata per item
 
 Pekerjaan siap → Pilih sumber dan format → Cek ruang → Transfer lokal
   ├─ Video MP4 atau audio M4A → Go + mp4ff
@@ -374,7 +390,7 @@ Semua jalur → Validasi → Tetapkan nama akhir → Catat jika diizinkan
             → Tampilkan Selesai dan Buka folder
 ```
 
-Untuk YouTube, ambil metadata dari Go melalui `visionos` dengan yt-dlp sebagai cadangan. Untuk empat platform lain gunakan yt-dlp. Pemeriksaan komponen berjalan **sebelum setiap tahap yang memerlukannya**, termasuk sebelum pencarian metadata. Hasil pencarian bisa digunakan kembali selama masih valid.
+Pemeriksaan yt-dlp berlaku di lapisan aplikasi dan penjadwal sebelum pencarian serta transfer, termasuk pekerjaan dari hasil tersimpan. Engine YouTube tetap mengambil metadata dari Go melalui `visionos`. Jika jalur native sudah memadai, jangan memulai proses yt-dlp. Gunakan yt-dlp untuk cadangan teknis sesuai bagian 6.1 dan sebagai pengambil utama di empat platform lain. Pemeriksaan komponen opsional berlaku tepat sebelum tahap yang membutuhkannya.
 
 | Lapisan | Pilihan | Tanggung jawab |
 | --- | --- | --- |
@@ -440,11 +456,11 @@ Pembatalan menghentikan permintaan jaringan, penulis berkas, dan proses anak mil
 
 ### 9.1 Inventaris dan sumber verifikasi
 
-Paket dasar tidak membawa yt-dlp, FFmpeg, atau Deno. Jangan memasang ketiganya saat membuka Keepin. Unduhan alat berlangsung hanya karena suatu tugas memerlukannya atau pengguna memilih **Pasang** di Pengaturan.
+EXE, ZIP portable dan installer tidak menyertakan ketiga komponen. Saat pembukaan pertama, tawarkan pemasangan yt-dlp sesuai bagian 4.3. Pengguna harus menyetujuinya sebelum unduhan pertama. FFmpeg dan Deno hanya diunduh atas kebutuhan yang disetujui atau lewat **Pasang** di Pengaturan.
 
 | Komponen | Kapan diperlukan | Bukti integritas yang diterima |
 | --- | --- | --- |
-| yt-dlp | Empat platform selain YouTube atau cadangan YouTube | `yt-dlp.exe` Windows x64 dari [rilis proyek](https://github.com/yt-dlp/yt-dlp/releases). Cocokkan nama persis dengan `SHA2-256SUMS` pada tag yang sama. Verifikasi tanda tangan daftar hash bila tersedia. |
+| yt-dlp | **Wajib** untuk pencarian dan unduhan di semua platform. Prosesnya berjalan untuk empat platform selain YouTube dan cadangan teknis YouTube. | `yt-dlp.exe` Windows x64 dari [rilis proyek](https://github.com/yt-dlp/yt-dlp/releases). Cocokkan nama dan SHA-256 dengan `SHA2-256SUMS` pada tag yang sama. Verifikasi tanda tangan resmi daftar hash memakai kunci penerbit yang disetujui. |
 | FFmpeg | Hanya ketika pengguna memilih MP3 | [FFmpeg](https://ffmpeg.org/download.html) menyediakan sumber dan merujuk penyedia build Windows. Pilih satu penerbit yang disetujui pemilik. Wajib ada SHA-256 resmi untuk arsip persis pada rilis penerbit itu. Jangan pasang bila tidak tersedia. |
 | Deno | Hanya jika cadangan yt-dlp untuk YouTube memerlukan runtime JavaScript menurut [dokumentasi EJS](https://github.com/yt-dlp/yt-dlp/wiki/EJS) | Arsip Windows x64 dan `.sha256sum` yang sesuai dari [rilis Deno](https://github.com/denoland/deno/releases). |
 
@@ -454,7 +470,7 @@ Paket dasar tidak membawa yt-dlp, FFmpeg, atau Deno. Jangan memasang ketiganya s
 
 1. Periksa versi terpasang dan izin tersimpan per komponen. Bila diperlukan, ambil metadata ukuran terlebih dahulu. Jika ukuran atau checksum resmi belum tersedia, nonaktifkan **Pasang** dan tampilkan **Coba lagi**. Hindari mengunduh paket penuh untuk mengetahui ukurannya.
 2. Tampilkan tujuan, nama, versi, penerbit, ukuran unduhan, dan ruang yang diperlukan bila diketahui. **Pasang** memberi izin hanya untuk komponen itu. **Nanti** menunda dan mengingat pilihan sehingga tidak muncul permintaan berulang. Pengguna dapat membuka kembali lewat **Tinjau** atau Pengaturan.
-3. Simpan izin terpisah dari status pemasangan. Izin tersimpan tetap berlaku setelah kegagalan jaringan dan setelah aplikasi dibuka kembali. Dua puluh pekerjaan yang membutuhkan yt-dlp berbagi satu persetujuan dan satu transaksi unduh.
+3. Simpan izin terpisah dari status pemasangan. Pertahankan izin setelah gangguan jaringan atau aplikasi ditutup. Satukan semua kebutuhan yang menunggu yt-dlp dalam satu transaksi. Hormati **Nanti**, **Batal**, jeda dan penghapusan. Kegagalan atau pembatalan tidak memicu percobaan ulang otomatis untuk transaksi yang sama.
 4. Unduh ke lokasi sementara khusus versi. Tampilkan jumlah byte, persen, dan **Batal**. Periksa ukuran dan SHA-256 sebelum menjalankan atau mengekstrak apa pun. Tolak unduhan terpotong, nama tidak cocok, hash hilang atau berbeda.
 5. Pada paket arsip, ekstrak hanya berkas yang diperlukan ke folder baru. Tolak jalur keluar folder dan tautan berkas. Periksa identitas versi dan simpan hash biner terpasang. Aktifkan versi baru setelah pemeriksaan berhasil. Jika gagal, jangan jalankan paket dan pertahankan versi lama yang valid.
 6. Beri tahu semua pekerjaan yang menunggu dan lanjutkan dari tahap yang tertahan. Jika pengguna membatalkan pemasangan, kembalikan pekerjaan ke status menunggu tanpa memulai unduhan ulang otomatis.
@@ -468,9 +484,9 @@ Paket dasar tidak membawa yt-dlp, FFmpeg, atau Deno. Jangan memasang ketiganya s
 | Terpasang | **Perbarui** | Tampilkan versi tujuan, ukuran dan progres. Terapkan pemeriksaan yang sama seperti pemasangan pertama. |
 | Terpasang, tidak dipakai | **Hapus** | Hapus versi komponen yang dikelola Keepin, cabut izin otomatisnya, dan biarkan media pengguna tetap utuh. |
 | Sedang dipakai | **Hapus setelah selesai** | Cegah pekerjaan baru memakai komponen tersebut. Tunggu pemakai aktif selesai. |
-| Rusak atau gagal verifikasi | **Coba lagi** atau **Hapus** | Jangan jalankan berkas rusak. Pemulihan hanya melalui sumber yang disetujui. |
+| Rusak atau gagal verifikasi | **Perbaiki**, **Coba lagi** atau **Hapus** | Jangan jalankan berkas rusak. Pemulihan hanya melalui sumber yang disetujui. |
 
-Menghapus komponen mengakhiri izin supaya aplikasi tidak langsung memasangnya kembali. Pengguna yang memilih memasang kembali memulai persetujuan baru. Pergantian penerbit paket juga memerlukan keputusan baru.
+Menghapus komponen mencabut izin pemasangan otomatis. Pemasangan ulang dan perubahan penerbit memerlukan persetujuan baru. Saat yt-dlp dihapus atau dijadwalkan untuk dihapus, tahan semua pencarian dan transfer baru, termasuk YouTube. Selesaikan pemakaian aktif dengan aman. Tampilkan label **Wajib**, dampak penghapusan dan cara memasang kembali. Riwayat dan Pengaturan tetap dapat digunakan.
 
 ### 9.4 Pembaruan Keepin dan distribusi
 
@@ -478,12 +494,13 @@ Menghapus komponen mengakhiri izin supaya aplikasi tidak langsung memasangnya ke
 - **Usulan perilaku awal** — Pemeriksaan di latar hanya selama aplikasi terbuka, maksimal sekali per 24 jam, tanpa menghalangi startup. Sediakan **Periksa sekarang** dan saklar pembaruan otomatis. Pembaruan komponen hanya berlaku untuk yang diizinkan dan terpasang. Tampilkan ukuran dan progresnya.
 - Verifikasi tanda tangan manifes, masa berlaku, versi tujuan, ukuran, hash dan identitas penerbit. Tolak versi lebih lama yang ditawarkan jaringan. Pertahankan salinan valid terakhir untuk pemulihan lokal terkontrol. Rujukan prinsip pembaruan aman tersedia di [The Update Framework](https://theupdateframework.io/docs/overview/).
 - Tunggu antrean dan proses aktif selesai sebelum mengganti biner. Simpan keadaan, terapkan saat keluar atau mulai ulang, periksa startup berikutnya dan pulihkan versi valid bila gagal. Jangan memaksa mulai ulang Windows.
-- Sediakan EXE tanpa installer dan installer per pengguna. Keduanya menyimpan data di profil Windows. Jelaskan lokasi ini pada halaman unduh beserta versi, ukuran, checksum, platform, penerbit dan kebutuhan komponen tambahan.
+- Sediakan EXE mandiri, ZIP portable dan installer per pengguna. Jelaskan lokasi data, versi, ukuran, checksum, penerbit, unduhan wajib yt-dlp dan biaya komponen opsional di halaman unduh.
+- Saat uninstall, pertahankan data pengguna secara bawaan. Bila pengguna menyetujui pembersihan, hapus hanya data yang terbukti dikelola Keepin. Pertahankan berkas lain, termasuk media yang disimpan di dalam folder profil atau subfoldernya. Jangan menghapus seluruh pohon profil berdasarkan nama direktori saja.
 - Tanda tangani EXE dan installer dengan Authenticode serta stempel waktu. Uji dari unduhan nyata pada akun standar. [Microsoft SmartScreen](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) masih dapat menampilkan peringatan untuk rilis baru yang bertanda tangan. Jangan menyuruh pengguna mematikan perlindungan Windows.
 
 ## 10. Data lokal dan privasi
 
-### 10.1 Lokasi dan masa simpan yang diusulkan
+### 10.1 Lokasi dan masa simpan data
 
 ```text
 %LOCALAPPDATA%\Keepin\
@@ -492,7 +509,10 @@ Menghapus komponen mengakhiri izin supaya aplikasi tidak langsung memasangnya ke
     queue.json          Pekerjaan belum selesai dan titik pemulihan
     components.json     Versi, penerbit, nama aset dan hash terverifikasi
     bin\                Komponen terpasang per versi
-    staging\            Paket baru yang belum aktif
+    owned.json          Catatan berkas yang dikelola Keepin
+    staging\            Paket komponen sementara dan unduhan parsial
+    staging\kept\       Berkas yang disisihkan utuh saat terjadi benturan nama
+    updates\            Manifes, status dan paket pembaruan aplikasi
     logs\               Diagnostik lokal terbatas
 
 <Folder Unduhan Windows>\Keepin\
@@ -508,6 +528,16 @@ Gunakan lokasi folder Unduhan yang diberikan Windows, termasuk bila pengguna mem
 | `history.json` | ID pekerjaan, judul, platform, format, ukuran, jalur akhir dan waktu selesai | Usulan 500 hasil terakhir. Bersihkan per entri atau seluruhnya. Mematikan riwayat menghentikan pencatatan baru. |
 | `queue.json` | ID, kelompok tempelan, nomor baris, identitas media, tautan publik minimum untuk pemulihan, opsi, tujuan, percobaan, status dan posisi tiap trek | Sampai pekerjaan selesai atau dibuang. Data pemulihan dijelaskan terpisah dari riwayat. |
 | `components.json` | Nama, versi, penerbit, ukuran, jalur relatif, hash dan status pemasangan | Sampai dihapus atau diganti. Izin tetap dikelola melalui pengaturan. |
+| `owned.json` | Versi skema, jalur relatif dan status penulisan. Untuk berkas selesai, simpan ukuran dan SHA-256. | Perbarui secara atomik. Hapus catatan saat berkas keluar dari pengelolaan Keepin. Saat pengguna memilih hapus data, proses catatan ini terakhir. |
+| `staging\` | Paket komponen, bagian yang dapat dilanjutkan dan catatan pemulihan | Simpan selama diperlukan untuk pemasangan atau pemulihan. Bersihkan hanya bagian yang terbukti milik Keepin. |
+| `staging\kept\` | Berkas yang sudah ada di jalur yang perlu ditulis dan tidak dapat dipastikan milik Keepin | Pertahankan isinya tanpa batas waktu, termasuk saat upgrade dan uninstall. Pengguna menentukan sendiri kapan berkas dipindah atau dihapus. |
+| `updates\` | Status pemeriksaan, manifes, status penerapan dan paket pembaruan | Simpan selama dibutuhkan. Bersihkan paket yang telah diterapkan atau kedaluwarsa bila kepemilikannya terverifikasi. Pertahankan salinan pemulihan sesuai §9.4. |
+
+**Perlindungan berkas (F09, U18).** Saat membuka aplikasi, memasang atau menghapus komponen, memperbarui, melakukan rollback dan mencopot aplikasi, pertahankan semua berkas yang kepemilikannya meragukan. Aturan ini berlaku juga saat pengguna memilih hapus data. Nama, ekstensi, folder dan waktu modifikasi saja tidak membuktikan kepemilikan. Untuk berkas selesai yang tercatat, cocokkan ukuran dan SHA-256. Untuk unduhan yang terputus, pastikan berkas masih sama sebelum melanjutkan, menimpa atau menghapusnya. Uji dengan berkas pengganti di jalur yang sama dan berkas pribadi yang namanya mirip berkas sementara.
+
+Jika jalur tulis terhalang, sisihkan berkas yang tidak dikenal secara utuh ke nama unik di `staging\kept\` tanpa menimpa tujuan. Jika pemindahan aman tidak memungkinkan, hentikan penulisan dan pertahankan berkas asal. Jangan ikuti symlink atau junction. Hapus hanya direktori kosong yang dikelola aplikasi.
+
+**Cache alat bantu.** Gunakan folder sementara terpisah di `%TEMP%` untuk setiap eksekusi yt-dlp dan Deno. Bersihkan folder kerja tersebut saat eksekusi selesai. Pertahankan isi cache lama dalam profil jika kepemilikannya tidak bisa diverifikasi, termasuk saat uninstall.
 
 ### 10.2 Konsistensi berkas
 
@@ -558,11 +588,13 @@ Untuk perbandingan yang konsisten, gunakan MB desimal, yakni 1 MB = 1.000.000 by
 
 | Metrik | Target pemilik | Cara penilaian yang diusulkan |
 | --- | --- | --- |
-| Ukuran `Keepin.exe` | **< 25 MB** | Jumlah byte EXE rilis, termasuk aset tertanam dan tanda tangan bila tersedia. |
-| Ukuran installer | **< 15 MB** | Jumlah byte installer yang diberikan kepada pengguna. Laporkan ZIP secara terpisah. |
+| Ukuran `Keepin.exe` | Ideal **< 30 MB**, wajib **< 50 MB** | Jumlah byte EXE rilis, termasuk aset tertanam dan tanda tangan bila tersedia. |
+| Ukuran installer | Ideal **< 20 MB**, wajib **< 30 MB** | Ukur installer aktual yang diberikan kepada pengguna. Laporkan ZIP secara terpisah. |
 | RAM privat saat diam | **< 70 MB** | P95 jumlah `Working Set - Private` aplikasi dan proses anak miliknya. Laporkan juga total working set dan private bytes secara terpisah. |
-| Waktu buka | **< 1 detik** | P95 dari awal pembuatan proses hingga kolom tautan terlihat, menerima fokus dan merespons input. Pisahkan peluncuran pertama setelah boot. |
+| Waktu buka | Ideal **< 500 ms**, wajib **< 1.000 ms** | Ukur P95 hingga kolom tautan menerima input saat yt-dlp siap. Pada profil baru ukur terpisah hingga tombol **Pasang & Lanjutkan** bisa diaktifkan. Waktu mengunduh komponen dilaporkan terpisah. |
 | CPU saat diam | **< 1%** | Rata-rata waktu CPU seluruh proses milik Keepin dibagi waktu pengamatan dan jumlah prosesor logis, lalu dikali 100. |
+
+**Pengecualian sementara** — Catat setiap peluncuran pertama yang melebihi 70 MB secara terpisah. Saat Phase 5, selidiki dengan WPR pada folder instalasi baru dan saat pembaruan. Jangan memangkas working set demi hasil benchmark. Pengecualian pengembangan tidak mengubah target rilis.
 
 **Acuan awal MyGo** — Dalam review Phase 1 pada Windows x64, Codex mengompilasi contoh judul dan kolom tautan menggunakan Go 1.27.4 dan MyGo v1.0.0-beta.13. Ukuran EXE contoh sebesar 12.911.616 byte. Setelah fungsi pencarian metadata, pratinjau dan unduhan engine ditautkan, ukurannya menjadi 16.483.328 byte. Pengujian ini hanya mengukur ukuran biner. Ukur ulang `Keepin.exe` dengan interaksi UI dan aset nyata di Phase 2, lalu ukur installer serta kedua artefak bertanda tangan di Phase 5.
 
@@ -570,10 +602,10 @@ Untuk perbandingan yang konsisten, gunakan MB desimal, yakni 1 MB = 1.000.000 by
 
 1. Catat fase, revisi atau hash sumber, SHA-256 artefak, versi Go, versi MyGo jika UI sudah ditautkan, parameter build, versi Windows, CPU, RAM, GPU, skala tampilan dan mode daya. Gunakan mesin acuan yang sama untuk tren antar fase.
 2. Tinjau perubahan kode dan instruksi build terlebih dahulu. Ambil salinan sumber yang diserahkan ke lokasi sementara di luar proyek. Bangun ulang dalam mode rilis tanpa debug. Isolasi profil uji, data dan hasil. Bandingkan ukuran build sendiri dengan artefak yang diserahkan, jelaskan pengaruh signing.
-3. Gunakan jendela terlihat dan aktif untuk startup. Rekam satu pembukaan setelah boot dan 20 pembukaan ulang dengan proses sebelumnya benar-benar berhenti. Ukur dari luar proses menggunakan penanda UI siap yang dapat diamati dan verifikasi dengan input uji. Waktu hingga proses muncul saja tidak cukup. Laporkan median, P95, dan maksimum.
+3. Gunakan jendela terlihat dan aktif. Ukur dari luar proses sejak peluncuran. Catat pembukaan pertama setelah boot secara terpisah. Uji 20 pembukaan ulang dengan yt-dlp siap dan verifikasi input. Ukur jalur persiapan dengan profil baru terisolasi tanpa memulai unduhan. Laporkan jumlah sampel, median, P95 dan maksimum per jalur. Tandai hasil satu kali sebagai pengamatan tunggal. Proses sebelumnya harus sudah berhenti.
 4. Setelah stabil 30 detik, ambil sampel setiap detik selama 60 detik. Ulangi tiga kali dengan jendela terbuka, tanpa interaksi, jaringan aktif, dan tanpa transfer. Uji profil baru dan profil berisi 500 catatan. Laporkan hasil setiap skenario. Hitung P95 dengan peringkat terdekat ke atas.
 5. Ukur terpisah kondisi setelah satu unduhan, dua transfer, penggabungan video panjang dan konversi MP3. Catat puncak RAM, CPU, ruang sementara, waktu dan apakah proses anak keluar setelah selesai. Laporkan angka uji beban terpisah dari angka saat diam.
-6. Laporkan ukuran paket awal, ukuran setelah instalasi, jumlah byte komponen tambahan dan ruang terpakai setelah semua fitur aktif. Jangan memasukkan paket opsional ke angka EXE atau menyembunyikannya dari total disk.
+6. Gunakan MB desimal (1 MB = 1.000.000 byte). Laporkan EXE, installer, ZIP portable, unduhan wajib yt-dlp, ukuran dasar terpasang termasuk yt-dlp, serta total dengan FFmpeg dan Deno. Rinci cache dan salinan rollback `.prev` terpisah. Bedakan nilai terukur dan estimasi. Ideal adalah sasaran optimasi. Batas wajib menentukan penerimaan.
 7. Ulangi EXE, RAM privat dan startup **pada setiap fase**. Jika Phase 1 hanya berisi engine, ukur waktu siap engine dan RAM proses yang bisa diam bila tersedia. Tandai ukuran yang belum bisa diuji sebagai **Belum terukur** beserta alasannya. Jangan menyamakan waktu CLI dengan startup UI atau ZIP dengan installer.
 
 ## 13. Tahap pengembangan dan review
@@ -624,13 +656,13 @@ Kasus deterministik memakai berkas contoh lokal dan layanan simulasi. Uji platfo
 | --- | --- | --- |
 | U01 · F01 | Tempel satu URL dengan teks berbagi dan baris kosong. | Satu pencarian, pratinjau tepat, belum ada transfer media. |
 | U02 · F01 | Ganti tautan A dengan B saat A belum selesai. | Hasil A tidak menimpa B. Tautan asing tidak menjalankan alat eksternal. |
-| U03 · F02 | Uji YouTube tanpa yt-dlp, FFmpeg, dan Deno. | Jalur Go menghasilkan daftar format dan berkas valid untuk sampel acuan yang didukung. Catat sumber dan hasil tiap sampel. |
+| U03 · F02 | Dengan yt-dlp terpasang dan terverifikasi, uji YouTube native tanpa FFmpeg dan Deno. Jalankan pula tes engine Go terisolasi tanpa alat. | Aplikasi menghasilkan format dan media valid tanpa menjalankan proses yt-dlp ketika jalur native cukup. Tes engine tidak menonaktifkan prasyarat aplikasi. |
 | U04 · F02 | Gabungkan H.264 dan AAC terpisah, klip vertikal, sumber terfragmentasi, serta video berdurasi panjang. | MP4 progresif, `moov` di depan, trek dan durasi benar, suara sinkron dan perpindahan posisi berhasil. Galeri Android menampilkan durasi benar untuk sampel 30 detik dan 4 menit. |
 | U05 · F02 | Pilih M4A, Opus dan MP3 pada media yang sesuai. | Wadah cocok, audio yang benar dapat diputar. Hanya MP3 yang menjalankan FFmpeg. |
 | U06 · F03 | Simpan dua judul sama secara bersamaan, lalu uji judul Unicode, `CON`, folder ditolak dan disk penuh. | Nama aman dan unik. Tidak ada penimpaan, keluaran parsial atau pesan sukses palsu. |
 | U07 · F04 | Uji dua bahasa, tema sistem, terang, gelap, DPI tinggi, jendela sempit dan Narrator. | Semua aksi dapat dicapai. Teks tetap terbaca, fokus terjaga, dan ringkasan antrean terlihat. |
 | U08 · F05 | Uji sampel kelima platform, termasuk URL pendek, tautan privat, hilang, dan playlist. | Rute sesuai matriks. Penolakan akses menghentikan tugas terkait serta menjelaskan penyebab yang diketahui. |
-| U09 · F05 | Simulasikan respons YouTube tak kompatibel, lalu kebutuhan runtime pada jalur cadangan. | yt-dlp ditawarkan sesuai kebutuhan. Deno tidak diminta lebih awal. Jalur utama tidak menjalankan alat tambahan. |
+| U09 · F05 | Simulasikan respons teknis YouTube yang tidak kompatibel, lalu kebutuhan runtime pada jalur cadangan. Ulangi dengan `source_refused`. | Cadangan memakai yt-dlp yang telah diverifikasi. Deno diminta hanya ketika dibutuhkan. Penolakan akses menghentikan pekerjaan tanpa percobaan jalur alternatif. |
 | U10 · F06 | Tolak pemasangan, buka ulang, lalu setujui di Pengaturan. Jalankan beberapa tugas dengan kebutuhan sama. | Keputusan diingat, ukuran terlihat sebelum pemasangan, satu transaksi dan satu progres bersama. |
 | U11 · F06 | Hilangkan checksum, ubah satu byte arsip, atau putuskan jaringan saat memperbarui. | Paket tidak diaktifkan atau dijalankan. Versi sebelumnya yang valid tetap dapat digunakan. |
 | U12 · F06 | Pasang, perbarui dan hapus masing-masing komponen. | Operasi terpisah. Penghapusan menunggu proses aktif dan tidak memicu instalasi ulang diam-diam. |
@@ -639,12 +671,15 @@ Kasus deterministik memakai berkas contoh lokal dan layanan simulasi. Uji platfo
 | U15 · F07 | Simulasikan `206` cocok, `206` salah posisi, `200`, `416` dan representasi berbeda. | Hanya rentang valid yang dilanjutkan. Bandingkan hash hasil dengan berkas contoh utuh. |
 | U16 · F08 | Hentikan proses saat menyimpan JSON, menggabungkan, dan tepat sesudah menetapkan nama akhir. | JSON lama atau baru tetap lengkap, antrean dapat dipulihkan, satu hasil dan paling banyak satu catatan riwayat per ID. |
 | U17 · F08 | Hapus riwayat, matikan pencatatan, pindahkan media, mulai ulang aplikasi. | Media tetap aman, riwayat lama tidak kembali, dan tidak ada catatan baru saat nonaktif. |
-| U18 · F09 | Jalankan EXE mandiri, pasang installer, perbarui saat ada tugas, gagalkan startup versi baru, lalu hapus aplikasi. | Data tetap aman, versi valid dapat dipulihkan dan tidak ada layanan latar tertinggal. |
+| U18 · F09 | Uji EXE mandiri, install, upgrade, rollback dan uninstall terisolasi dengan serta tanpa pilihan hapus data. Letakkan berkas uji milik pengguna di luar dan di dalam profil. | Versi valid dapat dipulihkan. Semua media dan berkas yang bukan milik aplikasi bertahan. Tidak ada layanan latar tertinggal. |
 | U19 · K03 | Blokir domain Keepin pada lingkungan simulasi, sediakan komponen yang dibutuhkan, lalu unduh sampel berizin. | Pencarian dan penyimpanan berhasil tanpa backend media Keepin. Periksa tujuan jaringan dan log. |
 | U20 · K07 | Ulangi protokol bagian 12 pada artefak rilis bertanda tangan. | Lima metrik memenuhi batas. Laporkan semua nilai mentah, kondisi dan selisih terhadap fase sebelumnya. |
 | U21 · K03 / F04 | Bandingkan setiap layar yang sudah tersedia dengan pemetaan Astryx di bagian 5.9. Ganti tema dan perkecil jendela saat transfer. Periksa isi paket. | Fokus dan progres tetap terjaga. Ringkasan terlihat, setiap tindakan dapat dikenali, dan build Windows memakai UI native MyGo tanpa WebView, Electron, atau paket Astryx. |
 | U22 · F01 / F04 | Pilih Otomatis. Buka sumber 3840 × 2160, lalu 1280 × 720 dan Shorts 1080 × 1920. Ulangi dalam bahasa Inggris dan periksa nama aksesibel. | Pilihan aktual berubah menjadi MP4 · 2160p, MP4 · 720p dan MP4 · 1080p. Dimensi dan format unduhan cocok. Tidak ada label Tertinggi/Highest, opsi fiktif, duplikasi atau angka dari video sebelumnya. |
 | U23 · K01 / F01 | Tempel bersama video 2160p yang juga menyediakan 1080p dan video 720p. Ulangi dengan batas 1080p. Uji juga tautan tanpa MP4. | Dalam mode otomatis item menampilkan 2160p dan 720p. Dengan batas, item menampilkan 1080p dan 720p. Preferensi tidak berubah sendiri. Sumber tanpa MP4 tidak menampilkan resolusi MP4 rekaan. |
+| U24 · K02 / F06 | Profil baru tanpa yt-dlp. Pilih **Nanti**, buka ulang, tempel tautan YouTube tunggal lalu daftar campuran. Uji juga input keyboard dan antrean tersimpan. | Tidak ada pencarian media lewat jaringan, transfer media, unduhan komponen tanpa izin atau proses yt-dlp. Riwayat dan Pengaturan bisa dibuka. Input aktif dan item antrean menunggu tanpa hilang atau digandakan. |
+| U25 · K02 / F06 | Pilih **Pasang & Lanjutkan**. Simulasikan gagal, batal, tanda tangan salah lalu sukses. Ulangi dengan yt-dlp rusak dan setelah **Hapus**. | Tidak ada jalur khusus YouTube saat yt-dlp belum siap. Verifikasi sukses melanjutkan permintaan aktif tepat sekali. Penghapusan menutup akses dan mencabut izin. Tidak ada instalasi ulang diam-diam. |
+| U26 · K02 / K07 | Mulai ulang dengan yt-dlp valid, biarkan diam dan periksa proses anak. Uji juga versi yang disimpan tetapi berkasnya hilang. | Profil siap tidak mengulang persiapan atau menjalankan yt-dlp saat diam. Berkas hilang memicu pemulihan sebelum aplikasi mengizinkan pencarian atau transfer. |
 
 ### 14.2 Daftar periksa rilis publik
 
@@ -653,7 +688,7 @@ Kasus deterministik memakai berkas contoh lokal dan layanan simulasi. Uji platfo
 - [ ] Semua metrik diukur ulang terhadap artefak rilis. Setiap selisih build independen dan build distribusi dapat dijelaskan.
 - [ ] Paket, checksum resmi, identitas penerbit, mekanisme pembaruan dan pemulihan versi sudah diuji. Tidak ada kunci privat atau data pengujian dalam distribusi.
 - [ ] Tinjau ketentuan platform, lisensi font, library dan biner yang disalurkan, termasuk [ketentuan build FFmpeg](https://ffmpeg.org/legal.html). Sertakan pemberitahuan lisensi sesuai artefak yang benar-benar digunakan.
-- [ ] Halaman `keepin.my.id/desktop` menjelaskan versi, penerbit, SHA-256, ukuran awal, biaya data opsional, batas format, penyimpanan lokal, cara memperbarui dan cara menghapus aplikasi.
+- [ ] Halaman `keepin.my.id/desktop` menjelaskan versi, penerbit, SHA-256, ukuran awal, kebutuhan unduh yt-dlp sebelum pemakaian, biaya data opsional, batas format, penyimpanan lokal, cara memperbarui dan cara menghapus aplikasi.
 - [ ] Uji rilis terbatas pada akun Windows standar. Pastikan gangguan satu platform tidak memutus antrean lain atau menyebabkan kehilangan berkas.
 
 ## 15. Risiko dan keputusan terbuka

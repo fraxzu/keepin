@@ -1,0 +1,78 @@
+Codex review_rc4_test.go (RC4-01) on 4863c0f (= RC.4 code ada817a), before any fix:
+go test -v -count=3 -run '^(TestRC4.*SameSession|TestReplacedPartialIsNeitherResumedNorTrimmed|TestCutDownloadGoesOnWhereItStopped)$' ./internal/components
+
+=== RUN   TestCutDownloadGoesOnWhereItStopped
+--- PASS: TestCutDownloadGoesOnWhereItStopped (1.03s)
+=== RUN   TestReplacedPartialIsNeitherResumedNorTrimmed
+=== RUN   TestReplacedPartialIsNeitherResumedNorTrimmed/extra_0
+=== RUN   TestReplacedPartialIsNeitherResumedNorTrimmed/extra_70000
+--- PASS: TestReplacedPartialIsNeitherResumedNorTrimmed (2.42s)
+    --- PASS: TestReplacedPartialIsNeitherResumedNorTrimmed/extra_0 (1.08s)
+    --- PASS: TestReplacedPartialIsNeitherResumedNorTrimmed/extra_70000 (1.34s)
+=== RUN   TestRC4RetryInSameSession
+=== RUN   TestRC4RetryInSameSession/extra_0
+    review_rc4_test.go:39: install: yt-dlp absent installed=- approved=1 decision="granted" users=0 tool_integrity: the package does not match its checksum (200001 bytes, 0d139ad74057)
+    review_rc4_test.go:46: went on from the other file: Range "bytes=50000-"
+    review_rc4_test.go:75: zero byte-identical copies left anywhere in test profile
+    review_rc4_test.go:78: the other file was not kept whole in staging\kept
+=== RUN   TestRC4RetryInSameSession/extra_70000
+    review_rc4_test.go:39: install: yt-dlp absent installed=- approved=1 decision="granted" users=0 tool_integrity: the package does not match its checksum (200001 bytes, 0d139ad74057)
+    review_rc4_test.go:46: went on from the other file: Range "bytes=50000-"
+    review_rc4_test.go:75: zero byte-identical copies left anywhere in test profile
+    review_rc4_test.go:78: the other file was not kept whole in staging\kept
+--- FAIL: TestRC4RetryInSameSession (2.51s)
+    --- FAIL: TestRC4RetryInSameSession/extra_0 (1.26s)
+    --- FAIL: TestRC4RetryInSameSession/extra_70000 (1.26s)
+=== RUN   TestRC4IntactRetryInSameSession
+--- PASS: TestRC4IntactRetryInSameSession (1.14s)
+=== RUN   TestCutDownloadGoesOnWhereItStopped
+--- PASS: TestCutDownloadGoesOnWhereItStopped (1.05s)
+=== RUN   TestReplacedPartialIsNeitherResumedNorTrimmed
+=== RUN   TestReplacedPartialIsNeitherResumedNorTrimmed/extra_0
+=== RUN   TestReplacedPartialIsNeitherResumedNorTrimmed/extra_70000
+--- PASS: TestReplacedPartialIsNeitherResumedNorTrimmed (4.76s)
+    --- PASS: TestReplacedPartialIsNeitherResumedNorTrimmed/extra_0 (2.01s)
+    --- PASS: TestReplacedPartialIsNeitherResumedNorTrimmed/extra_70000 (2.75s)
+=== RUN   TestRC4RetryInSameSession
+=== RUN   TestRC4RetryInSameSession/extra_0
+    review_rc4_test.go:39: install: yt-dlp absent installed=- approved=1 decision="granted" users=0 tool_integrity: the package does not match its checksum (200001 bytes, 0d139ad74057)
+    review_rc4_test.go:46: went on from the other file: Range "bytes=50000-"
+    review_rc4_test.go:75: zero byte-identical copies left anywhere in test profile
+    review_rc4_test.go:78: the other file was not kept whole in staging\kept
+=== RUN   TestRC4RetryInSameSession/extra_70000
+    review_rc4_test.go:39: install: yt-dlp absent installed=- approved=1 decision="granted" users=0 tool_integrity: the package does not match its checksum (200001 bytes, 0d139ad74057)
+    review_rc4_test.go:46: went on from the other file: Range "bytes=50000-"
+    review_rc4_test.go:75: zero byte-identical copies left anywhere in test profile
+    review_rc4_test.go:78: the other file was not kept whole in staging\kept
+--- FAIL: TestRC4RetryInSameSession (4.00s)
+    --- FAIL: TestRC4RetryInSameSession/extra_0 (2.00s)
+    --- FAIL: TestRC4RetryInSameSession/extra_70000 (2.00s)
+=== RUN   TestRC4IntactRetryInSameSession
+--- PASS: TestRC4IntactRetryInSameSession (1.91s)
+=== RUN   TestCutDownloadGoesOnWhereItStopped
+--- PASS: TestCutDownloadGoesOnWhereItStopped (1.97s)
+=== RUN   TestReplacedPartialIsNeitherResumedNorTrimmed
+=== RUN   TestReplacedPartialIsNeitherResumedNorTrimmed/extra_0
+=== RUN   TestReplacedPartialIsNeitherResumedNorTrimmed/extra_70000
+--- PASS: TestReplacedPartialIsNeitherResumedNorTrimmed (3.74s)
+    --- PASS: TestReplacedPartialIsNeitherResumedNorTrimmed/extra_0 (1.96s)
+    --- PASS: TestReplacedPartialIsNeitherResumedNorTrimmed/extra_70000 (1.78s)
+=== RUN   TestRC4RetryInSameSession
+=== RUN   TestRC4RetryInSameSession/extra_0
+    review_rc4_test.go:39: install: yt-dlp absent installed=- approved=1 decision="granted" users=0 tool_integrity: the package does not match its checksum (200001 bytes, 0d139ad74057)
+    review_rc4_test.go:46: went on from the other file: Range "bytes=50000-"
+    review_rc4_test.go:75: zero byte-identical copies left anywhere in test profile
+    review_rc4_test.go:78: the other file was not kept whole in staging\kept
+=== RUN   TestRC4RetryInSameSession/extra_70000
+    review_rc4_test.go:39: install: yt-dlp absent installed=- approved=1 decision="granted" users=0 tool_integrity: the package does not match its checksum (200001 bytes, 0d139ad74057)
+    review_rc4_test.go:46: went on from the other file: Range "bytes=50000-"
+    review_rc4_test.go:75: zero byte-identical copies left anywhere in test profile
+    review_rc4_test.go:78: the other file was not kept whole in staging\kept
+--- FAIL: TestRC4RetryInSameSession (3.23s)
+    --- FAIL: TestRC4RetryInSameSession/extra_0 (1.56s)
+    --- FAIL: TestRC4RetryInSameSession/extra_70000 (1.67s)
+=== RUN   TestRC4IntactRetryInSameSession
+--- PASS: TestRC4IntactRetryInSameSession (1.57s)
+FAIL
+FAIL	keepin.my.id/desktop/internal/components	29.691s
+FAIL

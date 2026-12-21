@@ -1,0 +1,65 @@
+--- clean install (0.4.9-test)
+PASS  setup exits 0
+PASS  Keepin.exe answers 0.4.9-test
+PASS  per-user uninstall entry (HKCU)
+PASS  Start-menu shortcut
+PASS  the shortcut opens the installed Keepin.exe
+PASS  no desktop shortcut unless asked
+--- upgrade to 0.5.0-rc.3 (final installer)
+PASS  upgrade exits 0
+PASS  Keepin.exe answers 0.5.0-rc.3
+PASS  one entry, new version
+PASS  a single uninstall entry
+--- install again (same version)
+PASS  reinstall exits 0
+PASS  still 0.5.0-rc.3
+--- setup while Keepin runs
+PASS  Keepin runs from the installed folder
+PASS  setup closes Keepin and exits 0
+PASS  Keepin was closed, not left running
+PASS  files in place
+--- a build without an update channel applies nothing planted
+PASS  still 0.5.0-rc.3 after closing
+PASS  nothing swapped
+--- the user's files in every folder Keepin uses, a real yt-dlp, the start-up sweep and Hapus
+PASS  the start-up sweep keeps the installed yt-dlp
+PASS  every user file byte-identical after the start-up sweep (13 files)
+PASS  Settings opened
+PASS  Hapus yt-dlp
+PASS  Hapus removed Keepin's yt-dlp.exe
+PASS  every user file byte-identical after Hapus yt-dlp (13 files)
+PASS  a silent uninstall while Keepin runs stops
+PASS  and Keepin stays installed
+PASS  every user file byte-identical after another start (sweep) (13 files)
+--- silent uninstall, data kept
+PASS  uninstall exits 0
+PASS  Keepin.exe removed
+PASS  the updater's copies removed
+PASS  uninstall entry removed
+PASS  shortcut removed
+PASS  every data file kept (16)
+PASS  every user file byte-identical after a silent uninstall keeping data (13 files)
+PASS  no uninstaller left in the app folder
+--- reinstall, then silent uninstall removing Keepin's data
+PASS  reinstall exits 0
+PASS  uninstall with data removal exits 0
+PASS  removed: settings.json
+PASS  removed: components.json
+PASS  removed: owned.json
+PASS  removed: updates\update.json
+PASS  removed: updates\manifest.json
+PASS  removed: updates\apply.json
+PASS  every user file byte-identical after an uninstall removing Keepin's data (13 files)
+--- interactive uninstall: Yes, then Yes to the data question
+PASS  install exits 0
+PASS  confirm the uninstall
+PASS  Yes to removing Keepin's data
+PASS  finished
+PASS  Keepin's log removed
+PASS  every user file byte-identical after the interactive uninstall with data removal (13 files)
+--- leftovers
+PASS  no process left
+PASS  no entry, no shortcut
+PASS  the app folder holds only the user's file (catatan-saya.txt)
+PASS  the real profile folder was never created
+failures: 0

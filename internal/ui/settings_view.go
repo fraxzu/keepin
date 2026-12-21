@@ -5,6 +5,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"keepin.my.id/desktop/internal/i18n"
+	"keepin.my.id/desktop/internal/jobs"
 	"keepin.my.id/desktop/internal/settings"
 )
 
@@ -83,9 +84,65 @@ func settingsScreen(m *Model) {
 						}
 					})
 				})
+				// Local diagnostics: what they hold, their preview, a copy
+				// saved only by the user's action, and their removal
+				// (PRD 10.3).
+				ui.Show(func() bool { return m.d.Diag != nil }, func() {
+					m.reloadDiag()
+					ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.PaddingTop(8)).Children(func() {
+						ui.Text(m.t("settings.diag")).Style(bodyText, s.FontWeight(s.Medium))
+						ui.Text(m.t("settings.diag.note")).Style(metaText)
+						ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+							ui.Text(func() string { return i18n.F(m.lang.Get(), "settings.diag.count", len(m.diagEvents.Get())) }).Style(metaText, s.Grow(1))
+							button("ghost", nil, func() string {
+								if m.diagOpen.Get() {
+									return i18n.T(m.lang.Get(), "settings.diag.hide")
+								}
+								return i18n.T(m.lang.Get(), "settings.diag.show")
+							}, func() { m.reloadDiag(); m.diagOpen.Set(!m.diagOpen.Peek()) }).Style(smallPill).
+								Expanded(func() bool { return m.diagOpen.Get() })
+							// A copy only of what the user has seen (PRD 10.3).
+							ui.Show(func() bool { return m.diagOpen.Get() && len(m.diagEvents.Get()) > 0 && m.d.SaveFile != nil }, func() {
+								button("secondary", nil, m.t("settings.diag.save"), m.saveDiag).Style(smallPill)
+							})
+							ui.Show(func() bool { return len(m.diagEvents.Get()) > 0 }, func() {
+								button("ghost", iconClose, m.t("settings.diag.clear"), m.clearDiag).Style(smallPill)
+							})
+						})
+						ui.Show(func() bool { return m.diagNote.Get() != "" }, func() {
+							ui.Text(func() string { return i18n.T(m.lang.Get(), m.diagNote.Get()) }).Style(metaText)
+						})
+						ui.Show(func() bool { return m.diagOpen.Get() }, func() {
+							ui.Column().Style(s.Width(s.Fill), s.Gap(2), s.Padding(12), s.Radius(12), s.Background(neutralBg)).
+								Label(m.t("settings.diag")).Children(func() {
+								ui.Show(func() bool { return len(m.diagEvents.Get()) == 0 }, func() {
+									ui.Text(m.t("settings.diag.empty")).Style(metaText)
+								})
+								// Every entry the copy would hold, in a bounded virtual list.
+								ui.Column().Style(s.Width(s.Fill), s.Height(220)).Children(func() {
+									ui.List(func() []int {
+										ids := make([]int, len(m.diagEvents.Get()))
+										for i := range ids {
+											ids[i] = i
+										}
+										return ids
+									}, func(i int) int { return i }, func(i int, r ui.ListRow) {
+										ui.Text(func() string {
+											ev := m.diagEvents.Get()
+											if i < len(ev) {
+												return diagLine(ev[i])
+											}
+											return ""
+										}).Style(numText)
+									}).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0))
+								})
+							})
+						})
+					})
+				})
 			})
 			group(m.t("settings.updates"), func() {
-				ui.Text(m.t("settings.updates.note")).Style(mutedText)
+				updatesGroup(m)
 			})
 			group(m.t("settings.shortcuts"), func() {
 				ui.Text(m.t("settings.shortcuts.detail")).Style(mutedText)
@@ -117,4 +174,89 @@ func indexOf(list []string, v string) int {
 		}
 	}
 	return 0
+}
+
+// updatesGroup is Settings > Pembaruan (PRD 5.5, 9.4): whether Keepin
+// checks by itself, Periksa sekarang, and what the last check found. A
+// build without an update channel says so and checks nothing.
+func updatesGroup(m *Model) {
+	if m.d.Updates == nil || !m.d.Updates.On() {
+		ui.Text(m.t("settings.update.off")).Style(mutedText)
+		return
+	}
+	m.upd.Set(m.d.Updates.State())
+	on := ui.NewSignal(m.autoUpd.Peek())
+	ui.Effect(func() { on.Set(m.autoUpd.Get()) })
+	ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.Gap(2), s.Basis(0), s.MinWidth(200)).Children(func() {
+			ui.Text(m.t("settings.update.auto")).Style(bodyText, s.FontWeight(s.Medium))
+			ui.Text(m.t("settings.update.auto.note")).Style(metaText)
+		})
+		ui.Switch(on, "").Label(m.t("settings.update.auto")).OnChange(func() {
+			if on.Peek() != m.autoUpd.Peek() {
+				m.setAutoUpdate(on.Peek())
+			}
+		})
+	})
+	ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+		ui.Text(func() string {
+			l := m.lang.Get()
+			if b := m.updBusy.Get(); b != "" {
+				if d := m.updDone.Get(); d >= 0 && b == "settings.update.downloading" {
+					return i18n.T(l, b) + " " + i18n.Percent(int64(d*1000), 1000)
+				}
+				return i18n.T(l, b)
+			}
+			st := m.upd.Get()
+			switch {
+			case !st.FailedAt.IsZero() && st.FailedAt.After(st.CheckedAt):
+				// Never "up to date" after a check that was not taken.
+				return i18n.F(l, "settings.update.lastfailed."+st.Failure, st.FailedAt.Local().Format("2006-01-02 15:04"))
+			case st.Available != nil && st.Ready != "":
+				return i18n.F(l, "settings.update.ready", st.Available.Version)
+			case st.Available != nil:
+				return i18n.F(l, "settings.update.available", st.Available.Version, i18n.Size(l, st.Available.Size))
+			case !st.CheckedAt.IsZero():
+				return i18n.F(l, "settings.update.current", st.CheckedAt.Local().Format("2006-01-02 15:04"))
+			}
+			return i18n.T(l, "settings.update.never")
+		}).Style(metaText, s.Grow(1), s.Basis(0), s.MinWidth(200)).Role(ui.RoleStatus)
+		ui.Show(func() bool { st := m.upd.Get(); return st.Available != nil && st.Ready == "" && m.updBusy.Get() == "" }, func() {
+			button("primary", iconDownload, m.t("settings.update.download"), m.downloadUpdate).Style(smallPill)
+		})
+		// Restarting is offered once the queue is done: an update never
+		// cuts it (PRD 9.4).
+		ui.Show(func() bool {
+			st := m.upd.Get()
+			return m.d.Restart != nil && st.Available != nil && st.Ready != "" && m.updBusy.Get() == "" && queueDone(m.jobs.Get())
+		}, func() {
+			button("primary", iconRetry, m.t("settings.update.restart"), m.d.Restart).Style(smallPill)
+		})
+		ui.Show(func() bool { return m.updBusy.Get() == "" }, func() {
+			button("secondary", iconRetry, m.t("settings.update.check"), func() { m.checkUpdate(false) }).Style(smallPill)
+		})
+	})
+	ui.Show(func() bool { return m.updErr.Get() != "" }, func() {
+		ui.Text(func() string { return i18n.T(m.lang.Get(), m.updErr.Get()) }).Style(metaText)
+	})
+	// Why the download waiting was not put in place at the last close.
+	ui.Show(func() bool {
+		st, f := m.upd.Get(), m.d.ApplyFailed
+		return f[0] != "" && st.Available != nil && st.Ready != "" && st.Available.Version == f[1]
+	}, func() {
+		ui.Text(func() string {
+			f := m.d.ApplyFailed
+			return i18n.F(m.lang.Get(), "settings.update.applyfail."+f[0], f[1])
+		}).Style(metaText).Role(ui.RoleStatus)
+	})
+}
+
+// queueDone reports whether no job is left to finish.
+func queueDone(js []jobs.Job) bool {
+	for _, j := range js {
+		if !j.State.Finished() {
+			return false
+		}
+	}
+	return true
 }

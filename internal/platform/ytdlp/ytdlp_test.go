@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -38,6 +39,8 @@ type fakeRunner struct {
 	json  map[string]string
 	err   map[string]string
 	exit  map[string]int
+	// seen, when set, sees each run's arguments as it runs.
+	seen func(args []string)
 }
 
 func (r *fakeRunner) Run(ctx context.Context, c tool.Command) error {
@@ -45,6 +48,9 @@ func (r *fakeRunner) Run(ctx context.Context, c tool.Command) error {
 	r.calls = append(r.calls, c)
 	r.mu.Unlock()
 	page := c.Args[len(c.Args)-1]
+	if r.seen != nil {
+		r.seen(c.Args)
+	}
 	fmt.Fprint(c.Stdout, r.json[page])
 	fmt.Fprint(c.Stderr, r.err[page])
 	if code := r.exit[page]; code != 0 {
@@ -102,7 +108,7 @@ func client(r *fakeRunner, c *cdn, installed ...components.Name) *Client {
 	for _, n := range installed {
 		in[n] = true
 	}
-	cl := &Client{Runner: r, Tools: fakeTools{in}, CacheDir: `C:\Keepin\cache`}
+	cl := &Client{Runner: r, Tools: fakeTools{in}}
 	if c != nil {
 		cl.HTTP = c.srv.Client()
 	}
@@ -292,7 +298,10 @@ func TestDenoOnlyWhenTheFallbackNeedsIt(t *testing.T) {
 	if !strings.Contains(args, `--no-js-runtimes --js-runtimes deno:C:\Keepin\bin\deno\deno.exe`) {
 		t.Errorf("args = %s", args)
 	}
-	if !slices.Contains(r.calls[0].Env, `DENO_DIR=C:\Keepin\cache/deno`) {
+	// Deno's cache is in the run's own temporary folder, not Keepin's data.
+	if !slices.ContainsFunc(r.calls[0].Env, func(e string) bool {
+		return strings.HasPrefix(e, "DENO_DIR="+filepath.Join(os.TempDir(), "keepin-ytdlp-"))
+	}) {
 		t.Errorf("env = %v", r.calls[0].Env)
 	}
 	// Other platforms never use Deno, installed or not.
@@ -400,6 +409,48 @@ func (r *dlRunner) Run(ctx context.Context, c tool.Command) error {
 		return &tool.ExitError{Code: r.code}
 	}
 	return nil
+}
+
+// Each run's caches live in a private folder outside Keepin's data, gone
+// once the run ends; nothing of yt-dlp or Deno stays in the profile
+// (Codex review RC2-02).
+func TestRunCachesAreTemporary(t *testing.T) {
+	root := t.TempDir()
+	page := "https://www.tiktok.com/@a/video/7059698374567611694"
+	var cacheArg string
+	r := &fakeRunner{json: map[string]string{page: `{"_type":"video","id":"7059698374567611694","webpage_url":"` + page + `","duration":6,"formats":[]}`}}
+	r.seen = func(args []string) {
+		if i := slices.Index(args, "--cache-dir"); i >= 0 {
+			cacheArg = args[i+1]
+			os.MkdirAll(cacheArg, 0o755)
+			os.WriteFile(filepath.Join(cacheArg, "player.json"), []byte("{}"), 0o644)
+		}
+	}
+	cl := client(r, nil, components.YtDlp)
+	cl.TempRoot = root
+	cl.Fetch(context.Background(), parse(t, page))
+	if cacheArg == "" || !strings.HasPrefix(cacheArg, root) {
+		t.Fatalf("cache dir %q not under the temporary root", cacheArg)
+	}
+	if entries, _ := os.ReadDir(root); len(entries) != 0 {
+		t.Fatalf("the run's folder stayed: %v", entries)
+	}
+}
+
+// Without a private folder for the run there is no run: Deno would
+// otherwise keep its cache in a folder of its own choosing.
+func TestNoRunWithoutItsTemporaryFolder(t *testing.T) {
+	notAFolder := filepath.Join(t.TempDir(), "file")
+	os.WriteFile(notAFolder, []byte("x"), 0o644)
+	page := "https://www.tiktok.com/@a/video/7059698374567611694"
+	ran := false
+	r := &fakeRunner{json: map[string]string{page: `{"_type":"video","id":"7059698374567611694","webpage_url":"` + page + `","duration":6,"formats":[]}`}}
+	r.seen = func([]string) { ran = true }
+	cl := client(r, nil, components.YtDlp)
+	cl.TempRoot = notAFolder
+	if _, err := cl.Fetch(context.Background(), parse(t, page)); err == nil || ran {
+		t.Fatalf("ran without its temporary folder: ran=%v err=%v", ran, err)
+	}
 }
 
 func TestKeepsFragmentedMP4FromProbe(t *testing.T) {

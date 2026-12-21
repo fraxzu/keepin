@@ -314,11 +314,13 @@ func TestFailedRemovalAfterTheRunShows(t *testing.T) {
 // ends as offline, leaves staging empty and keeps the old version; Batal
 // during it ends without an error.
 func TestStalledMetadataKeepsTheOldVersion(t *testing.T) {
-	defer setStall(200 * time.Millisecond)()
 	for _, path := range []string{"/v2/SUMS", "/v2/SUMS.sig"} {
 		for _, cancel := range []bool{false, true} {
 			t.Run(path+map[bool]string{false: " stall", true: " cancel"}[cancel], func(t *testing.T) {
 				e, _, _, _ := installedEnv(t)
+				// Short only for the update under test, not for the setup
+				// install before it (a slow CI runner stalled that one).
+				defer setStall(200 * time.Millisecond)()
 				r2 := e.pub.exeRelease("2", []byte("tool 2"))
 				started := make(chan struct{})
 				e.pub.serve = func(w http.ResponseWriter, q *http.Request) bool {

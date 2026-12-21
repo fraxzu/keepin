@@ -1,0 +1,90 @@
+beta.1 code afff8e6: local checks
+
+== go vet ./...
+vet exit 0
+
+== full suite: 28 packages + internal/components (92 tests) in 3 parallel parts
+-- suite-rest.txt
+ok  	keepin.my.id/desktop/cmd/keepin-release	2.368s
+ok  	keepin.my.id/desktop/internal/archtest	0.852s
+ok  	keepin.my.id/desktop/internal/dataclean	4.859s
+ok  	keepin.my.id/desktop/internal/diag	3.477s
+ok  	keepin.my.id/desktop/internal/engine	7.823s
+ok  	keepin.my.id/desktop/internal/fsutil	6.919s
+ok  	keepin.my.id/desktop/internal/history	31.986s
+ok  	keepin.my.id/desktop/internal/hostexec	1.352s
+ok  	keepin.my.id/desktop/internal/hostfs	0.794s
+ok  	keepin.my.id/desktop/internal/i18n	0.542s
+ok  	keepin.my.id/desktop/internal/integration	0.334s
+ok  	keepin.my.id/desktop/internal/jobs	5.866s
+ok  	keepin.my.id/desktop/internal/link	1.120s
+ok  	keepin.my.id/desktop/internal/media/mp3check	1.127s
+ok  	keepin.my.id/desktop/internal/media/mp4check	2.303s
+ok  	keepin.my.id/desktop/internal/media/mp4mux	12.644s
+ok  	keepin.my.id/desktop/internal/media/mp4probe	1.440s
+ok  	keepin.my.id/desktop/internal/media/webm	1.028s
+ok  	keepin.my.id/desktop/internal/owned	7.048s
+ok  	keepin.my.id/desktop/internal/planner	1.186s
+ok  	keepin.my.id/desktop/internal/platform/youtube	2.344s
+ok  	keepin.my.id/desktop/internal/platform/ytdlp	2.067s
+ok  	keepin.my.id/desktop/internal/selfupdate	42.833s
+ok  	keepin.my.id/desktop/internal/settings	5.287s
+ok  	keepin.my.id/desktop/internal/tool	2.296s
+ok  	keepin.my.id/desktop/internal/transfer	5.024s
+ok  	keepin.my.id/desktop/internal/ui	7.009s
+ok  	keepin.my.id/desktop/internal/update	19.306s
+exit 0
+-- suite-comp-a.txt
+ok  	keepin.my.id/desktop/internal/components	77.616s
+exit 0
+-- suite-comp-b.txt
+ok  	keepin.my.id/desktop/internal/components	70.979s
+exit 0
+-- suite-comp-c.txt
+ok  	keepin.my.id/desktop/internal/components	80.892s
+exit 0
+
+== Codex RC.2 and RC.3 regressions, -count=3
+--- PASS: TestReviewRC2Uninstall (0.03s)
+--- PASS: TestReviewRC3OpenReplacement (0.32s)
+--- PASS: TestReviewRC3Lookalikes (0.02s)
+--- PASS: TestReviewRC3LoadLookalikes (0.02s)
+--- PASS: TestReviewRC2Uninstall (0.11s)
+--- PASS: TestReviewRC3OpenReplacement (0.22s)
+--- PASS: TestReviewRC3Lookalikes (0.02s)
+--- PASS: TestReviewRC3LoadLookalikes (0.01s)
+--- PASS: TestReviewRC2Uninstall (0.03s)
+--- PASS: TestReviewRC3OpenReplacement (0.17s)
+--- PASS: TestReviewRC3Lookalikes (0.02s)
+--- PASS: TestReviewRC3LoadLookalikes (0.01s)
+ok  	keepin.my.id/desktop/internal/dataclean	3.924s
+--- PASS: TestReviewRC2Startup (0.04s)
+--- PASS: TestReviewRC2Startup (0.02s)
+--- PASS: TestReviewRC2Startup (0.02s)
+ok  	keepin.my.id/desktop/internal/components	0.372s
+exit 0
+
+== Android ARM64 shared core (the CI step, run locally)
+commit afff8e6
+packages: 29
+build ok
+vet ok
+test binaries: 21/21
+
+== Earlier build of the same round, 9d59b81 (superseded by afff8e6 after review round 3): distribution tests
+installer-tests-sim-9d59b81 PASS 56 FAIL 0
+installer-tests-final-beta1 PASS 55 FAIL 0
+e2e-apply-9d59b81 PASS 19 FAIL 0
+e2e-u24-u26-beta1 PASS 37 FAIL 0
+startup 1 removed: []
+startup 2 removed: []
+startup 3 removed: []
+remove 1 removed: []
+remove 2 removed: []
+remove 3 removed: []
+startup 1 Keepin's still there: [] personal lost: []
+startup 2 Keepin's still there: [] personal lost: []
+startup 3 Keepin's still there: [] personal lost: []
+remove 1 Keepin's still there: [] personal lost: []
+remove 2 Keepin's still there: [] personal lost: []
+remove 3 Keepin's still there: [] personal lost: []

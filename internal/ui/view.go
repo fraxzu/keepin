@@ -69,22 +69,7 @@ func View(d Deps, onReady func(*App), onQuit func()) func() {
 
 		root := ui.Row().Style(fill, s.Background(s.Palette.Background))
 		root.Children(func() {
-			wide := ui.NewMemo(func() bool { return root.Size().Get().Width >= narrowWidth || root.Size().Get().Width == 0 })
-			ui.Show(wide, func() { sideNav(m) })
-			ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0)).Children(func() {
-				ui.Show(func() bool { return !wide.Get() }, func() { tabNav(m) })
-				ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Role(ui.RoleMain).
-					Label(func() string { return i18n.T(m.lang.Get(), "nav."+m.screen.Get()) }).Children(func() {
-					stateBanners(m)
-					ui.Show(func() bool { return m.screen.Get() == scrDownload }, func() { downloadScreen(m, root) })
-					ui.Show(func() bool { return m.screen.Get() == scrQueue }, func() { queueScreen(m) })
-					ui.Show(func() bool { return m.screen.Get() == scrHistory }, func() { historyScreen(m) })
-					ui.Show(func() bool { return m.screen.Get() == scrSettings }, func() { settingsScreen(m) })
-				})
-				// The queue summary stays in view, but on the queue screen,
-				// whose full list takes its place (PRD 5.1).
-				ui.Show(func() bool { return m.screen.Get() != scrQueue }, func() { queueSummary(m, root) })
-			})
+			ui.Show(m.onboarding, func() { onboardingScreen(m) }, func() { mainLayout(m, root) })
 		})
 
 		// Tetap di sini is the default, last, with the focus and Enter: the
@@ -421,6 +406,7 @@ func jobActions(m *Model, id int, get func() jobs.Job) {
 // (PRD 4.4), and a queue that could not be saved or read. After Astryx's
 // Banner: they stay until acted on.
 func stateBanners(m *Model) {
+	ytBanner(m)
 	ui.Show(func() bool { return m.pending() > 0 && !m.pendingSeen.Get() }, func() {
 		ui.Column().Style(s.Width(s.Fill), s.PaddingX(contentPad), s.PaddingTop(16)).Children(func() {
 			banner(kindInfo, func() string { return i18n.F(m.lang.Get(), "pending.title", m.pending()) },
@@ -439,6 +425,16 @@ func stateBanners(m *Model) {
 	ui.Show(func() bool { return m.dirErr.Get() != "" }, func() {
 		ui.Column().Style(s.Width(s.Fill), s.PaddingX(contentPad), s.PaddingTop(16)).Children(func() {
 			banner(kindError, func() string { return i18n.T(m.lang.Get(), m.dirErr.Get()) }, nil, nil)
+		})
+	})
+	ui.Show(func() bool { return m.rolledBack.Get()[0] != "" }, func() {
+		ui.Column().Style(s.Width(s.Fill), s.PaddingX(contentPad), s.PaddingTop(16)).Children(func() {
+			banner(kindWarning, func() string {
+				v := m.rolledBack.Get()
+				return i18n.F(m.lang.Get(), "update.rolledback", v[0], v[1])
+			}, m.t("update.rolledback.body"), func() {
+				button("ghost", nil, m.t("update.rolledback.ok"), func() { m.rolledBack.Set([2]string{}) }).Style(smallPill)
+			})
 		})
 	})
 	ui.Show(func() bool { return m.queueErr.Get() != "" }, func() {
@@ -528,4 +524,24 @@ func jobPausable(j jobs.Job) bool {
 		}
 	}
 	return true
+}
+
+// mainLayout is the navigation and the screens.
+func mainLayout(m *Model, root ui.Element) {
+	wide := ui.NewMemo(func() bool { return root.Size().Get().Width >= narrowWidth || root.Size().Get().Width == 0 })
+	ui.Show(wide, func() { sideNav(m) })
+	ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0)).Children(func() {
+		ui.Show(func() bool { return !wide.Get() }, func() { tabNav(m) })
+		ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.MinHeight(0)).Role(ui.RoleMain).
+			Label(func() string { return i18n.T(m.lang.Get(), "nav."+m.screen.Get()) }).Children(func() {
+			stateBanners(m)
+			ui.Show(func() bool { return m.screen.Get() == scrDownload }, func() { downloadScreen(m, root) })
+			ui.Show(func() bool { return m.screen.Get() == scrQueue }, func() { queueScreen(m) })
+			ui.Show(func() bool { return m.screen.Get() == scrHistory }, func() { historyScreen(m) })
+			ui.Show(func() bool { return m.screen.Get() == scrSettings }, func() { settingsScreen(m) })
+		})
+		// The queue summary stays in view, but on the queue screen,
+		// whose full list takes its place (PRD 5.1).
+		ui.Show(func() bool { return m.screen.Get() != scrQueue }, func() { queueSummary(m, root) })
+	})
 }

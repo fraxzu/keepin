@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -13,12 +14,14 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"keepin.my.id/desktop/internal/apperr"
+	"keepin.my.id/desktop/internal/diag"
 	"keepin.my.id/desktop/internal/fsutil"
 	"keepin.my.id/desktop/internal/history"
 	"keepin.my.id/desktop/internal/jobs"
 	"keepin.my.id/desktop/internal/planner"
 	"keepin.my.id/desktop/internal/platform"
 	"keepin.my.id/desktop/internal/settings"
+	"keepin.my.id/desktop/internal/update"
 )
 
 // Phase 4: the queue kept between runs, pause and recovery, and the
@@ -220,6 +223,8 @@ func TestHistoryScreen(t *testing.T) {
 	h := newP4Harness(t, p4Opts{hist: hist, missing: map[string]bool{`C:\x\Teh hangat.mp4`: true}})
 	h.tt.Key(ui.Cmd, ui.KeyH)
 	h.until("history", func() bool { return h.tt.HasText("Jalan sore") })
+	// Which files are gone is checked off the window's thread.
+	h.until("missing-file check", func() bool { return h.tt.HasText("Berkas tidak ditemukan") })
 	h.hasAll("Hari ini", "Kemarin", "3 November 2026", "Berkas tidak ditemukan", "YouTube · MP4 · 1080p · 42,0 MB · 13.00")
 	if _, ok := h.tt.AccessNamed("Buka folder Teh hangat"); ok {
 		t.Error("Buka folder offered for a file that moved")
@@ -318,4 +323,229 @@ func TestFullHistoryMakesOnlyRowsInView(t *testing.T) {
 		t.Errorf("%d rows made for %d entries", rows, history.Limit)
 	}
 	h.shot("68-riwayat-500-terang")
+}
+
+type fakeDiag struct {
+	mu      sync.Mutex
+	events  []diag.Event
+	export  string
+	cleared bool
+}
+
+func (f *fakeDiag) Record(e diag.Event) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if e.At.IsZero() {
+		e.At = p4Now
+	}
+	f.events = append(f.events, e)
+	return nil
+}
+func (f *fakeDiag) Events() ([]diag.Event, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]diag.Event(nil), f.events...), nil
+}
+func (f *fakeDiag) Export(path string) error { f.mu.Lock(); f.export = path; f.mu.Unlock(); return nil }
+func (f *fakeDiag) Clear() error {
+	f.mu.Lock()
+	f.events, f.cleared = nil, true
+	f.mu.Unlock()
+	return nil
+}
+
+// A job that fails leaves a diagnostic of its code, platform and step,
+// never its title or link; Settings shows them, saves a copy only on the
+// user's action and clears them (PRD 10.3).
+func TestDiagnosticsInSettings(t *testing.T) {
+	if err := RegisterFonts(); err != nil {
+		t.Fatal(err)
+	}
+	dg := &fakeDiag{}
+	hs := &harness{t: t, looker: &fakeLooker{}, jobs: &fakeJobs{}}
+	var saved []string
+	d := Deps{Looker: hs.looker, Jobs: hs.jobs, Settings: &settings.Store{Path: filepath.Join(t.TempDir(), "settings.json")},
+		Initial: settings.Defaults(), DefaultDir: `C:\x`, Version: "0.5.0-test", Clock: func() time.Time { return p4Now }, Diag: dg,
+		SaveFile: func(name string) (string, error) { saved = append(saved, name); return `D:\salinan.txt`, nil }}
+	hs.tt = ui.NewTesterWith(View(d, func(a *App) { hs.app = a }, nil), 960, 2400, ui.TesterOptions{Now: p4Now})
+	t.Cleanup(hs.tt.Close)
+	run := p4Job(1, "Judul rahasia", jobs.Downloading)
+	run.PageURL = "https://youtu.be/rahasia0001"
+	hs.jobs.set([]jobs.Job{run})
+	failed := run
+	failed.State, failed.Err = jobs.Failed, apperr.MediaInvalid
+	hs.jobs.set([]jobs.Job{failed})
+	hs.until("recorded", func() bool { ev, _ := dg.Events(); return len(ev) == 1 })
+	ev, _ := dg.Events()
+	if e := ev[0]; e.Kind != "job" || e.Code != "media_invalid" || e.Platform != "youtube" || e.Stage != "download" || e.Version != "0.5.0-test" {
+		t.Errorf("event = %+v", e)
+	}
+	hs.tt.Key(ui.Cmd, ui.KeyComma)
+	hs.until("settings", func() bool { return hs.tt.HasText("Data diagnostik") })
+	hs.hasAll("Catatan: 1", "tanpa tautan, judul atau jalur")
+	if err := hs.tt.Click("Lihat isi"); err != nil {
+		t.Fatal(err)
+	}
+	hs.until("preview", func() bool { return hs.tt.HasText("job · media_invalid · youtube · download · 0.5.0-test") })
+	if hs.tt.HasText("Judul rahasia") && strings.Contains(strings.Join(hs.tt.Texts(), "\n"), "rahasia0001") {
+		t.Error("the preview shows the job's title or link")
+	}
+	if err := hs.tt.Click("Simpan salinan"); err != nil {
+		t.Fatal(err)
+	}
+	hs.until("saved", func() bool { return hs.tt.HasText("Salinan disimpan.") })
+	dg.mu.Lock()
+	exported := dg.export
+	dg.mu.Unlock()
+	if exported != `D:\salinan.txt` || len(saved) != 1 {
+		t.Errorf("export to %q after %v", exported, saved)
+	}
+	if err := hs.tt.Click("Hapus"); err != nil {
+		t.Fatal(err)
+	}
+	hs.until("cleared", func() bool { return hs.tt.HasText("Catatan: 0") })
+}
+
+type fakeUpdates struct {
+	mu        sync.Mutex
+	on        bool
+	st        update.State
+	offer     *update.Artifact
+	err       error
+	checks    int
+	downloads int
+}
+
+func (f *fakeUpdates) On() bool { return f.on }
+func (f *fakeUpdates) State() update.State {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.st
+}
+func (f *fakeUpdates) Check(ctx context.Context) (*update.Artifact, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.checks++
+	f.st.CheckedAt = p4Now
+	if f.err != nil {
+		return nil, f.err
+	}
+	f.st.Available = f.offer
+	return f.offer, nil
+}
+func (f *fakeUpdates) Download(ctx context.Context, progress func(done, total int64)) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.downloads++
+	if f.err != nil {
+		return "", f.err
+	}
+	f.st.Ready = "Keepin-x.exe"
+	return `C:\x\Keepin-x.exe`, nil
+}
+
+func newUpdHarness(t *testing.T, up *fakeUpdates) *harness {
+	t.Helper()
+	if err := RegisterFonts(); err != nil {
+		t.Fatal(err)
+	}
+	hs := &harness{t: t, looker: &fakeLooker{}, jobs: &fakeJobs{}}
+	d := Deps{Looker: hs.looker, Jobs: hs.jobs, Settings: &settings.Store{Path: filepath.Join(t.TempDir(), "settings.json")},
+		Initial: settings.Defaults(), DefaultDir: `C:\x`, Version: "0.5.0-test", Clock: func() time.Time { return p4Now }, Updates: up}
+	hs.tt = ui.NewTesterWith(View(d, func(a *App) { hs.app = a }, nil), 960, 2400, ui.TesterOptions{Now: p4Now})
+	t.Cleanup(hs.tt.Close)
+	hs.tt.Key(ui.Cmd, ui.KeyComma)
+	hs.until("settings", func() bool { return hs.tt.HasText("Pembaruan") })
+	return hs
+}
+
+// A build without an update channel says so and offers nothing to press.
+func TestUpdatesOffWithoutAChannel(t *testing.T) {
+	h := newUpdHarness(t, &fakeUpdates{})
+	h.hasAll("Versi ini tidak memeriksa pembaruan")
+	if _, ok := h.tt.AccessNamed("Periksa sekarang"); ok {
+		t.Error("Periksa sekarang offered without a channel")
+	}
+}
+
+// Periksa sekarang finds a newer Keepin, Unduh downloads and verifies it;
+// a failure says the running version stays (PRD 9.4, U18 in part).
+func TestCheckNowAndDownload(t *testing.T) {
+	up := &fakeUpdates{on: true, offer: &update.Artifact{Version: "0.6.0", Size: 21e6}}
+	h := newUpdHarness(t, up)
+	h.hasAll("Belum pernah diperiksa.", "Periksa pembaruan otomatis")
+	if err := h.tt.Click("Periksa sekarang"); err != nil {
+		t.Fatal(err)
+	}
+	h.until("available", func() bool { return h.tt.HasText("Versi 0.6.0 tersedia (21,0 MB).") })
+	if up.downloads != 0 {
+		t.Error("Periksa sekarang downloaded by itself")
+	}
+	if err := h.tt.Click("Unduh pembaruan"); err != nil { // not the navigation's Unduh
+		t.Fatal(err)
+	}
+	h.until("ready", func() bool { return h.tt.HasText("Versi 0.6.0 sudah diunduh dan diverifikasi.") })
+	up.mu.Lock()
+	up.err = errors.New("offline")
+	up.mu.Unlock()
+	h.tt.Click("Periksa sekarang")
+	h.until("failed", func() bool { return h.tt.HasText("Versi ini tetap dipakai.") })
+}
+
+// The day's check runs by itself only when due and allowed, and then
+// downloads too; the switch is saved.
+func TestAutoCheck(t *testing.T) {
+	up := &fakeUpdates{on: true, offer: &update.Artifact{Version: "0.6.0", Size: 21e6}}
+	h := newUpdHarness(t, up)
+	h.app.AutoCheck(false)
+	h.tt.Frame()
+	if up.checks != 0 {
+		t.Fatal("checked when not due")
+	}
+	h.app.AutoCheck(true)
+	h.until("downloaded", func() bool { up.mu.Lock(); defer up.mu.Unlock(); return up.downloads == 1 })
+	sw, ok := h.tt.AccessByRole(ui.RoleSwitch, "Periksa pembaruan otomatis")
+	if !ok || !sw.Checked {
+		t.Fatalf("switch: %+v", sw)
+	}
+	h.tt.ClickAt(ui.Point{X: sw.Bounds.X + sw.Bounds.W/2, Y: sw.Bounds.Y + sw.Bounds.H/2})
+	h.tt.Frame()
+	st, _ := (&settings.Store{Path: h.app.m.d.Settings.Path}).Load()
+	if st.AutoUpdates() {
+		t.Fatal("the switch was not saved")
+	}
+	h.app.AutoCheck(true)
+	h.tt.Frame()
+	if up.checks != 1 {
+		t.Errorf("checked by itself while turned off: %d checks", up.checks)
+	}
+}
+
+// A check that failed or was refused never reads as up to date, also
+// after a restart, and leaves a diagnostic (review of Phase 5 groundwork).
+func TestFailedCheckIsShownAsFailed(t *testing.T) {
+	up := &fakeUpdates{on: true, st: update.State{CheckedAt: p4Now.Add(-48 * time.Hour), FailedAt: p4Now.Add(-time.Hour), Failure: "refused"}}
+	if err := RegisterFonts(); err != nil {
+		t.Fatal(err)
+	}
+	dg := &fakeDiag{}
+	hs := &harness{t: t, looker: &fakeLooker{}, jobs: &fakeJobs{}}
+	d := Deps{Looker: hs.looker, Jobs: hs.jobs, Settings: &settings.Store{Path: filepath.Join(t.TempDir(), "settings.json")},
+		Initial: settings.Defaults(), DefaultDir: `C:\x`, Version: "0.5.0-test", Clock: func() time.Time { return p4Now }, Updates: up, Diag: dg}
+	hs.tt = ui.NewTesterWith(View(d, func(a *App) { hs.app = a }, nil), 960, 2400, ui.TesterOptions{Now: p4Now})
+	t.Cleanup(hs.tt.Close)
+	hs.tt.Key(ui.Cmd, ui.KeyComma)
+	hs.until("settings", func() bool { return hs.tt.HasText("Pembaruan terakhir ditolak") })
+	if hs.tt.HasText("Keepin sudah versi terbaru") {
+		t.Error("a refused check reads as up to date")
+	}
+	up.mu.Lock()
+	up.err = errors.New("offline")
+	up.mu.Unlock()
+	hs.tt.Click("Periksa sekarang")
+	hs.until("failed", func() bool { return hs.tt.HasText("Versi ini tetap dipakai.") })
+	ev, _ := dg.Events()
+	if len(ev) == 0 || ev[len(ev)-1].Kind != "update" || ev[len(ev)-1].Code != "update_failed" || ev[len(ev)-1].Stage != "check" {
+		t.Errorf("diagnostics: %+v", ev)
+	}
 }

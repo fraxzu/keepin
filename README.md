@@ -8,17 +8,18 @@ paste a link, see what will be saved, choose a quality, and get a file that
 plays everywhere. Everything runs on your computer. No account, no ads, no
 telemetry, no background service, and no dependency on Keepin's web backend.
 
-> **Status: Phase 3 — five platforms (in review).** `Keepin.exe` is the
-> desktop app, drawn natively on the GPU with
-> [MyGo](https://github.com/egoist/mygo) (`github.com/egoist/mygo/ui`, no
-> WebView, no Electron). YouTube works natively; TikTok, Instagram,
-> Facebook and X go through yt-dlp, and MP3 through FFmpeg, each installed
-> only with your permission. See [`PRD.md`](PRD.md) for the full plan,
-> [`ARCHITECTURE.md`](ARCHITECTURE.md) for how the code is layered and
-> [`docs/PHASE3_REPORT.md`](docs/PHASE3_REPORT.md) for what Phase 3
-> delivers and measures.
+> **Status: Phase 5 — distribution, release candidate (in review, not
+> released).** `Keepin.exe` is the desktop app, drawn natively on the GPU
+> with [MyGo](https://github.com/egoist/mygo) (`github.com/egoist/mygo/ui`,
+> no WebView, no Electron). YouTube is read natively in Go; TikTok,
+> Instagram, Facebook and X go through yt-dlp, which Keepin needs and sets
+> up at the first start with your consent; MP3 goes through FFmpeg. See
+> [`PRD.md`](PRD.md) (v1.4) for the plan, [`ARCHITECTURE.md`](ARCHITECTURE.md)
+> for the layers, [`docs/PHASE5_REPORT.md`](docs/PHASE5_REPORT.md) for what
+> Phase 5 delivers and measures, and [`docs/RELEASING.md`](docs/RELEASING.md)
+> for the release steps.
 
-## What the app does (Phases 2 to 4)
+## What the app does (Phases 2 to 5)
 
 - Paste one link to see its thumbnail, title and duration, and the
   qualities that video really offers (MP4 · 2160p (4K), MP4 · 1080p, …,
@@ -34,13 +35,31 @@ telemetry, no background service, and no dependency on Keepin's web backend.
   Open folder; it never touches your files, and can be turned off.
 - Folder choice, queue quality, jobs at once (1–4), system, light or dark
   theme, and Indonesian or English, saved as you change them.
-- TikTok, Instagram, Facebook and X, read through
-  [yt-dlp](https://github.com/yt-dlp/yt-dlp), and YouTube's fallback; MP3
-  converted on your computer by FFmpeg. Neither ships with Keepin: each is
-  downloaded only after you agree, from the version Keepin approves, with
-  its size shown first and its official SHA-256 (and for yt-dlp its
-  signature) checked before it runs. Settings installs, updates and
-  removes them.
+- [yt-dlp](https://github.com/yt-dlp/yt-dlp) is required for searching
+  and downloading on every platform (PRD v1.4). The first start shows
+  *Siapkan Keepin untuk mengunduh* with its publisher, version and size:
+  **Pasang & Lanjutkan** downloads it, **Nanti** opens Keepin with search
+  and downloads held (Settings, History, the queue and your files stay
+  open). It reads TikTok, Instagram, Facebook and X, and is YouTube's
+  fallback; YouTube itself stays native. At each start its files are
+  checked against their recorded hashes without running it.
+- MP3 is converted on your computer by FFmpeg, and Deno helps yt-dlp's
+  YouTube fallback when it must; both are optional. No component ships with
+  Keepin: each is downloaded only after you agree, from the version Keepin
+  approves, with its size shown first and its official SHA-256 (and for
+  yt-dlp its signature) checked before it runs. Settings installs, updates,
+  repairs and removes them; removing yt-dlp holds search and downloads
+  until it is installed again.
+- Updates of Keepin itself (Phase 5): at most once a day while open, from a
+  manifest signed with the owner's Ed25519 keys; a verified download is put
+  in place when Keepin closes with no download unfinished, and a version
+  that does not start is taken back automatically. A build without a
+  release channel checks and installs nothing.
+- A per-user installer (Inno Setup, no administrator rights) and a portable
+  ZIP. Uninstalling keeps your data unless you ask, and then removes only
+  the files Keepin manages: never your media, even inside its folders.
+- Local diagnostics (codes, platforms, stages, versions; never links,
+  titles or paths), viewable and exportable in Settings.
 - Full keyboard use (`Ctrl+L` link, `Ctrl+J` queue, `Ctrl+,` settings,
   `Esc` stops a lookup), screen reader names and announcements, and
   layouts from 560 px wide at any display scale.
@@ -74,7 +93,8 @@ same checks on every push and pull request: gofmt, `go mod verify`,
 the shared core.
 
 ```powershell
-powershell -File scripts\build.ps1        # release builds: dist\Keepin.exe and dist\keepin-engine.exe
+powershell -File scripts\build.ps1        # release builds: dist\Keepin.exe, keepin-engine.exe, keepin-release.exe
+ISCC.exe /DAppVersion=0.5.0 /DFileVersion=0.5.0.0 installer\keepin.iss   # per-user installer (Inno Setup 6.3+)
 $env:KEEPIN_TRACE=1                       # optional: print each range's HTTP status (never URLs)
 go test ./...                             # unit and integration tests (offline)
 go test -short ./...                      # skips the 600 MB memory test
@@ -129,6 +149,14 @@ internal/media/mp4probe/  reads a remote MP4's tracks before download (core)
 internal/media/mp3check/  MP3 result check (core)
 internal/hostfs/          desktop storage, data folder, Explorer (OS adapter)
 internal/hostexec/        runs a component in its own Job Object (OS adapter)
+internal/update/          signed update manifest and the daily check (core)
+internal/diag/            local diagnostics with nothing personal (core)
+internal/history/         finished downloads, history.json (core)
+internal/selfupdate/      puts an update in place on close, takes it back (host)
+internal/owned/           ledger of the files Keepin made, the only ones it removes (core)
+internal/dataclean/       the uninstaller's removal of Keepin's own files (host)
+cmd/keepin-release/       the owner's offline release tool: keys, signing (host)
+installer/                Inno Setup script of the per-user installer
 internal/integration/     tests against the real publishers and platforms
 internal/archtest/        keeps OS and UI code out of the core
 ```

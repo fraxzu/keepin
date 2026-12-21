@@ -15,14 +15,15 @@ run time. The comparison that preceded the decision is kept in
 ```
 ┌───────────────────────────────────────────────────────────────┐
 │ Hosts: cmd/keepin (Windows app)  cmd/keepin-engine (CLI)      │
+│        cmd/keepin-release (owner's offline release tool)      │
 │        later: Android MyGo app (Phase 6)                      │
 ├───────────────────────────────────────────────────────────────┤
 │ UI (MyGo): internal/ui — screens, theme, Figtree, icons       │
 ├───────────────────────────────────────────────────────────────┤
-│ OS adapters (build constraints): internal/hostfs              │
-│   (storage, data folder, Explorer), internal/hostexec         │
-│   (components in Job Objects)                                 │
-│   later: notifications, background work, updates              │
+│ OS adapters and host packages: internal/hostfs (storage,      │
+│   data folder, Explorer), internal/hostexec (components in    │
+│   Job Objects), internal/selfupdate (apply on close, roll     │
+│   back), internal/dataclean (uninstall's data removal)        │
 ├───────────────────────────────────────────────────────────────┤
 │ Shared core (pure Go, identical on every OS)                  │
 │   engine · platform/youtube · platform/ytdlp · planner        │
@@ -30,6 +31,8 @@ run time. The comparison that preceded the decision is kept in
 │   media/mp3check · media/webm · components · tool             │
 │   link · fsutil · apperr · platform                           │
 │   jobs (queue, queue.json) · history · settings · i18n        │
+│   update (signed manifest, daily check) · diag (local logs)   │
+│   owned (ledger of Keepin's own files)                        │
 └───────────────────────────────────────────────────────────────┘
 ```
 
@@ -77,6 +80,76 @@ the UI. MyGo is a dependency of the UI and host packages only; it also
 offers desktop services (tray, notifications, dialogs, single instance,
 updates) that may serve as adapters where PRD rules allow.
 
+**Distribution (Phase 5).** `internal/update` (core) verifies the release
+manifest: Ed25519 signatures by keys built into `Keepin.exe` with a
+threshold, expiry, a version that only rises, no older app, HTTPS only, the
+artifact's size and SHA-256; it keeps the last valid manifest and the
+state in `updates\update.json`. `internal/selfupdate` (host) puts a
+verified download in place when Keepin closes with no job unfinished:
+the new file is run once with `-keepin-probe` and must answer the
+manifest's version, is copied beside `Keepin.exe` and swapped in with two
+renames (`Keepin.exe.prev` stays as the last valid copy); each start of
+the new version is counted in `updates\apply.json` until it shows its
+window for 10 s or closes normally, and after two that do not it is taken
+back and that release refused. It works the same for the installed copy
+and the portable EXE. `internal/dataclean` (host) is what the uninstaller
+runs through `Keepin.exe -keepin-remove-data` when the user asks: only
+the files Keepin manages go. `cmd/keepin-release` makes the owner's key
+pair offline and signs a release's manifest after asking the build its
+version. `internal/diag` (core) keeps a local log of codes, platforms,
+stages and versions only.
+
+**Keepin's own files (Codex reviews RC2-01, RC2-02, RC3-01, RC3-02, RC4-01, B1-01).**
+Keepin removes only files it can prove it made (PRD 10.1). `internal/owned`
+keeps the data folder's ledger, `owned.json`. A file is entered before
+Keepin creates it, and sealed with its size and SHA-256 once complete. It
+counts as Keepin's only while the ledger holds it, it is reached without
+a link or junction, and its content proves it. A file still being written
+is proven by the size and SHA-256 of the bytes Keepin confirmed writing
+(recorded after each sync of a download), only while it holds exactly
+those bytes, or by the content it replaces. A matching start proves
+nothing about bytes after it. Its time
+proves it only while Keepin is writing it. Each writer confirms what it
+wrote before it closes the file, then tells the ledger (`Closed`). From
+then on, in the same run as after a stop, a file put at the same path is
+someone else's, and a download goes on, or goes, only while it still holds
+Keepin's bytes. A new file that got no byte is removed as it closes.
+When Keepin closes, component downloads stop as the download jobs do,
+confirming all they wrote, so the next start goes on from them; a
+Keepin ended by force between two confirms leaves its partial whole,
+and the download starts over.
+
+The state files (`settings.json`, `history.json` and the rest) are written
+through a copy named `.<name>-<random>-<SHA-256 of its content>.tmp`. A
+copy a stop leaves behind is removed, at the next load or at uninstall,
+only when its content still has that hash; a file merely named alike is
+never removed.
+
+The component manager and the update checker go through the ledger.
+Component files installed before the ledger existed are proven by their
+record in `components.json` with a matching hash. The start-up sweep,
+upgrades, Hapus and the uninstall clean-up remove nothing else, and a
+folder is removed only when it is empty.
+
+A file Keepin cannot prove is its own but which sits at a path Keepin
+needs (a changed component file, a partial download an earlier version
+left, a damaged update download) is never removed and never blocks: it
+is moved whole into `staging\kept\` and the work goes on. A damaged
+ledger is kept as `owned.json.damaged` and a new one starts; a ledger
+from a newer Keepin is held as it is, never written over, and only the
+files this run made count as Keepin's.
+
+yt-dlp and Deno keep their caches in a private temporary folder per run,
+outside the data folder, which is removed once the run ends.
+
+**yt-dlp gate (PRD v1.4).** yt-dlp is required for every search and
+download. The gate is in the app and the queue, not in the engine:
+`ui.Model.ytReady` holds a lookup before any platform is contacted, and
+`jobs.Manager.Required` holds every lookup, transfer, retry and resume,
+restored jobs too, until `components.Status.Usable`; they go on exactly
+once when it is. `components.Manager.Verify` checks the installed files'
+hashes at start off the window's thread, running no process.
+
 ## Rules
 
 1. The core has no file selected by OS or architecture, and imports no
@@ -99,9 +172,11 @@ updates) that may serve as adapters where PRD rules allow.
 | Atomic JSON state | `settings.Store` with `Replace` from `hostfs` (Phase 2) | same pattern for queue and history | 2 / 4 |
 | External tools (yt-dlp, FFmpeg, Deno) | `tool.Runner`, desktop `hostexec.Runner` (Job Objects); `components.Manager` approves, installs and leases them | Android has none (see below) | 3 |
 | Clipboard, Explorer, folder dialog | MyGo clipboard (`OnPaste`), `hostfs.Reveal`, `mygo.Dialog.Open` in `cmd/keepin` | — | 2 |
-| Notifications | — | UI host | 4 |
+| Notifications | — | UI host | later |
+| Self-update | `update.Checker` (core) and `selfupdate.Updater` (host, file renames) | Android updates by APK | 5 / 6 |
+| Uninstall data removal | `dataclean.Remove` (host) via `Keepin.exe -keepin-remove-data` | — | 5 |
 | Background work | — | Android foreground service in the host | 6 |
-| Components and updates | `components.Manager` with the manifest embedded in Keepin.exe | signed online manifest (Phase 5); Android updates by APK | 3 / 5 |
+| Components | `components.Manager` with the manifest embedded in Keepin.exe; `Verify` at start | component updates ship with Keepin's own | 3 / 5 |
 
 ## Portability checks
 

@@ -200,9 +200,12 @@ func newEnv(t *testing.T) *env {
 }
 
 // settle waits until no transaction runs.
+// settle waits for name's transaction to end. Its limit only tells a hang
+// from a slow runner: the race detector on a loaded CI machine has taken
+// over 10 s for an install that takes 0.5 s locally.
 func settle(t *testing.T, m *Manager, name Name) Status {
 	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+	for deadline := time.Now().Add(45 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 		if s := m.Status(name); s.Phase != Fetching && s.Phase != Checking {
 			return s
 		}
@@ -723,5 +726,28 @@ func TestRedirectMustStayHTTPS(t *testing.T) {
 	m.Install(YtDlp)
 	if s := settle(t, m, YtDlp); s.Phase != Absent || !apperr.Is(s.Err, apperr.ToolIntegrity) {
 		t.Fatalf("%v %v", s, s.Err)
+	}
+}
+
+// Third independent review of RC3-01: what is recorded and run is what was
+// written: a staged file changed between its extraction and the check is
+// refused, and nothing is activated.
+func TestStagedFileChangedAfterExtractionIsRefused(t *testing.T) {
+	e := newEnv(t)
+	archive := zipOf(t, map[string]string{"ff/bin/ffmpeg.exe": "ffmpeg version 9.1 libmp3lame", "ff/bin/avcodec.dll": "dll"})
+	rel := e.pub.zipRelease(archive, []File{{"ff/bin/ffmpeg.exe", "ffmpeg.exe"}, {"ff/bin/avcodec.dll", "avcodec.dll"}}, "ffmpeg.exe", "libmp3lame")
+	afterPlace = func(place string) { os.WriteFile(filepath.Join(place, "avcodec.dll"), []byte("changed"), 0o644) }
+	t.Cleanup(func() { afterPlace = nil })
+	m := e.manager(t, rel)
+	m.Install(FFmpeg)
+	s := settle(t, m, FFmpeg)
+	if s.Phase == Ready || apperr.CodeOf(s.Err) != apperr.ToolIntegrity {
+		t.Fatalf("a changed staged file was installed: %v %v", s, s.Err)
+	}
+	if _, err := os.Stat(filepath.Join(e.dir, "bin", "ffmpeg")); err == nil {
+		entries, _ := os.ReadDir(filepath.Join(e.dir, "bin", "ffmpeg"))
+		if len(entries) > 0 {
+			t.Error("something was activated")
+		}
 	}
 }

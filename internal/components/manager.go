@@ -20,6 +20,7 @@ import (
 
 	"keepin.my.id/desktop/internal/apperr"
 	"keepin.my.id/desktop/internal/fsutil"
+	"keepin.my.id/desktop/internal/owned"
 	"keepin.my.id/desktop/internal/tool"
 )
 
@@ -92,6 +93,15 @@ type Status struct {
 	// RemoveErr is why the last removal failed: the component stays as it
 	// was, and Remove may be tried again.
 	RemoveErr error
+	// Verifying: the installed files are being checked against their
+	// recorded hashes (Verify); not usable until that ends.
+	Verifying bool
+}
+
+// Usable reports a component installed, checked as far as asked, and not
+// on its way out: what may run.
+func (s Status) Usable() bool {
+	return s.Phase == Ready && s.Installed != nil && !s.RemoveWhenIdle && !s.Verifying
 }
 
 // UpdateAvailable reports an installation other than the approved
@@ -118,12 +128,17 @@ type Config struct {
 	Now  func() time.Time
 	// Every throttles download progress (PRD 8.1: four a second).
 	Every time.Duration
+	// Owned is the data folder's ledger of Keepin's own files, shared with
+	// the other writers there; nil opens one in Dir. Only files it proves
+	// are Keepin's are ever removed (Codex review RC2-01).
+	Owned *owned.Ledger
 }
 
 // Manager installs, checks, updates and removes components. Its methods
 // are safe for concurrent use; listeners are called outside its lock.
 type Manager struct {
 	cfg       Config
+	own       *owned.Ledger
 	mu        sync.Mutex
 	items     map[Name]*item
 	order     []Name
@@ -142,6 +157,41 @@ type Manager struct {
 	unknown map[string]json.RawMessage
 	// repaired: a write just replaced a damaged record (announceRepair).
 	repaired bool
+	// running counts the install transactions under way; closing refuses
+	// new ones once Keepin closes (Shutdown).
+	running sync.WaitGroup
+	closing bool
+}
+
+// errClosing is why a transfer stops when Keepin closes: its package
+// download stays, confirmed whole, to go on at the next start.
+var errClosing = errors.New("components: Keepin is closing")
+
+// Shutdown stops every install or update under way because Keepin closes,
+// as the download jobs stop: a package download stays to go on at the next
+// start, holding exactly the bytes Keepin confirmed, so the next run can
+// prove it (Codex review B1-01). It waits for them to end, at most until
+// ctx is done.
+func (m *Manager) Shutdown(ctx context.Context) error {
+	m.mu.Lock()
+	m.closing = true
+	for _, it := range m.items {
+		if it.cancel != nil {
+			it.cancel(errClosing)
+		}
+	}
+	m.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		m.running.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // ErrNewerState marks a components.json written by a newer Keepin: this
@@ -159,12 +209,13 @@ type item struct {
 	phase  Phase
 	done   int64
 	err    error
-	cancel context.CancelFunc
+	cancel context.CancelCauseFunc
 	users  int
 	remove bool
 	// removeErr is why the last removal failed.
 	removeErr error
 	checked   bool // the installed files' hashes were checked this session
+	verifying bool // Verify is checking them now
 	// prev is the phase before the running transaction, restored when it
 	// fails or is canceled.
 	prev   Phase
@@ -199,7 +250,10 @@ func New(cfg Config) (*Manager, error) {
 	if cfg.Every == 0 {
 		cfg.Every = 250 * time.Millisecond
 	}
-	m := &Manager{cfg: cfg, items: map[Name]*item{}}
+	if cfg.Owned == nil {
+		cfg.Owned = owned.Open(cfg.Dir, cfg.Replace)
+	}
+	m := &Manager{cfg: cfg, items: map[Name]*item{}, own: cfg.Owned}
 	for _, r := range cfg.Releases {
 		if err := r.validate(); err != nil {
 			return nil, err
@@ -241,11 +295,61 @@ func safeSegment(s string) bool {
 // removeVersion deletes one version folder of a component, and refuses
 // any other path: whatever a record says, removal stays inside
 // bin\<component>\ (review P3-01).
-func (m *Manager) removeVersion(name Name, version string) {
+// removeVersion removes a version folder's files that are Keepin's: those
+// the ledger proves, and those rec (its record) lists with the same hash,
+// for an installation made before the ledger. Any other file stays, and
+// the folder goes only once empty; what Windows keeps open goes at the
+// next start (Codex review RC2-01).
+func (m *Manager) removeVersion(name Name, version string, rec *Installed) {
 	if _, known := m.items[name]; !known || !safeSegment(version) {
 		return
 	}
-	os.RemoveAll(m.abs(versionDir(name, version))) // what Windows keeps open goes at the next start
+	dir := versionDir(name, version)
+	m.adopt(rec)
+	_, _ = m.own.RemoveTree(dir)
+}
+
+// adopt enters in the ledger the files of rec that still have their
+// recorded hash: proven Keepin's by its own record.
+func (m *Manager) adopt(rec *Installed) {
+	if rec == nil {
+		return
+	}
+	for f, sum := range rec.Files {
+		rel := rec.Dir + "/" + f
+		if !m.own.Owns(rel) {
+			m.own.SealIf(rel, sum, -1)
+		}
+	}
+}
+
+// reserve enters a path Keepin is about to write; a file there it cannot
+// prove is its own (an earlier Keepin's, or changed) is moved whole into
+// staging\kept first: never removed, and never in the way.
+func (m *Manager) reserve(abs string) error {
+	err := m.own.Reserve(m.rel(abs))
+	if errors.Is(err, owned.ErrForeign) {
+		if _, aerr := m.own.SetAside(m.rel(abs)); aerr == nil {
+			err = m.own.Reserve(m.rel(abs))
+		}
+	}
+	return err
+}
+
+// setAsideUnproven moves a file at abs that Keepin cannot prove is its own
+// into staging\kept; a file it can prove, or none, stays.
+func (m *Manager) setAsideUnproven(abs string) error {
+	if _, err := os.Lstat(abs); err == nil && !m.own.Owns(m.rel(abs)) {
+		_, err = m.own.SetAside(m.rel(abs))
+		return err
+	}
+	return nil
+}
+
+// rel is a path's ledger form, relative to the data folder.
+func (m *Manager) rel(abs string) string {
+	r, _ := m.own.Rel(abs)
+	return r
 }
 
 // sweep removes staging leftovers and version folders not in use. A
@@ -261,19 +365,27 @@ func (m *Manager) sweep() {
 		p := filepath.Base(m.partPath(it.rel))
 		keep[p], keep[p+".json"] = true, true
 	}
+	// Only what the ledger proves is Keepin's goes: anything else in
+	// staging or bin stays, and folders go only once empty (RC2-01).
 	entries, _ := os.ReadDir(staging)
 	for _, e := range entries {
-		if !keep[e.Name()] || e.IsDir() {
-			os.RemoveAll(filepath.Join(staging, e.Name()))
+		if keep[e.Name()] && !e.IsDir() {
+			continue
+		}
+		rel := "staging/" + e.Name()
+		if e.IsDir() {
+			_, _ = m.own.RemoveTree(rel)
+		} else {
+			_, _ = m.own.Remove(rel)
 		}
 	}
 	for name, it := range m.items {
 		entries, _ := os.ReadDir(m.abs("bin/" + string(name)))
 		for _, e := range entries {
-			if it.inst != nil && e.Name() == it.inst.Version {
+			if !e.IsDir() || (it.inst != nil && e.Name() == it.inst.Version) {
 				continue
 			}
-			m.removeVersion(name, e.Name())
+			m.removeVersion(name, e.Name(), nil)
 		}
 	}
 }
@@ -530,7 +642,8 @@ func (m *Manager) All() []Status {
 }
 
 func (m *Manager) statusLocked(name Name, it *item) Status {
-	s := Status{Name: name, Release: it.rel, Phase: it.phase, Err: it.err, Users: it.users, RemoveWhenIdle: it.remove, RemoveErr: it.removeErr}
+	s := Status{Name: name, Release: it.rel, Phase: it.phase, Err: it.err, Users: it.users, RemoveWhenIdle: it.remove, RemoveErr: it.removeErr,
+		Verifying: it.verifying && it.phase == Ready}
 	if it.inst != nil {
 		c := *it.inst
 		s.Installed = &c
@@ -608,13 +721,21 @@ func (m *Manager) Install(name Name) error {
 		m.mu.Unlock()
 		return nil
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	if m.closing {
+		m.mu.Unlock()
+		return errClosing
+	}
+	ctx, cancel := context.WithCancelCause(context.Background())
 	it.cancel = cancel
 	it.prev = it.phase
 	it.phase, it.done, it.err, it.remove = Fetching, 0, nil, false
+	m.running.Add(1)
 	m.mu.Unlock()
 	m.notify(name)
-	go m.transact(ctx, name, it)
+	go func() {
+		defer m.running.Done()
+		m.transact(ctx, name, it)
+	}()
 	return nil
 }
 
@@ -625,7 +746,7 @@ func (m *Manager) Cancel(name Name) {
 	m.mu.Lock()
 	it, ok := m.items[name]
 	if ok && it.cancel != nil {
-		it.cancel()
+		it.cancel(nil)
 	}
 	m.mu.Unlock()
 }
@@ -688,7 +809,7 @@ func (m *Manager) deleteLocked(name Name, it *item) error {
 	}
 	it.phase, it.checked, it.err, it.removeErr = Absent, false, nil, nil
 	if old != nil {
-		m.removeVersion(name, old.Version)
+		m.removeVersion(name, old.Version, old)
 	}
 	return nil
 }
@@ -763,6 +884,35 @@ func (m *Manager) Acquire(name Name) (*Lease, error) {
 // another record has replaced it meanwhile, even one of the same folder. A transaction running now
 // decides the phase; should it fail, the component falls back to Broken
 // rather than to the Ready it started from (second review of Revision 2).
+// Verify checks an installed component's files against their recorded
+// hashes off the caller's goroutine, running no process (PRD 4.3: before
+// search and downloads are opened at start). Meanwhile the status says
+// Verifying; then the component is usable, or Broken with why.
+func (m *Manager) Verify(name Name) {
+	m.mu.Lock()
+	it, ok := m.items[name]
+	if !ok || m.held || it.phase != Ready || it.inst == nil || it.checked || it.verifying {
+		m.mu.Unlock()
+		return
+	}
+	inst, rec := *it.inst, it.inst
+	it.verifying = true
+	m.mu.Unlock()
+	m.notify(name)
+	go func() {
+		err := m.checkFiles(&inst, it.rel)
+		m.mu.Lock()
+		it.verifying = false
+		if err != nil {
+			it.failCheck(rec, err)
+		} else if it.inst == rec {
+			it.checked = true
+		}
+		m.mu.Unlock()
+		m.notify(name)
+	}()
+}
+
 func (it *item) failCheck(rec *Installed, err error) {
 	if it.inst != rec {
 		return
@@ -793,7 +943,9 @@ func (m *Manager) checkFiles(inst *Installed, rel Release) error {
 }
 
 // transact runs one install or update. On any failure or cancellation,
-// what it fetched is removed and the installed version, if any, is kept.
+// what it fetched is removed and the installed version, if any, is kept;
+// when Keepin closes (Shutdown), a package download, or a verified
+// package, stays to go on from at the next start.
 func (m *Manager) transact(ctx context.Context, name Name, it *item) {
 	rel := it.rel
 	err := m.install(ctx, rel, it)
@@ -817,12 +969,13 @@ func (m *Manager) transact(ctx context.Context, name Name, it *item) {
 	m.announceRepair()
 }
 
-func (m *Manager) install(ctx context.Context, rel Release, it *item) error {
+func (m *Manager) install(ctx context.Context, rel Release, it *item) (err error) {
 	stage := filepath.Join(m.cfg.Dir, "staging", string(rel.Name)+"-"+randID())
 	if err := os.MkdirAll(stage, 0o755); err != nil {
 		return apperr.Wrap(apperr.FolderDenied, err, "creating the staging folder")
 	}
-	defer os.RemoveAll(stage)
+	// Only the files this transaction entered go with it (RC2-01).
+	defer m.own.RemoveTree(m.rel(stage))
 
 	// 1. The publisher's checksum list, and its signature where there is
 	// one, must name exactly the approved hash before the package moves.
@@ -855,15 +1008,27 @@ func (m *Manager) install(ctx context.Context, rel Release, it *item) error {
 
 	// 2. The package, to its exact size, going on from a download a cut
 	// connection left; then its whole SHA-256. A partial download stays
-	// only for a cut connection; anything else, Batal included, removes it.
+	// only for a cut connection, or when Keepin closes; anything else,
+	// Batal included, removes it.
 	pkg := m.partPath(rel)
 	if err := m.download(ctx, rel, it); err != nil {
-		if !keepsPartial(err) || ctx.Err() != nil {
+		if keep := closing(ctx) || keepsPartial(err) && ctx.Err() == nil; !keep {
 			m.dropPartial(rel)
 		}
 		return err
 	}
-	defer m.dropPartial(rel) // used: verified and kept below, or refused
+	// Used: verified and kept below, or refused. A verified package
+	// whose install Keepin's closing stopped stays for the next start,
+	// as a download does, while it is still there: a plain executable is
+	// moved into the staging folder, which goes (independent reviews of
+	// the B1-01 fix).
+	verified := false
+	defer func() {
+		_, gone := os.Lstat(pkg)
+		if !(verified && err != nil && closing(ctx) && gone == nil) {
+			m.dropPartial(rel)
+		}
+	}()
 	got, n, err := hashFile(pkg)
 	if err != nil {
 		return apperr.Wrap(apperr.ToolIntegrity, err, "reading the package")
@@ -871,34 +1036,65 @@ func (m *Manager) install(ctx context.Context, rel Release, it *item) error {
 	if n != rel.Size || got != rel.SHA256 {
 		return apperr.New(apperr.ToolIntegrity, "the package does not match its checksum (%d bytes, %s)", n, short(got))
 	}
+	verified = true
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	m.setPhase(rel.Name, it, Checking)
 
-	// 3. Only the listed files, into a new folder.
+	// 3. Only the listed files, into a new folder. What is recorded and
+	// run is what was written: a file changed since is refused.
 	place := filepath.Join(stage, "files")
+	written := map[string]string{}
 	if rel.Archive == "zip" {
 		var limit int64 = 1 << 30
-		if err := extract(pkg, rel.Files, place, limit); err != nil {
+		prove := func(p string, f *os.File) (*owned.Proof, error) { return m.own.Prove(m.rel(p), f, 0) }
+		seal := func(p, sum string, n int64) error {
+			written[p] = sum
+			return m.own.SealAs(m.rel(p), sum, n)
+		}
+		reserve := func(p string) (func(bool), error) {
+			return func(failed bool) {
+				// A file that failed before its first byte goes while its
+				// time still proves it: nothing else could (independent
+				// review of RC4-01).
+				if st, err := os.Lstat(p); failed && err == nil && st.Mode().IsRegular() && st.Size() == 0 {
+					_, _ = m.own.Remove(m.rel(p))
+				}
+				m.own.Closed(m.rel(p))
+			}, m.reserve(p)
+		}
+		if err := extract(pkg, rel.Files, place, limit, reserve, prove, seal); err != nil {
 			return err
 		}
 	} else {
 		if err := os.MkdirAll(place, 0o755); err != nil {
 			return apperr.Wrap(apperr.FolderDenied, err, "creating the component folder")
 		}
-		if err := os.Rename(pkg, filepath.Join(place, filepath.FromSlash(rel.Files[0].To))); err != nil {
+		dst := filepath.Join(place, filepath.FromSlash(rel.Files[0].To))
+		if err := m.own.Rename(m.rel(pkg), m.rel(dst)); err != nil {
 			return apperr.Wrap(apperr.FolderDenied, err, "placing the component")
 		}
+		written[dst] = rel.SHA256 // the package, verified above
+	}
+	if afterPlace != nil {
+		afterPlace(place)
 	}
 	inst := &Installed{Version: rel.Version, Publisher: rel.Publisher, Asset: rel.Asset,
 		Dir: versionDir(rel.Name, rel.Version), Files: map[string]string{}, At: m.cfg.Now().UTC()}
 	for _, f := range rel.Files {
-		h, n, err := hashFile(filepath.Join(place, filepath.FromSlash(f.To)))
+		p := filepath.Join(place, filepath.FromSlash(f.To))
+		h, n, err := hashFile(p)
 		if err != nil {
 			return apperr.Wrap(apperr.ToolIntegrity, err, "reading %s", f.To)
 		}
+		if h != written[p] {
+			return apperr.New(apperr.ToolIntegrity, "%s changed after it was written", f.To)
+		}
 		inst.Files[f.To], inst.Size = h, inst.Size+n
+		if err := m.own.SealAs(m.rel(p), h, n); err != nil {
+			return apperr.Wrap(apperr.StateWriteFailed, err, "recording %s", f.To)
+		}
 	}
 
 	// 4. The executable must state the approved version (and FFmpeg its
@@ -925,24 +1121,31 @@ func (m *Manager) install(ctx context.Context, rel Release, it *item) error {
 	if m.held {
 		return m.problem
 	}
-	// A folder of the same version, the installation being replaced or a
-	// leftover, moves aside rather than going first: should anything below
-	// fail, it comes back as it was, and the record still matches it.
-	aside := filepath.Join(stage, "previous")
-	if _, err := os.Stat(final); err == nil {
-		if err := os.Rename(final, aside); err != nil {
-			return apperr.Wrap(apperr.ToolIntegrity, err, "the component is in use; try again when it is done")
-		}
+	// The files of a folder of the same version, the installation being
+	// replaced or a leftover, that are Keepin's move aside rather than
+	// going first: should anything below fail, they come back as they
+	// were, and the record still matches them. A file there that is not
+	// Keepin's stays where it is (RC2-01). Then the new files move in one
+	// by one.
+	if it.inst != nil && it.inst.Dir == inst.Dir {
+		m.adopt(it.inst)
 	}
-	placed := false // only then is the folder at final the new one
+	aside := filepath.Join(stage, "previous")
+	var movedAside, placedFiles []string
+	var asideErr error
 	restore := func() {
-		if placed && os.Rename(final, filepath.Join(stage, "failed")) != nil {
-			m.removeVersion(rel.Name, rel.Version) // what Windows keeps open stays
+		for _, f := range placedFiles {
+			if m.own.Rename(m.rel(filepath.Join(final, f)), m.rel(filepath.Join(stage, "failed", f))) != nil {
+				_, _ = m.own.Remove(m.rel(filepath.Join(final, f))) // what Windows keeps open stays
+			}
 		}
-		if _, err := os.Stat(aside); err != nil {
-			return // nothing was moved aside
+		whole := true
+		for _, f := range movedAside {
+			if m.own.Rename(m.rel(filepath.Join(aside, f)), m.rel(filepath.Join(final, f))) != nil {
+				whole = false
+			}
 		}
-		if err := os.Rename(aside, final); err != nil && it.inst != nil && it.inst.Dir == inst.Dir {
+		if !whole && it.inst != nil && it.inst.Dir == inst.Dir {
 			// The installation in use could not come back whole, and
 			// staging goes with this transaction: it is broken, is not run
 			// on the strength of an earlier check, and Coba lagi installs
@@ -950,15 +1153,60 @@ func (m *Manager) install(ctx context.Context, rel Release, it *item) error {
 			it.prev, it.checked = Broken, false
 		}
 	}
-	if err := os.MkdirAll(filepath.Dir(final), 0o755); err != nil {
+	if _, err := os.Stat(final); err == nil {
+		_ = filepath.WalkDir(final, func(p string, d fs.DirEntry, werr error) error {
+			if werr != nil || d.IsDir() {
+				return nil
+			}
+			r, ok := m.own.Rel(p)
+			if !ok || !m.own.Owns(r) {
+				return nil
+			}
+			sub, _ := filepath.Rel(final, p)
+			if err := m.own.Rename(r, m.rel(filepath.Join(aside, sub))); err != nil {
+				asideErr = err
+				return filepath.SkipAll
+			}
+			movedAside = append(movedAside, sub)
+			return nil
+		})
+	}
+	if asideErr != nil {
+		restore()
+		if errors.Is(asideErr, owned.ErrLink) {
+			return apperr.Wrap(apperr.FolderDenied, asideErr, "a link or junction is in the component folder")
+		}
+		return apperr.Wrap(apperr.ToolIntegrity, asideErr, "the component is in use; try again when it is done")
+	}
+	if err := os.MkdirAll(final, 0o755); err != nil {
 		restore()
 		return apperr.Wrap(apperr.FolderDenied, err, "creating the component folder")
 	}
-	if err := os.Rename(place, final); err != nil {
-		restore()
-		return apperr.Wrap(apperr.FolderDenied, err, "activating the component")
+	for _, f := range rel.Files {
+		sub := filepath.FromSlash(f.To)
+		target := filepath.Join(final, sub)
+		// A file there Keepin cannot prove is its own (changed, or left by
+		// a Keepin before the ledger) is not removed but kept whole in
+		// staging\kept, out of the way (RC2-01).
+		if err := m.setAsideUnproven(target); err != nil {
+			restore()
+			if errors.Is(err, owned.ErrLink) {
+				return apperr.Wrap(apperr.FolderDenied, err, "a link or junction is in the component folder")
+			}
+			return apperr.Wrap(apperr.FolderDenied, err, "a file Keepin did not make is in the component folder and could not be moved aside; close what uses it and try again")
+		}
+		if err := m.own.Rename(m.rel(filepath.Join(place, sub)), m.rel(target)); err != nil {
+			restore()
+			if errors.Is(err, owned.ErrLink) {
+				return apperr.Wrap(apperr.FolderDenied, err, "a link or junction is in the component folder")
+			}
+			if errors.Is(err, owned.ErrForeign) {
+				return apperr.Wrap(apperr.FolderDenied, err, "a file that is not Keepin's is in the component folder")
+			}
+			return apperr.Wrap(apperr.FolderDenied, err, "activating the component")
+		}
+		placedFiles = append(placedFiles, sub)
 	}
-	placed = true
 	old := it.inst
 	it.inst = inst
 	if err := m.writeStateLocked(); err != nil {
@@ -966,8 +1214,13 @@ func (m *Manager) install(ctx context.Context, rel Release, it *item) error {
 		restore()
 		return err
 	}
-	if old != nil && old.Dir != inst.Dir && it.users == 0 {
-		m.removeVersion(rel.Name, old.Version)
+	if old != nil && old.Dir != inst.Dir {
+		// Proven by its record now, so a later sweep can remove it even
+		// if it is in use at this moment.
+		m.adopt(old)
+		if it.users == 0 {
+			m.removeVersion(rel.Name, old.Version, old)
+		}
 	}
 	return nil
 }
@@ -1123,18 +1376,27 @@ func (m *Manager) partPath(rel Release) string {
 }
 
 func (m *Manager) dropPartial(rel Release) {
-	p := m.partPath(rel)
-	os.Remove(p)
-	os.Remove(p + ".json")
+	p := m.rel(m.partPath(rel))
+	_, _ = m.own.Remove(p)
+	_, _ = m.own.Remove(p + ".json")
 }
 
 // readPartial returns the partial download of rel to go on with, or nil
 // (and none left) when there is none or it does not belong to rel.
 func (m *Manager) readPartial(rel Release) *partial {
 	p := m.partPath(rel)
+	// Only a partial download and record the ledger proves are Keepin's
+	// are gone on with; anything else there is not touched.
+	if !m.own.Owns(m.rel(p)+".json") || !m.own.Owns(m.rel(p)) {
+		m.setAsideUnproven(p + ".json")
+		m.setAsideUnproven(p)
+		_, _ = m.own.Remove(m.rel(p))
+		_, _ = m.own.Remove(m.rel(p) + ".json")
+		return nil
+	}
 	raw, err := os.ReadFile(p + ".json")
 	if err != nil {
-		os.Remove(p)
+		_, _ = m.own.Remove(m.rel(p))
 		return nil
 	}
 	var pt partial
@@ -1153,7 +1415,12 @@ func (m *Manager) savePartial(rel Release, pt *partial) error {
 	if err != nil {
 		return err
 	}
-	return fsutil.WriteAtomic(m.partPath(rel)+".json", b, m.cfg.Replace)
+	return m.own.WriteFile(m.rel(m.partPath(rel))+".json", b, m.cfg.Replace)
+}
+
+// closing reports a transfer stopped because Keepin closes (Shutdown).
+func closing(ctx context.Context) bool {
+	return errors.Is(context.Cause(ctx), errClosing)
 }
 
 // keepsPartial reports a download failure worth going on from later: the
@@ -1185,6 +1452,10 @@ func (m *Manager) download(ctx context.Context, rel Release, it *item) error {
 	}
 	return err
 }
+
+// afterPlace, set by tests only, runs once the files are in staging and
+// before they are checked against what was written.
+var afterPlace func(place string)
 
 // errRestart asks for the download to start over from nothing.
 var errRestart = errors.New("components: the partial download cannot go on")
@@ -1250,6 +1521,23 @@ func (m *Manager) downloadFrom(ctx context.Context, rel Release, it *item, pt *p
 	if start == 0 {
 		flag |= os.O_TRUNC
 	}
+	// Entered before it is created: a file there that is not Keepin's is
+	// neither used nor written over.
+	if err := m.reserve(m.partPath(rel)); err != nil {
+		return apperr.Wrap(apperr.FolderDenied, err, "staging the download")
+	}
+	// Once this transfer ends, only the bytes it confirmed prove the file
+	// is Keepin's, in this run too: a retry, Batal or Hapus checks them
+	// before it goes on, trims or removes (Codex review RC4-01).
+	defer m.own.Closed(m.rel(m.partPath(rel)))
+	// A new file that got no byte goes, closed, while its time still
+	// proves it: nothing else could (independent review of RC4-01).
+	var done int64
+	defer func() {
+		if start == 0 && done == 0 {
+			m.dropPartial(rel)
+		}
+	}()
 	f, err := os.OpenFile(m.partPath(rel), flag, 0o644)
 	if err != nil {
 		return apperr.Wrap(apperr.FolderDenied, err, "creating the download")
@@ -1261,16 +1549,28 @@ func (m *Manager) downloadFrom(ctx context.Context, rel Release, it *item, pt *p
 	if _, err := f.Seek(start, io.SeekStart); err != nil {
 		return apperr.Wrap(apperr.FolderDenied, err, "seeking the download")
 	}
+	// The SHA-256 of the bytes kept, and of each confirmed write after
+	// them, goes in the ledger: after a stop the file is gone on with, or
+	// removed, only while it still holds them (Codex review RC3-01).
+	proof, err := m.own.Prove(m.rel(m.partPath(rel)), f, start)
+	if err != nil {
+		return apperr.Wrap(apperr.StateWriteFailed, err, "recording the download")
+	}
 	pt.Stored, pt.ETag, pt.LastModified = start, etag, lm
 	if err := m.savePartial(rel, pt); err != nil {
 		return apperr.Wrap(apperr.StateWriteFailed, err, "recording the download")
 	}
 	// What was written is confirmed on disk before the record counts it:
 	// the record never runs ahead of the data.
+	confirmed := start
 	confirm := func(done int64) error {
 		if err := f.Sync(); err != nil {
 			return apperr.Wrap(apperr.DiskFull, err, "writing the download")
 		}
+		if err := proof.Confirm(); err != nil {
+			return apperr.Wrap(apperr.StateWriteFailed, err, "recording the download")
+		}
+		confirmed = done
 		pt.Stored = done
 		if err := m.savePartial(rel, pt); err != nil {
 			return apperr.Wrap(apperr.StateWriteFailed, err, "recording the download")
@@ -1278,7 +1578,16 @@ func (m *Manager) downloadFrom(ctx context.Context, rel Release, it *item, pt *p
 		return nil
 	}
 	buf := make([]byte, 256<<10)
-	done, mark := start, start
+	done = start
+	mark := start
+	// Whatever ends the transfer (Batal, a refusal, an error), the bytes
+	// written are confirmed before the file closes: from then on only they
+	// prove it is Keepin's, to go on from or to remove (RC4-01).
+	defer func() {
+		if done != confirmed && f.Sync() == nil {
+			_ = proof.Confirm()
+		}
+	}()
 	m.progress(rel.Name, it, done)
 	for {
 		n, rerr := res.Body.Read(buf)
@@ -1289,11 +1598,20 @@ func (m *Manager) downloadFrom(ctx context.Context, rel Release, it *item, pt *p
 				return apperr.New(apperr.ToolIntegrity, "the package is larger than approved")
 			}
 			if _, err := f.Write(buf[:n]); err != nil {
+				// What came before stays for the next try, if it can: the
+				// file is cut back to it, so it holds only confirmed bytes.
+				if f.Truncate(done) == nil {
+					confirm(done)
+				}
 				return apperr.Wrap(apperr.DiskFull, err, "writing the download")
 			}
+			proof.Write(buf[:n])
 			done += int64(n)
 			m.progress(rel.Name, it, done)
-			if done-mark >= 4<<20 {
+			// Confirmed early once, then every 4 MB. A stop in between
+			// leaves bytes nothing proves, and the file is kept whole
+			// (B1-01); a cut, Batal or closing Keepin confirm all of it.
+			if done-mark >= 4<<20 || (mark == start && done-start >= 256<<10) {
 				if err := confirm(done); err != nil {
 					return err
 				}
@@ -1305,7 +1623,7 @@ func (m *Manager) downloadFrom(ctx context.Context, rel Release, it *item, pt *p
 		}
 		if rerr != nil {
 			err := stalled(ctx, netErr(ctx, rerr))
-			if keepsPartial(err) {
+			if keepsPartial(err) || closing(ctx) {
 				confirm(done) // what came stays for the next try
 			}
 			return err

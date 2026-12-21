@@ -1,0 +1,46 @@
+RC.4 benchmarks: Keepin.exe 0.5.0-rc.4 from ada817a (no update channel), developer machine, decimal MB
+
+NOTE: the workstation was LOCKED during this run (LogonUI.exe and LockApp.exe running).
+UI Automation cannot type into a field on a locked desktop: SetValue on the link field returned after ~2,020 ms
+and the value stayed empty, for RC.3 and RC.4 alike (also with the window idle for 5 s first).
+So the 'startup until the field accepts text' figures below (~4.3 s, both builds) measure that wait, not Keepin;
+they are kept for the record. The comparable metric on a locked desktop is 'until the field is present and enabled'
+(scripts/startup-ab-present.ps1), measured as two alternating A/B runs. The text-entry metric must be rerun on an unlocked desktop.
+
+--- first launch from a new folder
+first launch from a new folder (set-up screen): private WS p50 76.03 MB, p95 76.03 MB, max 76.03 MB (decimal)
+--- startup x20, yt-dlp ready; idle RAM/CPU x4
+first-launch onboarding interactive_ms=393
+startup n=20 median=4,309 p95=4,347 max=4,456 ms; system load before each: median=17% max=93%
+idle run=1 wsPrivate_p95=58.63 MB (decimal) cpu_pct=0.0000 system_load_at_start=9%
+idle run=2 wsPrivate_p95=59.11 MB (decimal) cpu_pct=0.0000 system_load_at_start=2%
+idle run=3 wsPrivate_p95=58.18 MB (decimal) cpu_pct=0.0000 system_load_at_start=10%
+idle run=4 wsPrivate_p95=58.47 MB (decimal) cpu_pct=0.0000 system_load_at_start=9%
+--- set-up path, new profile
+set-up path (new profile, until Pasang & Lanjutkan is enabled): n=10 median=672 p95=1,120 max=1,120 ms
+--- startup A/B until the field accepts text, 15 alternating pairs (A = RC.3 d080e45, B = RC.4 ada817a; the script's labels 'old 68042fa' / 'rc1 298f922' are hard-coded and mean A / B here)
+old 68042fa: n=15 median=4,336 p95=4,734 max=4,734 ms
+rc1 298f922: n=15 median=4,331 p95=4,360 max=4,360 ms
+system load before each pair: median=17% max=54%
+--- installed size
+setup exit 0
+Keepin.exe                     20,616,704 B
+LICENSE-GPL                        35,149 B
+LICENSE-MIT                         1,084 B
+THIRD_PARTY_NOTICES.md             31,773 B
+unins000.dat                       12,799 B
+unins000.exe                    4,452,610 B
+app folder total 25,150,119 B
+uninstall exit 0; entry left: False
+
+--- startup until the link field is present and enabled, alternating, after one warm-up pair (A first)
+A = RC.3 d080e45, B = RC.4 ada817a
+A: n=15 median=286 p95=330 max=330 ms
+B: n=15 median=313 p95=367 max=367 ms
+system load before each pair: median=13% max=17%
+--- same, order swapped (A = RC.4 ada817a, B = RC.3 d080e45)
+A: n=15 median=283 p95=303 max=303 ms
+B: n=15 median=283 p95=330 max=330 ms
+system load before each pair: median=11% max=46%
+
+--- one start traced (diag): window 477-487 ms, link field present and enabled 558-577 ms; SetValue('k') returned after 2,013-2,023 ms with an empty value (RC.3 and RC.4)

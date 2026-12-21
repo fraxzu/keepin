@@ -154,7 +154,8 @@ func newToolHarness(t *testing.T, w, h float32, dark bool, st settings.Settings)
 	hs := &harness{t: t, looker: &fakeLooker{}, jobs: &fakeJobs{}}
 	store := &settings.Store{Path: filepath.Join(t.TempDir(), "settings.json")}
 	d := Deps{Looker: &toolLooker{hs.looker, comps}, Jobs: hs.jobs, Settings: store, Initial: st, Components: comps,
-		DefaultDir: `C:\Users\Anda\Downloads\Keepin`, Version: "0.3.0-test", Reveal: func(string) error { return nil }}
+		DefaultDir: `C:\Users\Anda\Downloads\Keepin`, Version: "0.3.0-test", Reveal: func(string) error { return nil },
+		NoOnboarding: true}
 	hs.tt = ui.NewTesterWith(View(d, func(a *App) { hs.app = a }, func() { hs.quit = true }), w, h,
 		ui.TesterOptions{Dark: dark, Now: time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)})
 	t.Cleanup(hs.tt.Close)
@@ -230,8 +231,10 @@ func TestToolPromptThenLookupContinues(t *testing.T) {
 			s.Installed = &components.Installed{Version: s.Release.Version, Publisher: s.Release.Publisher, Asset: s.Release.Asset}
 		})
 		h.until("the lookup goes on", func() bool { return h.tt.HasText("Klip TikTok") })
-		if h.looker.calls != 2 {
-			t.Errorf("lookups = %d, want 2 (one before, one after)", h.looker.calls)
+		// Nothing is looked up before yt-dlp is ready (PRD 4.3), and the
+		// same lookup goes on exactly once after.
+		if h.looker.calls != 1 {
+			t.Errorf("lookups = %d, want 1 (after yt-dlp is ready)", h.looker.calls)
 		}
 	}
 }
@@ -280,7 +283,7 @@ func TestToolFailureKeepsItsRecovery(t *testing.T) {
 
 // PRD 9.3: each component's state and actions in Settings.
 func TestSettingsComponents(t *testing.T) {
-	h, comps := newToolHarness(t, 960, 900, false, settings.Defaults())
+	h, comps := newToolHarness(t, 960, 1200, false, settings.Defaults())
 	comps.set(components.YtDlp, func(s *components.Status) {
 		s.Phase, s.Decision, s.Users = components.Ready, components.Granted, 1
 		s.Installed = &components.Installed{Version: s.Release.Version, Publisher: s.Release.Publisher, Asset: s.Release.Asset}
@@ -351,6 +354,7 @@ func TestQueueAsksOncePerComponent(t *testing.T) {
 
 func TestMP3SaysItNeedsFFmpeg(t *testing.T) {
 	h, comps := newToolHarness(t, 960, 680, false, settings.Defaults())
+	comps.set(components.YtDlp, readyStatus)
 	h.looker.videos = map[string]fakeVideo{"aqz-KE-bpKQ": {"Klip", planner.Options(&platform.Media{Duration: 10 * time.Second, Streams: []platform.Stream{
 		{ID: "18", Container: "mp4", VideoCodec: "avc1.42001E", AudioCodec: "mp4a.40.2", Width: 640, Height: 360, Size: 1000},
 	}})}}
@@ -377,11 +381,30 @@ func TestMP3SaysItNeedsFFmpeg(t *testing.T) {
 	h.until("badge gone", func() bool { return !h.tt.HasText("Perlu FFmpeg") })
 }
 
+// Perbarui in Settings installs the newer version (PRD 9.3).
+func TestSettingsUpdateInstalls(t *testing.T) {
+	h, comps := newToolHarness(t, 960, 1200, false, settings.Defaults())
+	comps.set(components.Deno, func(s *components.Status) {
+		s.Phase, s.Decision = components.Ready, components.Granted
+		s.Installed = &components.Installed{Version: "2.9.8"}
+	})
+	h.tt.Key(ui.Cmd, ui.KeyComma)
+	h.until("settings", func() bool { _, ok := h.tt.AccessNamed("Perbarui Deno"); return ok })
+	if err := h.tt.Click("Perbarui Deno"); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(comps.installs, []components.Name{components.Deno}) {
+		t.Errorf("installs %v", comps.installs)
+	}
+}
+
 // A result that names Deno as finding better keeps its formats, says so
 // with Pasang, and is looked up again once Deno is ready (owner,
 // 2026-12-20).
 func TestResultNamesTheComponentThatFindsBetter(t *testing.T) {
 	h, comps := newToolHarness(t, 960, 760, false, settings.Defaults())
+	// yt-dlp ready: search is open (PRD v1.4), so the result shows.
+	comps.set(components.YtDlp, readyStatus)
 	h.looker.mu.Lock()
 	h.looker.needs = "deno"
 	h.looker.mu.Unlock()
@@ -403,4 +426,34 @@ func TestResultNamesTheComponentThatFindsBetter(t *testing.T) {
 		s.Installed = &components.Installed{Version: s.Release.Version, Publisher: s.Release.Publisher, Asset: s.Release.Asset}
 	})
 	h.until("looked up again", func() bool { h.looker.mu.Lock(); defer h.looker.mu.Unlock(); return h.looker.calls == before+1 })
+}
+
+// Deno becoming ready while yt-dlp is not usable looks nothing up: the
+// search again goes through the yt-dlp gate (PRD v1.4 with PR #7).
+func TestDenoReadyDoesNotBypassTheGate(t *testing.T) {
+	h, comps := newToolHarness(t, 960, 760, false, settings.Defaults())
+	comps.set(components.YtDlp, readyStatus)
+	h.looker.mu.Lock()
+	h.looker.needs = "deno"
+	h.looker.mu.Unlock()
+	h.search(bunnyURL)
+	h.until("result", func() bool { return h.tt.HasText("Kualitas lebih tinggi mungkin tersedia dengan Deno.") })
+	h.looker.mu.Lock()
+	before := h.looker.calls
+	h.looker.mu.Unlock()
+	comps.set(components.YtDlp, func(s *components.Status) { s.Phase, s.Installed = components.Absent, nil })
+	comps.set(components.Deno, func(s *components.Status) {
+		s.Phase = components.Ready
+		s.Installed = &components.Installed{Version: s.Release.Version, Publisher: s.Release.Publisher, Asset: s.Release.Asset}
+	})
+	frames(h, 6)
+	h.looker.mu.Lock()
+	after := h.looker.calls
+	h.looker.mu.Unlock()
+	if after != before {
+		t.Fatalf("looked up %d time(s) with yt-dlp not usable", after-before)
+	}
+	if !h.tt.HasText("Komponen untuk yt-dlp") {
+		t.Error("the link does not wait for yt-dlp")
+	}
 }

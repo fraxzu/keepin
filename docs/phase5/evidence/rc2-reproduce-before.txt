@@ -1,0 +1,53 @@
+=== RUN   TestReviewRC2Startup
+    review_rc2_test.go:27: personal file removed: staging/film.mp4
+    review_rc2_test.go:27: personal file removed: staging/project/pribadi.mp3
+    review_rc2_test.go:27: personal file removed: bin/yt-dlp/old/klip.mp4
+    review_rc2_test.go:27: personal file removed: bin/ffmpeg/music/lokal.m4a
+    review_rc2_test.go:29: preserved videos/film.mp4
+--- FAIL: TestReviewRC2Startup (0.03s)
+=== RUN   TestReviewRC2Startup
+    review_rc2_test.go:27: personal file removed: staging/film.mp4
+    review_rc2_test.go:27: personal file removed: staging/project/pribadi.mp3
+    review_rc2_test.go:27: personal file removed: bin/yt-dlp/old/klip.mp4
+    review_rc2_test.go:27: personal file removed: bin/ffmpeg/music/lokal.m4a
+    review_rc2_test.go:29: preserved videos/film.mp4
+--- FAIL: TestReviewRC2Startup (0.01s)
+=== RUN   TestReviewRC2Startup
+    review_rc2_test.go:27: personal file removed: staging/film.mp4
+    review_rc2_test.go:27: personal file removed: staging/project/pribadi.mp3
+    review_rc2_test.go:27: personal file removed: bin/yt-dlp/old/klip.mp4
+    review_rc2_test.go:27: personal file removed: bin/ffmpeg/music/lokal.m4a
+    review_rc2_test.go:29: preserved videos/film.mp4
+--- FAIL: TestReviewRC2Startup (0.01s)
+FAIL
+FAIL	keepin.my.id/desktop/internal/components	0.371s
+=== RUN   TestReviewRC2Uninstall
+    review_rc2_test.go:25: personal file removed: cache/yt-dlp/my-videos/footage.m4v
+    review_rc2_test.go:27: preserved cache/deno/holiday.webm
+    review_rc2_test.go:25: personal file removed: cache/deno/project/subtitles.srt
+    review_rc2_test.go:27: preserved cache/yt-dlp/my-videos/holiday.mp4
+    review_rc2_test.go:25: personal file removed: cache/deno/budget.xlsx
+    review_rc2_test.go:27: preserved staging/film.mp4
+    review_rc2_test.go:27: preserved photos/home.jpg
+--- FAIL: TestReviewRC2Uninstall (0.02s)
+=== RUN   TestReviewRC2Uninstall
+    review_rc2_test.go:25: personal file removed: cache/yt-dlp/my-videos/footage.m4v
+    review_rc2_test.go:27: preserved cache/deno/holiday.webm
+    review_rc2_test.go:25: personal file removed: cache/deno/project/subtitles.srt
+    review_rc2_test.go:27: preserved cache/yt-dlp/my-videos/holiday.mp4
+    review_rc2_test.go:25: personal file removed: cache/deno/budget.xlsx
+    review_rc2_test.go:27: preserved staging/film.mp4
+    review_rc2_test.go:27: preserved photos/home.jpg
+--- FAIL: TestReviewRC2Uninstall (0.02s)
+=== RUN   TestReviewRC2Uninstall
+    review_rc2_test.go:25: personal file removed: cache/yt-dlp/my-videos/footage.m4v
+    review_rc2_test.go:27: preserved cache/deno/holiday.webm
+    review_rc2_test.go:25: personal file removed: cache/deno/project/subtitles.srt
+    review_rc2_test.go:27: preserved cache/yt-dlp/my-videos/holiday.mp4
+    review_rc2_test.go:25: personal file removed: cache/deno/budget.xlsx
+    review_rc2_test.go:27: preserved staging/film.mp4
+    review_rc2_test.go:27: preserved photos/home.jpg
+--- FAIL: TestReviewRC2Uninstall (0.01s)
+FAIL
+FAIL	keepin.my.id/desktop/internal/dataclean	1.698s
+FAIL

@@ -1,0 +1,42 @@
+--- U24: new profile, Nanti, reopen, a YouTube link
+set-up interactive after 446 ms (single observation)
+PASS  the set-up shows Pasang & Lanjutkan
+PASS  its title
+PASS  Nanti offered
+PASS  nothing downloaded before consent
+PASS  Nanti opens Keepin
+PASS  reopened on the screens
+PASS  the set-up is not asked again
+PASS  the banner says search waits
+PASS  the link waits with Menunggu yt-dlp
+PASS  no network connection from Keepin
+PASS  no child process, no yt-dlp
+PASS  History opens
+PASS  Settings open
+PASS  yt-dlp is labelled Wajib
+--- U25: Pasang, Batal, Pasang; the link goes on once; Hapus holds it again
+PASS  Pasang yt-dlp in the link's request
+PASS  Batal while installing
+PASS  Batal stops and keeps the link's request
+PASS  nothing installed after Batal
+PASS  verified install, then the same lookup goes on (title shown)
+PASS  no child process left after the lookup
+PASS  Hapus yt-dlp offered
+PASS  Hapus holds search again
+PASS  yt-dlp files removed
+PASS  a search after Hapus waits again
+PASS  nothing reinstalled by itself
+PASS  the consent was withdrawn
+PASS  installed again with a new consent
+--- U26: ready profile, idle, no child process; a missing file asks Perbaiki
+PASS  reopened
+PASS  the start check ends
+PASS  no set-up for a ready profile
+PASS  search is open
+PASS  60 s idle: no child process, no yt-dlp
+PASS  a missing file asks for repair
+PASS  Perbaiki offered
+PASS  no search before the repair
+PASS  repaired, then the search goes on
+PASS  no Keepin left running
+failures: 0

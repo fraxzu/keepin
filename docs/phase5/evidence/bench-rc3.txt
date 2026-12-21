@@ -1,0 +1,16 @@
+RC.3 benchmarks: Keepin.exe 0.5.0-rc.3 from d080e45 (no update channel), developer machine, decimal MB
+--- first launch from a new folder
+first launch from a new folder (set-up screen): private WS p50 79.84 MB, p95 79.84 MB, max 79.84 MB (decimal)
+--- startup x20, yt-dlp ready; idle RAM/CPU x4
+first-launch onboarding interactive_ms=445
+startup n=20 median=304 p95=358 max=383 ms; system load before each: median=14% max=29%
+idle run=1 wsPrivate_p95=58.66 MB (decimal) cpu_pct=0.0000 system_load_at_start=23%
+idle run=2 wsPrivate_p95=58.77 MB (decimal) cpu_pct=0.0000 system_load_at_start=11%
+idle run=3 wsPrivate_p95=58.63 MB (decimal) cpu_pct=0.0000 system_load_at_start=8%
+idle run=4 wsPrivate_p95=58.74 MB (decimal) cpu_pct=0.0000 system_load_at_start=14%
+--- set-up path, new profile
+set-up path (new profile, until Pasang & Lanjutkan is enabled): n=10 median=256 p95=415 max=415 ms
+--- startup A/B, 15 alternating pairs (A = rc.2 64d99dc, B = rc.3 d080e45; the script's labels 'old 68042fa' / 'rc1 298f922' are hard-coded and mean A / B here)
+A rc.2 64d99dc: n=15 median=313 p95=699 max=699 ms
+B rc.3 d080e45: n=15 median=307 p95=457 max=457 ms
+system load before each pair: median=15% max=24%

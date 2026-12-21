@@ -13,6 +13,7 @@ import (
 
 	"keepin.my.id/desktop/internal/apperr"
 	"keepin.my.id/desktop/internal/components"
+	"keepin.my.id/desktop/internal/diag"
 	"keepin.my.id/desktop/internal/engine"
 	"keepin.my.id/desktop/internal/fsutil"
 	"keepin.my.id/desktop/internal/history"
@@ -22,6 +23,7 @@ import (
 	"keepin.my.id/desktop/internal/planner"
 	"keepin.my.id/desktop/internal/platform"
 	"keepin.my.id/desktop/internal/settings"
+	"keepin.my.id/desktop/internal/update"
 )
 
 // Looker reads a link's media and its thumbnail: the engine.
@@ -113,6 +115,45 @@ type Deps struct {
 	Exists func(path string) bool
 	// Clock reads the time for the history's days; nil is time.Now.
 	Clock func() time.Time
+	// Diag keeps local diagnostics (PRD 10.3); nil keeps none. SaveFile
+	// asks where to save a copy, from any goroutine; "" when canceled.
+	Diag     Diag
+	SaveFile func(name string) (string, error)
+	// Updates is nil where none are checked (tests of other parts).
+	Updates Updates
+	// Restart closes Keepin to put the downloaded update in place and
+	// starts it again; nil where updates are not applied.
+	Restart func()
+	// RolledBack names an update taken back at this start because it did
+	// not start (PRD 9.4), to tell once: the failed version and the one
+	// running again.
+	RolledBack [2]string
+	// NoOnboarding leaves out the first start's yt-dlp set-up (tests of
+	// other parts).
+	NoOnboarding bool
+	// ComponentsErr is why no component manager could be made (no data
+	// folder, components.json unreadable): yt-dlp cannot be set up, so
+	// search and downloads stay held.
+	ComponentsErr error
+	// ApplyFailed is why the last update could not be put in place
+	// ("write", "start", "other") and its version, to show in Settings.
+	ApplyFailed [2]string
+}
+
+// Updates checks for and downloads new versions: update.Checker.
+type Updates interface {
+	On() bool
+	State() update.State
+	Check(ctx context.Context) (*update.Artifact, error)
+	Download(ctx context.Context, progress func(done, total int64)) (string, error)
+}
+
+// Diag is the local diagnostics log: diag.Log.
+type Diag interface {
+	Record(e diag.Event) error
+	Events() ([]diag.Event, error)
+	Export(path string) error
+	Clear() error
 }
 
 // Screens.
@@ -190,13 +231,16 @@ type Model struct {
 	// Phase 4: the history shown and its filters, whether it is kept, why
 	// the queue or the history could not be saved, and whether the banner
 	// of jobs put back after a restart was put aside.
-	hist        *ui.Signal[[]history.Entry]
-	histQuery   *ui.Signal[string]
-	histPlat    *ui.Signal[string]
-	histErr     *ui.Signal[string]
-	askClear    *ui.Signal[bool]
-	keepHist    *ui.Signal[bool]
-	queueErr    *ui.Signal[string]
+	hist       *ui.Signal[[]history.Entry]
+	histQuery  *ui.Signal[string]
+	histPlat   *ui.Signal[string]
+	histErr    *ui.Signal[string]
+	askClear   *ui.Signal[bool]
+	keepHist   *ui.Signal[bool]
+	queueErr   *ui.Signal[string]
+	rolledBack *ui.Signal[[2]string]
+	// onboardOn is the set-up showing (decided at start).
+	onboardOn   *ui.Signal[bool]
 	pendingSeen *ui.Signal[bool]
 	detail      *ui.Signal[int]
 	// missing holds the history's files not found, checked off the
@@ -204,7 +248,19 @@ type Model struct {
 	// chosen for a job that takes no files.
 	missing *ui.Signal[map[string]bool]
 	dirErr  *ui.Signal[string]
-	checks  int // the missing-file checks started, on the window's thread
+	// diagEvents are the diagnostics shown in Settings, diagOpen whether
+	// their preview is open, diagNote the result of the last action.
+	// upd is the update state shown, updBusy a check or download under
+	// way, updErr why the last failed, autoUpd the setting.
+	upd        *ui.Signal[update.State]
+	updDone    *ui.Signal[float64] // share of the download, -1 unknown
+	updBusy    *ui.Signal[string]
+	updErr     *ui.Signal[string]
+	autoUpd    *ui.Signal[bool]
+	diagEvents *ui.Signal[[]diag.Event]
+	diagOpen   *ui.Signal[bool]
+	diagNote   *ui.Signal[string]
+	checks     int // the missing-file checks started, on the window's thread
 
 	inputEl  ui.Element
 	hasInput bool
@@ -261,9 +317,19 @@ func newModel(d Deps) *Model {
 		askClear:    ui.NewSignal(false),
 		keepHist:    ui.NewSignal(st.KeepHistory()),
 		queueErr:    ui.NewSignal(""),
+		rolledBack:  ui.NewSignal(d.RolledBack),
+		onboardOn:   ui.NewSignal(false),
 		pendingSeen: ui.NewSignal(false),
 		detail:      ui.NewSignal(0),
 		missing:     ui.NewSignalFunc(map[string]bool{}, nil),
+		upd:         ui.NewSignalFunc(update.State{}, nil),
+		updDone:     ui.NewSignal(-1.0),
+		updBusy:     ui.NewSignal(""),
+		updErr:      ui.NewSignal(""),
+		autoUpd:     ui.NewSignal(st.AutoUpdates()),
+		diagEvents:  ui.NewSignalFunc([]diag.Event(nil), nil),
+		diagOpen:    ui.NewSignal(false),
+		diagNote:    ui.NewSignal(""),
 		dirErr:      ui.NewSignal(""),
 		starting:    map[components.Name]bool{},
 		held:        map[components.Name]bool{},
@@ -288,14 +354,19 @@ func newModel(d Deps) *Model {
 		c.Post(func() { m.jobsChanged(js) })
 	})
 	if d.Components != nil {
+		// Listen first, then read: a change between the two (the start-up
+		// check ending) is not lost.
+		d.Components.OnChange(func(st components.Status) {
+			c.Post(func() { m.compChanged(st) })
+		})
 		all := map[components.Name]components.Status{}
 		for _, st := range d.Components.All() {
 			all[st.Name] = st
 		}
 		m.comps.Set(all)
-		d.Components.OnChange(func(st components.Status) {
-			c.Post(func() { m.compChanged(st) })
-		})
+		if st, ok := all[components.YtDlp]; ok && !d.NoOnboarding && needsSetUp(st) {
+			m.onboardOn.Set(true)
+		}
 	}
 	return m
 }
@@ -304,6 +375,13 @@ func newModel(d Deps) *Model {
 // lookup on screen waits for is ready, the same lookup goes on, without
 // pasting again (PRD 4.1, 9.2.6).
 func (m *Model) compChanged(st components.Status) {
+	// The live status, not the notice's copy: notices taken outside the
+	// manager's lock can arrive out of order.
+	for _, live := range m.d.Components.All() {
+		if live.Name == st.Name {
+			st = live
+		}
+	}
 	all := map[components.Name]components.Status{}
 	for k, v := range m.comps.Peek() {
 		all[k] = v
@@ -323,16 +401,39 @@ func (m *Model) compChanged(st components.Status) {
 		delete(m.starting, st.Name)
 		m.held[st.Name] = true
 	}
-	// The component a shown result named as finding better is ready: the
-	// same link is looked up again, once.
-	if st.Phase == components.Ready && prev.Phase != components.Ready && m.state.Peek() == lkResult {
+	// yt-dlp's stages are announced, not only drawn (PRD 5.6, 5.8): the
+	// transfer starting, the check, ready, and a failure; ready ends the
+	// set-up (Pasang & Lanjutkan).
+	if st.Name == components.YtDlp && m.d.Components != nil {
+		l := m.lang.Peek()
+		switch {
+		case st.Usable() && !prev.Usable():
+			m.onboardOn.Set(false)
+			m.toolErr.Set("")
+			m.ctx.Announce(m.now("tool.announce.ready", toolName(l, st.Name)))
+		case st.Phase == components.Checking && prev.Phase != components.Checking:
+			m.ctx.Announce(i18n.T(l, "tool.checking"))
+		case st.Phase == components.Fetching && prev.Phase != components.Fetching:
+			m.ctx.Announce(i18n.F(l, "tool.announce.fetching", toolName(l, st.Name)))
+		case installing(prev) && !installing(st) && (st.Err != nil || st.Phase == components.Broken):
+			m.ctx.Announce(toolErrText(l, st))
+		}
+	}
+	// The component a shown result named as finding better (Deno) can be
+	// used: the same link is looked up again, once, through search and so
+	// through the yt-dlp gate (PR #7 with PRD v1.4).
+	if st.Usable() && !prev.Usable() && m.state.Peek() == lkResult {
 		if lk := m.result.Peek(); lk != nil && lk.Needs == string(st.Name) {
 			m.search()
 			return
 		}
 	}
-	if st.Phase == components.Ready && prev.Phase != components.Ready && m.state.Peek() == lkTool && m.need.Peek() == st.Name {
-		m.ctx.Announce(m.now("tool.announce.ready", toolName(m.lang.Peek(), st.Name)))
+	// The request that waited for the component goes on, exactly once, as
+	// soon as the component can be used (PRD 4.3.4).
+	if st.Usable() && !prev.Usable() && m.state.Peek() == lkTool && m.need.Peek() == st.Name {
+		if st.Name != components.YtDlp {
+			m.ctx.Announce(m.now("tool.announce.ready", toolName(m.lang.Peek(), st.Name)))
+		}
 		m.search()
 	}
 }
@@ -343,6 +444,19 @@ func installing(st components.Status) bool {
 }
 
 // install is the user's Pasang (or Perbarui, Coba lagi) of a component.
+// cancelInstall is Batal on a component's transfer: the transaction stops
+// and the choice becomes Nanti, so nothing installs again by itself, now
+// or at the next start (PRD 4.3.5, 9.2.3); Pasang asks again.
+func (m *Model) cancelInstall(name components.Name) {
+	if m.d.Components == nil {
+		return
+	}
+	m.d.Components.Cancel(name)
+	if err := m.d.Components.Later(name); err != nil {
+		m.toolErr.Set(i18n.Error(m.lang.Peek(), apperr.CodeOf(err)))
+	}
+}
+
 func (m *Model) install(name components.Name) {
 	if m.d.Components == nil {
 		return
@@ -497,7 +611,19 @@ func (m *Model) search() {
 	}
 	lines := link.Lines(text)
 	if link.IsBulk(lines) {
-		m.queueBulk(lines)
+		m.queueBulk(lines) // the jobs wait for yt-dlp in the queue
+		return
+	}
+	// No platform is contacted, YouTube included, while yt-dlp is not
+	// ready: the link stays, with Menunggu yt-dlp and Pasang, and the
+	// search goes on once it is (PRD 4.1.2, 4.3).
+	if !m.ytReady() {
+		m.gen++
+		m.result.Set(nil)
+		m.thumb.Set(nil)
+		m.pick.Set("")
+		m.asked = text
+		m.needTool(components.YtDlp)
 		return
 	}
 	m.gen++
@@ -792,6 +918,7 @@ func (m *Model) jobsChanged(js []jobs.Job) {
 		if seen && prev == j.State {
 			continue
 		}
+		m.recordJob(j, prev)
 		switch j.State {
 		case jobs.Done:
 			m.ctx.Announce(m.now("announce.done", j.Title))
@@ -1177,4 +1304,164 @@ func (m *Model) changeJobDir(id int) {
 			m.d.Jobs.ChangeDir(id, dir)
 		})
 	}()
+}
+
+// recordJob keeps a diagnostic of a job that failed, waits for the
+// network or needs a decision: its code, platform and the step it was in,
+// nothing else (PRD 10.3).
+func (m *Model) recordJob(j jobs.Job, prev jobs.State) {
+	if m.d.Diag == nil || j.Err == "" {
+		return
+	}
+	switch j.State {
+	case jobs.Failed, jobs.WaitingNetwork, jobs.NeedsAction:
+	default:
+		return
+	}
+	_ = m.d.Diag.Record(diag.Event{Kind: "job", Code: string(j.Err), Platform: j.Platform, Stage: string(prev), Version: m.d.Version})
+}
+
+// reloadDiag reads the diagnostics kept.
+func (m *Model) reloadDiag() {
+	if m.d.Diag == nil {
+		return
+	}
+	ev, _ := m.d.Diag.Events()
+	m.diagEvents.Set(ev)
+}
+
+// saveDiag saves a copy of the diagnostics where the user chooses, after
+// they saw them (PRD 10.3).
+func (m *Model) saveDiag() {
+	if m.d.Diag == nil || m.d.SaveFile == nil {
+		return
+	}
+	c := m.ctx
+	go func() {
+		path, err := m.d.SaveFile("keepin-diagnostik.txt")
+		if err != nil || path == "" {
+			return
+		}
+		err = m.d.Diag.Export(path)
+		c.Post(func() {
+			if err != nil {
+				m.diagNote.Set("settings.diag.savefailed")
+				return
+			}
+			m.diagNote.Set("settings.diag.saved")
+		})
+	}()
+}
+
+// clearDiag removes the diagnostics.
+func (m *Model) clearDiag() {
+	if m.d.Diag == nil {
+		return
+	}
+	if err := m.d.Diag.Clear(); err != nil {
+		m.diagNote.Set("settings.diag.clearfailed")
+	} else {
+		m.diagNote.Set("")
+	}
+	m.reloadDiag()
+}
+
+// diagLine is one diagnostic as the preview shows it.
+func diagLine(e diag.Event) string {
+	parts := []string{e.At.Local().Format("2006-01-02 15:04"), e.Kind}
+	for _, f := range []string{e.Code, e.Platform, e.Stage, e.Version} {
+		if f != "" {
+			parts = append(parts, f)
+		}
+	}
+	return strings.Join(parts, " · ")
+}
+
+// checkUpdate checks for a newer Keepin now (Periksa sekarang), off the
+// window's thread; with auto, a newer one is downloaded and verified too.
+func (m *Model) checkUpdate(download bool) {
+	if m.d.Updates == nil || !m.d.Updates.On() || m.updBusy.Peek() != "" {
+		return
+	}
+	m.updBusy.Set("settings.update.checking")
+	m.updErr.Set("")
+	c := m.ctx
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		a, err := m.d.Updates.Check(ctx)
+		stage := "check"
+		if err == nil && a != nil && download {
+			stage = "fetch"
+			c.Post(func() { m.updBusy.Set("settings.update.downloading") })
+			dctx, dcancel := context.WithTimeout(context.Background(), 30*time.Minute)
+			_, err = m.d.Updates.Download(dctx, m.updProgress)
+			dcancel()
+		}
+		c.Post(func() { m.updEnded(err, stage) })
+	}()
+}
+
+// downloadUpdate downloads the newer Keepin found, off the window's thread.
+func (m *Model) downloadUpdate() {
+	if m.d.Updates == nil || m.updBusy.Peek() != "" {
+		return
+	}
+	m.updBusy.Set("settings.update.downloading")
+	m.updErr.Set("")
+	c := m.ctx
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+		defer cancel()
+		_, err := m.d.Updates.Download(ctx, m.updProgress)
+		c.Post(func() { m.updEnded(err, "fetch") })
+	}()
+}
+
+// setAutoUpdate saves whether Keepin checks for updates by itself.
+func (m *Model) setAutoUpdate(on bool) {
+	m.autoUpd.Set(on)
+	if m.d.Settings == nil {
+		return
+	}
+	st, err := m.d.Settings.Update(func(s *settings.Settings) { s.AutoUpdate = &on })
+	if err != nil {
+		m.saveErr.Set(m.now("settings.savefailed"))
+		m.autoUpd.Set(st.AutoUpdates())
+		return
+	}
+	m.saveErr.Set("")
+}
+
+// AutoCheck runs the day's update check when it is due and the user
+// lets Keepin check by itself; the host calls it once the window shows,
+// so it never holds up the start (PRD 9.4).
+func (a *App) AutoCheck(due bool) {
+	if a.m.autoUpd.Peek() && due {
+		a.m.checkUpdate(true)
+	}
+}
+
+// updProgress hears a download's bytes, from its goroutine.
+func (m *Model) updProgress(done, total int64) {
+	if total <= 0 {
+		return
+	}
+	share := float64(done) / float64(total)
+	m.ctx.Post(func() { m.updDone.Set(share) })
+}
+
+// updEnded shows where a check or download ended, and keeps a diagnostic
+// of a failure (PRD 10.3).
+func (m *Model) updEnded(err error, stage string) {
+	m.updBusy.Set("")
+	m.updDone.Set(-1)
+	m.upd.Set(m.d.Updates.State())
+	if err == nil {
+		return
+	}
+	m.updErr.Set("settings.update.failed")
+	if m.d.Diag != nil {
+		_ = m.d.Diag.Record(diag.Event{Kind: "update", Code: "update_failed", Platform: "keepin", Stage: stage, Version: m.d.Version})
+	}
 }

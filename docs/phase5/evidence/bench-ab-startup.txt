@@ -1,0 +1,3 @@
+old 68042fa: n=20 median=333 p95=533 max=565 ms
+rc1 298f922: n=20 median=353 p95=515 max=582 ms
+system load before each pair: median=8% max=46%

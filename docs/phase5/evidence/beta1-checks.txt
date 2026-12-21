@@ -1,0 +1,96 @@
+beta.1 code f2e3771: local checks
+
+== go vet ./...
+vet exit 0
+
+== full suite: 28 packages + internal/components (87 tests) in 3 parallel parts
+-- suite-rest.txt
+ok  	keepin.my.id/desktop/cmd/keepin-release	18.535s
+ok  	keepin.my.id/desktop/internal/archtest	14.412s
+ok  	keepin.my.id/desktop/internal/dataclean	24.023s
+ok  	keepin.my.id/desktop/internal/diag	14.607s
+ok  	keepin.my.id/desktop/internal/engine	8.640s
+ok  	keepin.my.id/desktop/internal/fsutil	17.107s
+ok  	keepin.my.id/desktop/internal/history	61.188s
+ok  	keepin.my.id/desktop/internal/hostexec	5.606s
+ok  	keepin.my.id/desktop/internal/hostfs	5.016s
+ok  	keepin.my.id/desktop/internal/i18n	4.838s
+ok  	keepin.my.id/desktop/internal/integration	1.516s
+ok  	keepin.my.id/desktop/internal/jobs	24.714s
+ok  	keepin.my.id/desktop/internal/link	6.872s
+ok  	keepin.my.id/desktop/internal/media/mp3check	6.476s
+ok  	keepin.my.id/desktop/internal/media/mp4check	10.953s
+ok  	keepin.my.id/desktop/internal/media/mp4mux	21.067s
+ok  	keepin.my.id/desktop/internal/media/mp4probe	14.625s
+ok  	keepin.my.id/desktop/internal/media/webm	8.681s
+ok  	keepin.my.id/desktop/internal/owned	25.860s
+ok  	keepin.my.id/desktop/internal/planner	15.794s
+ok  	keepin.my.id/desktop/internal/platform/youtube	25.265s
+ok  	keepin.my.id/desktop/internal/platform/ytdlp	9.125s
+ok  	keepin.my.id/desktop/internal/selfupdate	52.688s
+ok  	keepin.my.id/desktop/internal/settings	17.167s
+ok  	keepin.my.id/desktop/internal/tool	10.400s
+ok  	keepin.my.id/desktop/internal/transfer	13.993s
+ok  	keepin.my.id/desktop/internal/ui	3.776s
+ok  	keepin.my.id/desktop/internal/update	19.282s
+exit 0
+-- suite-comp-a.txt
+ok  	keepin.my.id/desktop/internal/components	88.569s
+exit 0
+-- suite-comp-b.txt
+ok  	keepin.my.id/desktop/internal/components	94.898s
+exit 0
+-- suite-comp-c.txt
+ok  	keepin.my.id/desktop/internal/components	97.627s
+exit 0
+
+== Codex RC.2 and RC.3 regressions, -count=3
+--- PASS: TestReviewRC2Uninstall (0.04s)
+--- PASS: TestReviewRC3OpenReplacement (0.24s)
+--- PASS: TestReviewRC3Lookalikes (0.02s)
+--- PASS: TestReviewRC3LoadLookalikes (0.01s)
+--- PASS: TestReviewRC2Uninstall (0.06s)
+--- PASS: TestReviewRC3OpenReplacement (0.26s)
+--- PASS: TestReviewRC3Lookalikes (0.04s)
+--- PASS: TestReviewRC3LoadLookalikes (0.03s)
+--- PASS: TestReviewRC2Uninstall (0.06s)
+--- PASS: TestReviewRC3OpenReplacement (0.34s)
+--- PASS: TestReviewRC3Lookalikes (0.02s)
+--- PASS: TestReviewRC3LoadLookalikes (0.01s)
+ok  	keepin.my.id/desktop/internal/dataclean	8.958s
+--- PASS: TestReviewRC2Startup (0.06s)
+--- PASS: TestReviewRC2Startup (0.13s)
+--- PASS: TestReviewRC2Startup (0.11s)
+ok  	keepin.my.id/desktop/internal/components	0.586s
+exit 0
+
+== Android ARM64 shared core (the CI step, run locally)
+commit f2e3771
+packages: 29
+build ok
+vet ok
+test binaries: 21/21
+
+== Review round 1, MEDIUM (empty file after a stop before the first byte): test on 80663a4 before its fix
+--- FAIL: TestEarlyEndLeavesNothingBehind (4.88s)
+    --- FAIL: TestEarlyEndLeavesNothingBehind/Batal_before_the_first_byte (1.68s)
+        same_session_test.go:262: Keepin's own partial stayed after Batal
+        same_session_test.go:270: Keepin's own file was set aside into staging\kept: 1797819635002869100-7101d5bf-yt-dlp-1.part
+    --- FAIL: TestEarlyEndLeavesNothingBehind/cut_before_the_first_byte (1.62s)
+        same_session_test.go:270: Keepin's own file was set aside into staging\kept: 1797819638507941200-a6d454cb-yt-dlp-1.part
+FAIL
+FAIL	keepin.my.id/desktop/internal/components	5.254s
+FAIL
+-- after (93f07f6), -count=3 with the related tests
+ok  	keepin.my.id/desktop/internal/components	77.326s
+exit 0
+
+== Review round 2, LOW (extracted file failing before its first byte): test on 93f07f6 before its fix
+--- FAIL: TestExtractionFailingAtOnceLeavesNothing (0.55s)
+    same_session_test.go:305: files left in staging: [%TEMP%\TestExtractionFailingAtOnceLeavesNothing224165345\001\staging\ffmpeg-d6386690da26\files\ffmpeg.exe]
+FAIL
+FAIL	keepin.my.id/desktop/internal/components	0.883s
+FAIL
+-- after (f2e3771), -count=3 with the extraction tests
+ok  	keepin.my.id/desktop/internal/components	7.615s
+exit 0

@@ -69,7 +69,7 @@ jobs:
           core=$(go list ./internal/... | grep -v '/internal/ui$' | grep -v '/internal/archtest$')
           go build $core
           go vet $core
-          for p in engine jobs settings history i18n media/mp4mux media/mp4check media/mp4probe media/mp3check media/webm transfer planner link platform/youtube platform/ytdlp components tool fsutil; do
+          for p in engine jobs settings history i18n media/mp4mux media/mp4check media/mp4probe media/mp3check media/webm transfer planner link platform/youtube platform/ytdlp components tool fsutil update diag owned; do
             go test -c -o "$RUNNER_TEMP/android-$(basename "$p").test" "./internal/$p"
           done
 

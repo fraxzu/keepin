@@ -12,38 +12,71 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"keepin.my.id/desktop/internal/apperr"
 	"keepin.my.id/desktop/internal/components"
+	"keepin.my.id/desktop/internal/dataclean"
+	"keepin.my.id/desktop/internal/diag"
 	"keepin.my.id/desktop/internal/engine"
 	"keepin.my.id/desktop/internal/history"
 	"keepin.my.id/desktop/internal/hostexec"
 	"keepin.my.id/desktop/internal/hostfs"
 	"keepin.my.id/desktop/internal/jobs"
+	"keepin.my.id/desktop/internal/owned"
 	"keepin.my.id/desktop/internal/planner"
 	"keepin.my.id/desktop/internal/platform/ytdlp"
+	"keepin.my.id/desktop/internal/selfupdate"
 	"keepin.my.id/desktop/internal/settings"
 	kui "keepin.my.id/desktop/internal/ui"
+	"keepin.my.id/desktop/internal/update"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
-var version = "0.4.0-phase4-dev"
+var version = "0.5.0-phase5-dev"
+
+// The update channel, set at build time once the owner decided where
+// releases live and which keys sign them (PRD 9.4, 15):
+//
+//	-X main.updateURL=https://…/stable/manifest.json
+//	-X main.updateKeys=<base64 Ed25519 public key>[,…]
+//	-X main.updateThreshold=1
+//
+// Empty, the build checks nothing and fetches nothing for updates.
+var updateURL, updateKeys, updateThreshold string
 
 func main() {
+	// A Keepin that is about to replace this one asks it only to start and
+	// tell its version; nothing is read or written (PRD 9.4).
+	if len(os.Args) == 2 && os.Args[1] == selfupdate.ProbeArg {
+		fmt.Println(version)
+		return
+	}
+	// The uninstaller's clean-up, asked for by the user: only the files
+	// Keepin manages in its data folder go (PRD 9.4, U18).
+	if len(os.Args) == 3 && os.Args[1] == removeDataArg {
+		os.Exit(removeData(os.Args[2]))
+	}
+	// Started by a Keepin that is closing (after an update, or taking one
+	// back): it holds the single-instance lock until it ends.
+	if len(os.Args) == 3 && os.Args[1] == selfupdate.WaitArg {
+		if pid, err := strconv.Atoi(os.Args[2]); err == nil {
+			selfupdate.WaitFor(pid, 15*time.Second)
+		}
+	}
 	// One instance controls the queue of a profile (PRD 10.2): a second
 	// launch brings the first window forward and exits.
 	if !mygo.App.RequestSingleInstanceLock() {
 		return
 	}
-	if err := kui.RegisterFonts(); err != nil {
-		log.Printf("keepin: Figtree not registered (%v); the system font is used", err)
-	}
-
 	store := &settings.Store{Replace: hostfs.Replace}
 	// KEEPIN_DATA_DIR gives a test or benchmark its own profile (PRD 12.2),
 	// so it never reads or writes the user's.
@@ -53,6 +86,30 @@ func main() {
 	}
 	if dataDir != "" {
 		store.Path = filepath.Join(dataDir, "settings.json")
+	}
+
+	// A new version is put in place when Keepin closes and taken back if
+	// it does not start (PRD 9.4). That is settled first: a version taken
+	// back ends here, before it reads anything.
+	var apply *selfupdate.Updater
+	var notice *selfupdate.Notice
+	if dataDir != "" {
+		exe, err := os.Executable()
+		if err == nil {
+			exe, err = filepath.EvalSymlinks(exe)
+		}
+		if err != nil {
+			exe = ""
+		}
+		apply = selfupdate.New(selfupdate.Config{Exe: exe, Dir: filepath.Join(dataDir, "updates"), Running: version,
+			Replace: hostfs.Replace, Probe: selfupdate.RunProbe, Launch: selfupdate.Launch})
+		var exit bool
+		if exit, notice = apply.Begin(); exit {
+			return // the earlier version is starting in this one's place
+		}
+	}
+	if err := kui.RegisterFonts(); err != nil {
+		log.Printf("keepin: Figtree not registered (%v); the system font is used", err)
 	}
 	initial, loadErr := settings.Defaults(), error(nil)
 	if store.Path != "" {
@@ -66,6 +123,14 @@ func main() {
 
 	eng := engine.New(hostfs.Local{})
 	mgr := jobs.New(eng, initial.MaxActive)
+
+	// Local diagnostics: codes, platforms, stages and versions only
+	// (PRD 10.1, 10.3).
+	var diagLog *diag.Log
+	if dataDir != "" {
+		diagLog = &diag.Log{Dir: filepath.Join(dataDir, "logs")}
+		_ = diagLog.Record(diag.Event{Kind: "start", Version: version})
+	}
 
 	// The queue and the history kept between runs (PRD 10.1). A newer
 	// Keepin's file is never written; a damaged one is kept beside the
@@ -93,28 +158,71 @@ func main() {
 
 	// The optional components live in the data folder; nothing of them is
 	// installed or fetched at start (PRD 9.1).
+	// The data folder's one ledger of Keepin's own files, shared by every
+	// writer there: only what it proves is Keepin's is ever removed
+	// (Codex review RC2-01, RC2-02).
+	var ledger *owned.Ledger
+	if dataDir != "" {
+		ledger = owned.Open(dataDir, hostfs.Replace)
+	}
 	var comps *components.Manager
+	// Why yt-dlp cannot be set up, when no component manager can be made:
+	// search and downloads then stay held (PRD 4.3).
+	compsErr := error(apperr.New(apperr.StateWriteFailed, "no data folder"))
+	var compMu sync.Mutex
+	lastComp := map[components.Name]string{}
 	if dataDir != "" {
 		runner := hostexec.Runner{}
 		c, err := components.New(components.Config{Dir: dataDir, Runner: runner,
-			Decisions: decisions{store}, Replace: hostfs.Replace})
+			Decisions: decisions{store}, Replace: hostfs.Replace, Owned: ledger})
 		if err != nil {
 			log.Printf("keepin: components unavailable: %v", err)
+			compsErr = err
+			if apperr.CodeOf(err) == "" || apperr.CodeOf(err) == apperr.Internal {
+				compsErr = apperr.Wrap(apperr.StateWriteFailed, err, "opening the component record")
+			}
 		} else {
+			compsErr = nil
 			comps = c
 			eng.Tools, eng.Runner = comps, runner
-			eng.YtDlp = &ytdlp.Client{Runner: runner, Tools: comps, HTTP: eng.HTTP,
-				CacheDir: filepath.Join(dataDir, "cache")}
+			eng.YtDlp = &ytdlp.Client{Runner: runner, Tools: comps, HTTP: eng.HTTP}
 			mgr.Missing = func(tool string) bool {
-				st := comps.Status(components.Name(tool))
-				return st.Phase != components.Ready || st.RemoveWhenIdle
+				return !comps.Status(components.Name(tool)).Usable()
 			}
+			// yt-dlp is required for every search and download, YouTube's
+			// included (PRD 4.3, owner 2026-12-19): the queue waits for it.
+			mgr.Required = string(components.YtDlp)
 			comps.OnChange(func(st components.Status) {
-				if st.Phase == components.Ready && !st.RemoveWhenIdle {
+				if diagLog != nil {
+					// Each failure once, not at every notice it stays in.
+					seen := ""
+					if st.Err != nil {
+						seen = string(apperr.CodeOf(st.Err)) + "/" + string(st.Phase)
+					}
+					compMu.Lock()
+					fresh := seen != "" && lastComp[st.Name] != seen
+					lastComp[st.Name] = seen
+					compMu.Unlock()
+					if fresh {
+						_ = diagLog.Record(diag.Event{Kind: "component", Code: string(apperr.CodeOf(st.Err)), Platform: string(st.Name), Stage: string(st.Phase), Version: version})
+					}
+				}
+				if st.Usable() {
 					mgr.ToolReady(string(st.Name))
 				}
 			})
+			// yt-dlp's files are checked against their hashes before search
+			// opens, off the window's thread and running no process
+			// (PRD 4.3, U26).
+			comps.Verify(components.YtDlp)
 		}
+	}
+
+	if comps == nil {
+		// Without a component manager yt-dlp cannot be set up: nothing is
+		// looked up or transferred (PRD 4.3).
+		mgr.Required = string(components.YtDlp)
+		mgr.Missing = func(string) bool { return true }
 	}
 
 	// Put back what an earlier run left, before the window shows it: it
@@ -133,13 +241,14 @@ func main() {
 	}
 
 	deps := kui.Deps{
-		Looker:     eng,
-		Components: uiComponents(comps),
-		Jobs:       mgr,
-		Settings:   store,
-		Initial:    initial,
-		LoadErr:    loadErr,
-		DefaultDir: defaultDir,
+		ComponentsErr: compsErr,
+		Looker:        eng,
+		Components:    uiComponents(comps),
+		Jobs:          mgr,
+		Settings:      store,
+		Initial:       initial,
+		LoadErr:       loadErr,
+		DefaultDir:    defaultDir,
 		ChooseFolder: func(current string) (string, error) {
 			paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 				Parent: win, DefaultPath: current, Directory: true,
@@ -155,6 +264,9 @@ func main() {
 		Version:    version,
 		HistoryErr: histErr,
 		QueueErr:   queueErr,
+		SaveFile: func(name string) (string, error) {
+			return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: win, DefaultPath: name})
+		},
 		Exists: func(path string) bool {
 			_, err := os.Stat(path)
 			return err == nil
@@ -162,6 +274,43 @@ func main() {
 	}
 	if hist != nil {
 		deps.History = hist
+	}
+	if diagLog != nil {
+		deps.Diag = diagLog
+	}
+	var updates *update.Checker
+	// restart is Mulai ulang sekarang; shown, that the window came up;
+	// ending, that Windows ends the session (nothing is started then).
+	var restart, shown, ending atomic.Bool
+	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
+		if e.SessionEnding {
+			ending.Store(true)
+		}
+	})
+	if dataDir != "" {
+		keys, kerr := update.ParseKeys(updateKeys, updateThreshold)
+		if kerr != nil && (updateURL != "" || updateKeys != "") {
+			log.Printf("keepin: updates off: %v", kerr) // a doubtful build checks nothing
+		}
+		updDir := filepath.Join(dataDir, "updates")
+		if r := apply.Record(); r.Failed != "" {
+			deps.ApplyFailed = [2]string{r.Failed, r.FailedVersion}
+		}
+		if notice != nil {
+			deps.RolledBack = [2]string{notice.Failed, notice.Back}
+			if diagLog != nil {
+				_ = diagLog.Record(diag.Event{Kind: "update", Code: string(apperr.Internal), Stage: "apply", Version: notice.Failed})
+			}
+		}
+		updates = update.New(update.Config{URL: updateURL, Keys: keys, Channel: "stable", Running: version,
+			Dir: updDir, Replace: hostfs.Replace, Skip: func(a update.Artifact) bool { return apply.Refused(a.SHA256) }, Owned: ledger})
+		deps.Updates = updates
+		if updates.On() && apply.Exe() != "" {
+			deps.Restart = func() {
+				restart.Store(true)
+				win.Close()
+			}
+		}
 	}
 	appearance(initial.Theme) // the first frame already in it
 
@@ -177,14 +326,42 @@ func main() {
 		if icon := appIcon(); icon != nil {
 			_ = win.SetIcon(icon)
 		}
+		// A new version that showed its window, and still answers on its
+		// window's thread 10 s later, came up.
+		shown.Store(true)
+		if apply != nil {
+			time.AfterFunc(10*time.Second, func() { win.Update(apply.MarkHealthy) })
+		}
 		// Closing with jobs running asks first, the safe choice focused
 		// (PRD 4.4).
 		win.OnClose(func(e *mygo.CloseEvent) {
 			if app != nil && app.Running() {
+				// A restart is only for a close with no job running.
+				restart.Store(false)
 				e.PreventDefault()
 				win.Update(app.AskClose)
 			}
 		})
+		// The day's update check, once the window shows: it never holds
+		// up the start (PRD 9.4).
+		// Then hourly while open, each running only when due: at most a
+		// day apart, an hour after a failure (PRD 9.4).
+		if updates != nil && updates.On() {
+			check := func() {
+				due := updates.Due()
+				win.Update(func() {
+					if app != nil {
+						app.AutoCheck(due)
+					}
+				})
+			}
+			check()
+			go func() {
+				for range time.Tick(time.Hour) {
+					check()
+				}
+			}()
+		}
 		mygo.App.OnSecondInstance(func(args []string, workingDir string) {
 			win.Update(func() {
 				win.Show()
@@ -199,7 +376,73 @@ func main() {
 	// change is kept whatever closed the window.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_ = mgr.Shutdown(ctx)
+	// A component download stops as the jobs do, its confirmed bytes kept
+	// to go on at the next start (Codex review B1-01). Both stop at once,
+	// so neither takes the other's time.
+	compsDone := make(chan struct{})
+	go func() {
+		defer close(compsDone)
+		if comps != nil {
+			_ = comps.Shutdown(ctx)
+		}
+	}()
+	stopped := mgr.Shutdown(ctx) == nil
+	<-compsDone
+	if apply == nil {
+		return
+	}
+	if shown.Load() {
+		apply.MarkHealthy() // closed normally, after its window came up
+	}
+	// A verified download is put in place once the queue is done and every
+	// job stopped (PRD 9.4: downloads left keep it for a later close), and
+	// never while Windows ends the session.
+	if ready, a, ok := updates.ReadyToApply(); ok && stopped && !ending.Load() && queueDone(mgr.Snapshot()) {
+		actx, acancel := context.WithTimeout(context.Background(), time.Minute)
+		err := apply.Apply(actx, ready, *a)
+		acancel()
+		if err != nil {
+			log.Printf("keepin: update not applied: %v", err)
+			if diagLog != nil {
+				_ = diagLog.Record(diag.Event{Kind: "update", Code: string(apperr.Internal), Stage: "apply", Version: a.Version})
+			}
+		}
+	}
+	// Mulai ulang sekarang starts Keepin again: the new version, or this
+	// one when the update could not be put in place.
+	if restart.Load() && !ending.Load() {
+		_ = apply.Restart()
+	}
+}
+
+// removeDataArg asks Keepin to remove its managed data and exit.
+const removeDataArg = "-keepin-remove-data"
+
+// removeData removes the files Keepin manages in dir, refusing a path
+// that cannot be a data folder (empty, relative, a drive's root).
+func removeData(dir string) int {
+	clean := filepath.Clean(dir)
+	if dir == "" || !filepath.IsAbs(clean) || filepath.Dir(clean) == clean {
+		fmt.Fprintln(os.Stderr, "keepin: not a data folder:", dir)
+		return 2
+	}
+	rep, err := dataclean.Remove(clean)
+	fmt.Printf("removed %d files, kept %d\n", len(rep.Removed), len(rep.Kept))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "keepin:", err)
+		return 1
+	}
+	return 0
+}
+
+// queueDone reports whether no job is left to finish.
+func queueDone(js []jobs.Job) bool {
+	for _, j := range js {
+		if !j.State.Finished() {
+			return false
+		}
+	}
+	return true
 }
 
 // formatName describes a result for the history, the same in every

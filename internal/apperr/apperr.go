@@ -151,3 +151,9 @@ func ToolOf(err error) string {
 	}
 	return ""
 }
+
+// Known reports whether c is one of Keepin's error codes.
+func Known(c Code) bool {
+	_, ok := messages[c]
+	return ok || c == Canceled || c == Internal
+}
