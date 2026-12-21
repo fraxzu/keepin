@@ -64,7 +64,7 @@ try {
   if ($SignCommand) {
     $target = (Get-Item dist\Keepin.exe).FullName
     $line = $SignCommand.Replace("{file}", $target)
-    "signing: $line"
+    "Signing Keepin.exe"
     & cmd.exe /d /c $line
     if ($LASTEXITCODE -ne 0) { throw "signing failed" }
   }
