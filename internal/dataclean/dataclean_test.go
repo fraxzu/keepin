@@ -35,7 +35,7 @@ func TestRemoveOnlyWhatKeepinManages(t *testing.T) {
 		"settings.json", "history.json", "queue.json",
 		ownTemp("settings.json"), "history.json.damaged", ownTemp("queue.json.damaged"), "updates/" + ownTemp("manifest.json"), "logs/" + ownTemp("keepin.log"),
 		"logs/keepin.log", "logs/keepin.1.log",
-		"updates/update.json", "updates/manifest.json", "updates/apply.json",
+		"updates/update.json", "updates/manifest.json", "updates/manifest-beta.json", "updates/apply.json",
 	}
 	ledgered := []string{
 		"updates/Keepin-0123456789abcdef.exe", "updates/Keepin-0123456789abcdef.exe.part",
