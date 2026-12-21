@@ -12,7 +12,6 @@
 | Keputusan v1.3 | Tampilkan resolusi MP4 yang tersedia untuk video aktif. Ganti label generik “Tertinggi” dengan angka resolusi setelah format diketahui. |
 | Keputusan v1.2 | Pemilik menetapkan Go + MyGo native untuk UI Windows. |
 | Penanggung jawab | Pemilik proyek memutuskan lingkup dan rilis. Claude (Opus) mengerjakan implementasi. Codex meninjau secara independen. |
-| Folder proyek | `C:\Users\Fraxzu\Downloads\keepin-desktop` |
 | Kanal rilis yang direncanakan | `keepin.my.id/desktop` dan GitHub Releases |
 
 **Janji produk** — Tempel satu tautan, lihat apa yang akan disimpan, lalu pilih kualitas. Tempel beberapa tautan sekaligus, dan Keepin langsung mengantrekannya dengan kualitas bawaan. Pengguna tetap bisa memasukkan tautan berikutnya sambil melihat unduhan yang sedang berjalan.
@@ -62,9 +61,9 @@
 
 ### 1.3 Batas dengan Keepin Web
 
-Desktop bisa menyelesaikan alur unduhan tanpa memanggil `/api/info`, `/api/token`, `/api/download`, atau layanan media Keepin. Tidak ada kuota VPS, Turnstile, akun bersama, layanan latar permanen, atau pengiriman riwayat ke Keepin. Internet tetap diperlukan untuk mengakses platform dan mengambil komponen yang belum terpasang.
+Keepin Desktop mengunduh media langsung dari platform sumber tanpa bergantung pada layanan Keepin Web. Riwayat unduhan tetap tersimpan di komputer pengguna. Koneksi internet diperlukan untuk mengakses platform dan mengunduh komponen yang disetujui pengguna.
 
-Backend web `/opt/socmed` dan `backend/app` tetap menjadi tanggung jawab Codex. Sesuai arahan pemilik, konfigurasi produksi web menetapkan `YOUTUBE_PAUSE=false`. Saklar ini ditangani di `config.py` dan `youtube_access.py` serta sudah dicatat di `deploy/CLAUDE_HANDOFF.md`. **Jangan aktifkan kembali circuit breaker YouTube tanpa persetujuan pemilik.** Setiap perubahan backend yang menyentuh cookie, `youtube_access`, atau `notify` wajib dicatat di `deploy/CLAUDE_HANDOFF.md`. Aturan ini khusus operasional web dan tidak menambah ketergantungan pada Desktop.
+Konfigurasi dan operasional Keepin Web berada di luar lingkup proyek Desktop.
 
 ## 2. Pengguna dan ukuran keberhasilan
 
