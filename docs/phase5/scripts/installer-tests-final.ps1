@@ -15,7 +15,7 @@ $appId = "{7BCC1DB0-8317-4DBE-A0E9-C9F8867F100D}_is1"
 $uninstKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$appId"
 $shortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "Keepin.lnk"
 if ((Test-Path $uninstKey) -or (Test-Path $shortcut) -or (Test-Path (Join-Path $env:LOCALAPPDATA "Programs\Keepin"))) { throw "a real Keepin install exists: not touching it" }
-if (Test-Path $Work) { Remove-Item -Recurse -Force $Work }
+if (Test-Path -LiteralPath $Work) { throw "Choose a new, unused work directory" }
 $app = Join-Path $Work "app"; $data = Join-Path $Work "data"; $outside = Join-Path $Work "outside"
 New-Item -ItemType Directory -Force -Path $data, $outside | Out-Null
 $env:KEEPIN_DATA_DIR = $data
@@ -61,9 +61,9 @@ Check ((Probe) -eq $NewVersion) "files in place"
 "--- a build without an update channel applies nothing planted"
 $upd = Join-Path $data "updates"; New-Item -ItemType Directory -Force -Path $upd | Out-Null
 $v2 = Join-Path $Bin "v2\Keepin.exe"; $h2 = (Hash $v2).ToLower(); $ready = "Keepin-" + $h2.Substring(0, 16) + ".exe"
-Copy-Item $v2 (Join-Path $upd $ready); Copy-Item (Join-Path $Bin "manifest.json") (Join-Path $upd "manifest.json")
-$serial = (Get-Content (Join-Path $Bin "manifest.json") -Raw | ConvertFrom-Json).signed.version
-$state = @{ schemaVersion = 1; last = @{ version = $serial }; checkedAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ"); available = @{ version = "0.5.0-rc.2-test"; url = "https://example.invalid/Keepin.exe"; size = (Get-Item $v2).Length; sha256 = $h2 }; ready = $ready } | ConvertTo-Json -Depth 5
+Copy-Item $v2 (Join-Path $upd $ready); Copy-Item (Join-Path $Bin "manifest-beta.json") (Join-Path $upd "manifest-beta.json")
+$serial = (Get-Content (Join-Path $Bin "manifest-beta.json") -Raw | ConvertFrom-Json).signed.version
+$state = @{ schemaVersion = 1; channel = "beta"; floors = @{ beta = @{ version = $serial } }; checkedAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ"); available = @{ version = "0.5.0-rc.2-test"; url = "https://example.invalid/Keepin.exe"; size = (Get-Item $v2).Length; sha256 = $h2 }; ready = $ready } | ConvertTo-Json -Depth 5
 [IO.File]::WriteAllText((Join-Path $upd "update.json"), $state)
 $p = Start-K; Start-Sleep -Seconds 2; Close-K $p
 Check ((Probe) -eq $NewVersion) "still $NewVersion after closing"
@@ -153,7 +153,7 @@ Check (@(Get-ChildItem $app -Force | Where-Object { $_.Name -like "unins*" }).Co
 Check ((Run-Setup $new @()) -eq 0) "reinstall exits 0"
 $p = Start-K; Start-Sleep -Seconds 2; Close-K $p
 Check ((Run-Uninstall @("/KeepinRemoveData=yes")) -eq 0) "uninstall with data removal exits 0"
-foreach ($f in @("settings.json", "components.json", "owned.json", "updates\update.json", "updates\manifest.json", "updates\apply.json")) { Check (-not (Test-Path (Join-Path $data $f))) "removed: $f" }
+foreach ($f in @("settings.json", "components.json", "owned.json", "updates\update.json", "updates\manifest.json", "updates\manifest-beta.json", "updates\apply.json")) { Check (-not (Test-Path (Join-Path $data $f))) "removed: $f" }
 Check-Mine "after an uninstall removing Keepin's data"
 
 "--- interactive uninstall: Yes, then Yes to the data question"
