@@ -1,0 +1,11 @@
+# Signed update manifests
+
+After a release is available, the maintainer publishes a signed
+`stable.json` or `beta.json` here. Stable accepts final versions. Beta
+accepts pre-releases and final versions. Each channel has an independent
+serial number and expiration date.
+
+There is no live manifest in this change. The original 0.5.0-beta.1
+packages have no embedded update keys and require a manual upgrade.
+Use the [release guide](../docs/RELEASING.md) for signing and verification.
+Never commit private keys or test manifests.

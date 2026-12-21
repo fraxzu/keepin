@@ -8,7 +8,7 @@ changes are made.
 ## Requirements
 
 - Windows 10 or 11, x64.
-- [Go 1.27](https://go.dev/dl/) or later. `go.mod` names the exact version.
+- [Go 1.27.4](https://go.dev/dl/) or later. `go.mod` names the exact version.
 - Git.
 
 No C compiler is needed: Keepin builds with `CGO_ENABLED=0`, and MyGo
@@ -64,7 +64,7 @@ go test ./...            # offline: httptest servers and generated media
 go test -short ./...     # skips the 600 MB memory test
 ```
 
-The tests never use the network.
+Default tests use synthetic data and local HTTP servers. Leave the integration environment variable unset for offline testing.
 - **`internal/integration`** tests against the real platforms and
   publishers. They run only when `KEEPIN_INTEGRATION_DIR` names a folder.
 - **The race detector** needs cgo, and so a C compiler:
@@ -95,7 +95,7 @@ captured and nobody's media is shown. The README's images come from
 `TestReadmeShots`:
 
 ```powershell
-$env:KEEPIN_SHOTS = "$env:TEMP\keepin-shots"; mkdir $env:KEEPIN_SHOTS
+$env:KEEPIN_SHOTS = "$env:TEMP\keepin-shots"; New-Item -ItemType Directory -Force $env:KEEPIN_SHOTS
 go test -run TestReadmeShots ./internal/ui
 ```
 
