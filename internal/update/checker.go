@@ -461,6 +461,9 @@ func (c *Checker) downloadTo(ctx context.Context, a Artifact, part string, progr
 			return err
 		}
 	}
+	// Once closed, only the bytes confirmed prove it is Keepin's, in this
+	// run too (Codex review RC4-01).
+	defer c.cfg.Owned.Closed(c.rel(part))
 	f, err := os.OpenFile(part, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o644)
 	if err != nil {
 		return err
@@ -479,6 +482,7 @@ func (c *Checker) downloadTo(ctx context.Context, a Artifact, part string, progr
 	}
 	w := proof.Writer(f)
 	if _, err := io.Copy(w, body); err != nil {
+		_ = w.Confirm() // what came stays proven, so it can go
 		return err
 	}
 	if err := w.Confirm(); err != nil {

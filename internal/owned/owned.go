@@ -8,8 +8,9 @@
 // without a link or junction, and its content proves it: the sealed size
 // and hash; for an open file, the content it replaces, or the hash of the
 // bytes Keepin confirmed writing (Checkpoint). A file's time proves it only
-// while the Keepin that opened it runs: after a stop, a file put at the
-// same path is not Keepin's (Codex review RC3-01). Anything else in the
+// while Keepin is writing it: once the writer closes it (Closed), or after
+// a stop, a file put at the same path is not Keepin's (Codex reviews
+// RC3-01, RC4-01). Anything else in the
 // folder, whatever its name or type, is someone else's and is never
 // removed. A folder goes only once it is empty.
 //
@@ -87,8 +88,9 @@ type Ledger struct {
 	held bool
 	// session are the paths entered since Open.
 	session map[string]bool
-	// opened are the open entries this Keepin opened: only their files'
-	// time proves them, and only while it runs (RC3-01).
+	// opened are the open entries this Keepin is writing: only their
+	// files' time proves them, and only until the writer closes them
+	// (RC3-01, RC4-01).
 	opened map[string]bool
 	now    func() time.Time
 	// aside makes SetAside's choice of a free name and its move one step.
@@ -221,6 +223,20 @@ func (l *Ledger) reserveLocked(rel string, cur Entry) {
 	l.recs[rel] = e
 	l.session[rel] = true
 	l.opened[rel] = true
+}
+
+// Closed records that Keepin closed the file rel it was writing: from now
+// on, in this run too, its time proves nothing and only its content does,
+// as after a stop. A writer confirms what it wrote before it closes
+// (Codex review RC4-01).
+func (l *Ledger) Closed(rel string) {
+	rel, ok := clean(rel)
+	if !ok {
+		return
+	}
+	l.mu.Lock()
+	delete(l.opened, rel)
+	l.mu.Unlock()
 }
 
 // Checkpoint records that the first size bytes Keepin wrote to the open
@@ -476,10 +492,11 @@ func (l *Ledger) Owns(rel string) bool {
 		return err == nil && sum == sha
 	}
 	if e.Open {
-		// Written since this Keepin entered it; still the content it
-		// replaces; or still beginning with the bytes Keepin confirmed.
-		// After a stop the time proves nothing: another file may have
-		// been put there since (RC3-01).
+		// Written since this Keepin entered it, while it still writes it;
+		// still the content it replaces; or still beginning with the
+		// bytes Keepin confirmed. Once the writer closed it, or after a
+		// stop, the time proves nothing: another file may have been put
+		// there since (RC3-01, RC4-01).
 		if opened && !st.ModTime().Before(e.Since) {
 			return true
 		}
@@ -732,6 +749,8 @@ func (l *Ledger) WriteFile(rel string, data []byte, replace func(src, dst string
 			return err
 		}
 	}
+	// Once written, or not, only their content proves them (RC4-01).
+	defer l.Closed(tmp)
 	// The target is entered (open, its old content still proving it)
 	// before it is replaced: a stop in between leaves it proven.
 	if err := l.Reserve(rel); err != nil {
@@ -745,6 +764,7 @@ func (l *Ledger) WriteFile(rel string, data []byte, replace func(src, dst string
 			return err
 		}
 	}
+	defer l.Closed(rel)
 	// Both prove themselves by the content about to be written, should
 	// Keepin stop before the seal (RC3-01).
 	if err := l.Checkpoint(tmp, int64(len(data)), want); err != nil {

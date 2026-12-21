@@ -995,7 +995,10 @@ func (m *Manager) install(ctx context.Context, rel Release, it *item) error {
 			written[p] = sum
 			return m.own.SealAs(m.rel(p), sum, n)
 		}
-		if err := extract(pkg, rel.Files, place, limit, m.reserve, prove, seal); err != nil {
+		reserve := func(p string) (func(), error) {
+			return func() { m.own.Closed(m.rel(p)) }, m.reserve(p)
+		}
+		if err := extract(pkg, rel.Files, place, limit, reserve, prove, seal); err != nil {
 			return err
 		}
 	} else {
@@ -1452,6 +1455,10 @@ func (m *Manager) downloadFrom(ctx context.Context, rel Release, it *item, pt *p
 	if err := m.reserve(m.partPath(rel)); err != nil {
 		return apperr.Wrap(apperr.FolderDenied, err, "staging the download")
 	}
+	// Once this transfer ends, only the bytes it confirmed prove the file
+	// is Keepin's, in this run too: a retry, Batal or Hapus checks them
+	// before it goes on, trims or removes (Codex review RC4-01).
+	defer m.own.Closed(m.rel(m.partPath(rel)))
 	f, err := os.OpenFile(m.partPath(rel), flag, 0o644)
 	if err != nil {
 		return apperr.Wrap(apperr.FolderDenied, err, "creating the download")
@@ -1476,6 +1483,7 @@ func (m *Manager) downloadFrom(ctx context.Context, rel Release, it *item, pt *p
 	}
 	// What was written is confirmed on disk before the record counts it:
 	// the record never runs ahead of the data.
+	confirmed := start
 	confirm := func(done int64) error {
 		if err := f.Sync(); err != nil {
 			return apperr.Wrap(apperr.DiskFull, err, "writing the download")
@@ -1483,6 +1491,7 @@ func (m *Manager) downloadFrom(ctx context.Context, rel Release, it *item, pt *p
 		if err := proof.Confirm(); err != nil {
 			return apperr.Wrap(apperr.StateWriteFailed, err, "recording the download")
 		}
+		confirmed = done
 		pt.Stored = done
 		if err := m.savePartial(rel, pt); err != nil {
 			return apperr.Wrap(apperr.StateWriteFailed, err, "recording the download")
@@ -1491,6 +1500,14 @@ func (m *Manager) downloadFrom(ctx context.Context, rel Release, it *item, pt *p
 	}
 	buf := make([]byte, 256<<10)
 	done, mark := start, start
+	// Whatever ends the transfer (Batal, a refusal, an error), the bytes
+	// written are confirmed before the file closes: from then on only they
+	// prove it is Keepin's, to go on from or to remove (RC4-01).
+	defer func() {
+		if done != confirmed && f.Sync() == nil {
+			_ = proof.Confirm()
+		}
+	}()
 	m.progress(rel.Name, it, done)
 	for {
 		n, rerr := res.Body.Read(buf)
@@ -1501,6 +1518,7 @@ func (m *Manager) downloadFrom(ctx context.Context, rel Release, it *item, pt *p
 				return apperr.New(apperr.ToolIntegrity, "the package is larger than approved")
 			}
 			if _, err := f.Write(buf[:n]); err != nil {
+				confirm(done) // what came before stays for the next try, if it can
 				return apperr.Wrap(apperr.DiskFull, err, "writing the download")
 			}
 			proof.Write(buf[:n])

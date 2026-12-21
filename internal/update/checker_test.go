@@ -507,3 +507,51 @@ func TestHardStopDuringADownloadLeavesItProven(t *testing.T) {
 		t.Error("Keepin's stopped download stayed after the next check")
 	}
 }
+
+// Codex review RC4-01: once a download stopped, in the same run, only the
+// bytes it confirmed prove the part is Keepin's: confirmed even when it
+// stopped before the first early confirm, and a file put in its place is
+// not Keepin's whatever its time.
+func TestStoppedDownloadIsProvenByContentInTheSameRun(t *testing.T) {
+	for _, replaced := range []bool{false, true} {
+		t.Run(fmt.Sprint("replaced ", replaced), func(t *testing.T) {
+			h, s, dir := newHost(t), newSigner(t), t.TempDir()
+			h.publish(t, s, 7, "0.5.0", []byte(strings.Repeat("Keepin 0.5.0 ", 80000)))
+			// The host stalls after 100 KiB, well before the first early
+			// confirm (256 KiB); the download is stopped there.
+			h.stall = 100 << 10
+			c := checker(t, h, s, dir)
+			if _, err := c.Check(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			a := *c.State().Available
+			part := filepath.Join(dir, "Keepin-"+a.SHA256[:16]+".exe.part")
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if err := c.downloadTo(ctx, a, part, func(done, total int64) {
+				if done >= 100<<10 {
+					cancel()
+				}
+			}); err == nil {
+				t.Fatal("the stopped download finished")
+			}
+			if replaced {
+				if err := os.WriteFile(part, []byte("milik pengguna"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rel := filepath.Base(part)
+			if got := c.cfg.Owned.Owns(rel); got == replaced {
+				t.Fatalf("Owns = %v with replaced %v", got, replaced)
+			}
+			c.cfg.Owned.Remove(rel)
+			b, err := os.ReadFile(part)
+			switch {
+			case replaced && (err != nil || string(b) != "milik pengguna"):
+				t.Error("the file put in place of the download was removed or changed")
+			case !replaced && err == nil:
+				t.Error("Keepin's stopped download stayed")
+			}
+		})
+	}
+}

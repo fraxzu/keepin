@@ -230,10 +230,12 @@ func TestPartialThatCannotGoOnStartsOver(t *testing.T) {
 	}
 }
 
-// Bytes changed on disk are found by the whole SHA-256; that partial
-// download is not used again.
-func TestAlteredPartialIsRefusedAndDropped(t *testing.T) {
-	e, r, _, content := cutEnv(t, 50000)
+// A partial download whose bytes changed on disk is not Keepin's any more,
+// in the same run too (Codex review RC4-01): it is neither gone on with
+// nor removed, but kept whole in staging\kept, and the download starts
+// over from nothing.
+func TestAlteredPartialIsKeptAndStartedOver(t *testing.T) {
+	e, r, h, content := cutEnv(t, 50000)
 	m := e.manager(t, r)
 	m.Install(YtDlp)
 	settle(t, m, YtDlp)
@@ -243,12 +245,57 @@ func TestAlteredPartialIsRefusedAndDropped(t *testing.T) {
 	}
 	f.WriteAt([]byte("XXXX"), 10)
 	f.Close()
+	altered, _ := os.ReadFile(m.partPath(r))
+	before := len(h.ranges)
+	m.Install(YtDlp)
+	if s := settle(t, m, YtDlp); s.Phase != Ready {
+		t.Fatalf("new start: %v %v", s, s.Err)
+	}
+	h.mu.Lock()
+	asked := h.ranges[before:]
+	h.mu.Unlock()
+	if len(asked) != 1 || asked[0] != "" {
+		t.Errorf("asked ranges %q, want one download from the start", asked)
+	}
+	if copiesOf(t, filepath.Join(e.dir, "staging", "kept"), altered) != 1 {
+		t.Error("the altered partial was not kept whole in staging\\kept")
+	}
+	if b, _ := os.ReadFile(filepath.Join(e.dir, m.Status(YtDlp).Installed.Dir, r.Exe)); !bytes.Equal(b, content) {
+		t.Error("the installed tool differs from the package")
+	}
+}
+
+// Bytes that differ from the package once gone on with are found by the
+// whole SHA-256; that partial download is not used again.
+func TestAlteredPartialIsRefusedAndDropped(t *testing.T) {
+	e, r, h, content := cutEnv(t, 50000)
+	m := e.manager(t, r)
+	m.Install(YtDlp)
+	settle(t, m, YtDlp)
+	_, pt := readPart(t, m, r)
+	if pt == nil {
+		t.Fatal("no partial")
+	}
+	stored := int(pt.Stored)
+	h.mu.Lock()
+	h.answer = func(w http.ResponseWriter, req *http.Request) bool {
+		// The rest, as asked, but four of its bytes differ.
+		rest := append([]byte(nil), content[stored:]...)
+		copy(rest[10:], "XXXX")
+		w.Header().Set("ETag", `"v1"`)
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", stored, len(content)-1, len(content)))
+		w.Header().Set("Content-Length", fmt.Sprint(len(rest)))
+		w.WriteHeader(http.StatusPartialContent)
+		w.Write(rest)
+		return true
+	}
+	h.mu.Unlock()
 	m.Install(YtDlp)
 	if s := settle(t, m, YtDlp); s.Phase != Absent || apperr.CodeOf(s.Err) != apperr.ToolIntegrity {
-		t.Fatalf("altered partial: %v %v", s, s.Err)
+		t.Fatalf("altered rest: %v %v", s, s.Err)
 	}
-	if _, pt := readPart(t, m, r); pt != nil {
-		t.Fatal("the refused partial stayed")
+	if size, pt := readPart(t, m, r); size >= 0 || pt != nil {
+		t.Fatalf("the refused partial stayed: %d bytes", size)
 	}
 	m.Install(YtDlp)
 	if s := settle(t, m, YtDlp); s.Phase != Ready {
@@ -395,7 +442,7 @@ func TestExtractedFilesAreProvenAtOnce(t *testing.T) {
 			os.WriteFile(archive, zipOf(t, map[string]string{"bin/a.exe": "satu", "bin/b.dll": big}), 0o644)
 			l := owned.Open(dir, nil)
 			place := filepath.Join(dir, "staging", "ffmpeg-ab12", "files")
-			reserve := func(p string) error { r, _ := l.Rel(p); return l.Reserve(r) }
+			reserve := func(p string) (func(), error) { r, _ := l.Rel(p); return func() { l.Closed(r) }, l.Reserve(r) }
 			var prove func(string, *os.File) (*owned.Proof, error)
 			var seal func(string, string, int64) error
 			if tc.prove {

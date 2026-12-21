@@ -105,12 +105,13 @@ func hashFile(p string) (string, int64, error) {
 // nothing else (PRD 9.2.5). An entry whose name escapes the archive, a
 // link, a name listed twice, or a listed file that is missing or not a
 // regular file fails the whole extraction.
-// reserve, when set, enters each file in the ledger before it is created;
-// prove, when set, starts the proof of each file as it is written, so its
+// reserve, when set, enters each file in the ledger before it is created,
+// and gives what ends the trust its time gave it once it is closed
+// (RC4-01); prove, when set, starts the proof of each file as it is written, so its
 // bytes are confirmed as they are synced; seal, when set, records each
 // one's SHA-256 and size once it is whole. A stop during the extraction
 // leaves every byte written so far proven (independent reviews of RC3-01).
-func extract(archive string, files []File, dir string, limit int64, reserve func(path string) error,
+func extract(archive string, files []File, dir string, limit int64, reserve func(path string) (closed func(), err error),
 	prove func(path string, f *os.File) (*owned.Proof, error), seal func(path, sum string, n int64) error) error {
 	zr, err := zip.OpenReader(archive)
 	if err != nil {
@@ -142,12 +143,19 @@ func extract(archive string, files []File, dir string, limit int64, reserve func
 			return apperr.New(apperr.ToolIntegrity, "%s is larger than expected", name)
 		}
 		dst := filepath.Join(dir, filepath.FromSlash(to))
+		closed := func() {}
 		if reserve != nil {
-			if err := reserve(dst); err != nil {
+			c, err := reserve(dst)
+			if c != nil {
+				closed = c
+			}
+			if err != nil {
+				closed()
 				return apperr.Wrap(apperr.FolderDenied, err, "staging %s", to)
 			}
 		}
 		sum, n, err := copyEntry(zf, dst, limit, prove)
+		closed()
 		if err != nil {
 			return err
 		}
@@ -193,12 +201,15 @@ func copyEntry(zf *zip.File, dst string, limit int64, prove func(path string, f 
 	}
 	h := sha256.New()
 	n, err := io.Copy(io.MultiWriter(out, h), io.LimitReader(r, limit+1))
-	if err == nil {
-		if pw != nil {
-			err = pw.Confirm()
-		} else {
-			err = w.Sync()
+	switch {
+	case pw != nil:
+		// Confirmed before it closes, even when the copy failed: from
+		// then on only these bytes prove it (RC4-01).
+		if cerr := pw.Confirm(); err == nil {
+			err = cerr
 		}
+	case err == nil:
+		err = w.Sync()
 	}
 	if cerr := w.Close(); err == nil {
 		err = cerr

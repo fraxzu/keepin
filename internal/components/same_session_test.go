@@ -1,0 +1,211 @@
+package components
+
+import (
+	"archive/zip"
+	"bytes"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"keepin.my.id/desktop/internal/apperr"
+	"keepin.my.id/desktop/internal/owned"
+)
+
+// copiesOf counts the files under dir holding exactly b.
+func copiesOf(t *testing.T, dir string, b []byte) int {
+	t.Helper()
+	n := 0
+	if err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Type().IsRegular() {
+			if got, err := os.ReadFile(p); err == nil && bytes.Equal(got, b) {
+				n++
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// Codex review RC4-01: after a cut, in the same run, Hapus, Nanti and Batal
+// remove Keepin's own partial download and never a file put in its place.
+func TestAfterACutInTheSameRun(t *testing.T) {
+	for _, action := range []string{"Hapus", "Nanti", "Batal"} {
+		for _, replaced := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s replaced=%v", action, replaced), func(t *testing.T) {
+				e, r, h, _ := cutEnv(t, 50000)
+				m := e.manager(t, r)
+				m.Install(YtDlp)
+				if s := settle(t, m, YtDlp); s.Phase != Absent || apperr.CodeOf(s.Err) != apperr.Offline {
+					t.Fatalf("after the cut: %v %v", s, s.Err)
+				}
+				size, pt := readPart(t, m, r)
+				if pt == nil || pt.Stored == 0 {
+					t.Fatalf("no partial: %d %+v", size, pt)
+				}
+				keepin, _ := os.ReadFile(m.partPath(r))
+				other := bytes.Repeat([]byte("milik pengguna "), int(size)/15+1)[:int(size)]
+				if replaced {
+					if err := os.Remove(m.partPath(r)); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(m.partPath(r), other, 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				switch action {
+				case "Hapus":
+					if err := m.Remove(YtDlp); err != nil {
+						t.Fatal(err)
+					}
+				case "Nanti":
+					if err := m.Later(YtDlp); err != nil {
+						t.Fatal(err)
+					}
+				case "Batal":
+					// The retry is held until Batal ends it.
+					asked := make(chan struct{}, 1)
+					h.mu.Lock()
+					h.answer = func(w http.ResponseWriter, req *http.Request) bool {
+						asked <- struct{}{}
+						<-req.Context().Done()
+						return true
+					}
+					h.mu.Unlock()
+					m.Install(YtDlp)
+					<-asked
+					m.Cancel(YtDlp)
+					if s := settle(t, m, YtDlp); s.Phase == Ready {
+						t.Fatalf("after Batal: %v", s)
+					}
+				}
+				if replaced {
+					if copiesOf(t, e.dir, other) == 0 {
+						t.Error("the file put in place of the partial is gone")
+					}
+					return
+				}
+				if _, err := os.Lstat(m.partPath(r)); err == nil {
+					t.Error("Keepin's partial download stayed")
+				}
+				if _, err := os.Lstat(m.partPath(r) + ".json"); err == nil {
+					t.Error("the partial's record stayed")
+				}
+				if n := copiesOf(t, e.dir, keepin); n != 0 {
+					t.Errorf("Keepin's partial was kept %d times instead of removed", n)
+				}
+			})
+		}
+	}
+}
+
+// Resume is kept (RC4-01): two cuts in the same run, then the rest; each
+// retry goes on from the bytes the one before confirmed.
+func TestRetryAfterACutKeepsResuming(t *testing.T) {
+	e, r, h, content := cutEnv(t, 50000)
+	m := e.manager(t, r)
+	for i := 0; i < 2; i++ {
+		// Two cuts in a row, then the rest: each retry goes on from the
+		// bytes the last one confirmed.
+		m.Install(YtDlp)
+		if s := settle(t, m, YtDlp); s.Phase != Absent || apperr.CodeOf(s.Err) != apperr.Offline {
+			t.Fatalf("cut %d: %v %v", i, s, s.Err)
+		}
+		h.mu.Lock()
+		h.cutAt = 0
+		if i == 0 {
+			stored := 0
+			if _, pt := readPart(t, m, r); pt != nil {
+				stored = int(pt.Stored)
+			}
+			h.answer = func(w http.ResponseWriter, req *http.Request) bool {
+				// The second try is cut again, 30 000 bytes on.
+				w.Header().Set("ETag", `"v1"`)
+				w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", stored, len(content)-1, len(content)))
+				w.Header().Set("Content-Length", fmt.Sprint(len(content)-stored))
+				w.WriteHeader(http.StatusPartialContent)
+				w.Write(content[stored : stored+30000])
+				w.(http.Flusher).Flush()
+				conn, _, _ := w.(http.Hijacker).Hijack()
+				conn.Close()
+				return true
+			}
+		}
+		h.mu.Unlock()
+	}
+	_, pt := readPart(t, m, r)
+	if pt == nil || pt.Stored < 50000 {
+		t.Fatalf("the second try did not go on: %+v", pt)
+	}
+	stored := pt.Stored
+	m.Install(YtDlp)
+	if s := settle(t, m, YtDlp); s.Phase != Ready {
+		t.Fatalf("going on: %v %v", s, s.Err)
+	}
+	h.mu.Lock()
+	last := h.ranges[len(h.ranges)-1]
+	h.mu.Unlock()
+	if last != fmt.Sprintf("bytes=%d-", stored) {
+		t.Errorf("asked Range %q, want from %d", last, stored)
+	}
+	if b, _ := os.ReadFile(filepath.Join(e.dir, m.Status(YtDlp).Installed.Dir, r.Exe)); !bytes.Equal(b, content) {
+		t.Error("the installed tool differs from the package")
+	}
+}
+
+// An extraction that fails once a file's bytes are written (here, a wrong
+// CRC) confirms them before it closes the file: in the same run, Keepin's
+// file goes and a file put in its place stays (RC4-01).
+func TestFailedExtractionIsProvenByContent(t *testing.T) {
+	for _, replaced := range []bool{false, true} {
+		t.Run(fmt.Sprint("replaced ", replaced), func(t *testing.T) {
+			dir := t.TempDir()
+			archive := filepath.Join(dir, "pkg.zip")
+			body := []byte(strings.Repeat("deno body ", 3000))
+			var buf bytes.Buffer
+			zw := zip.NewWriter(&buf)
+			w, err := zw.CreateRaw(&zip.FileHeader{Name: "deno.exe", Method: zip.Store, CRC32: 1,
+				CompressedSize64: uint64(len(body)), UncompressedSize64: uint64(len(body))})
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.Write(body)
+			zw.Close()
+			if err := os.WriteFile(archive, buf.Bytes(), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			l := owned.Open(dir, nil)
+			place := filepath.Join(dir, "staging", "deno-ab12", "files")
+			reserve := func(p string) (func(), error) { r, _ := l.Rel(p); return func() { l.Closed(r) }, l.Reserve(r) }
+			prove := func(p string, f *os.File) (*owned.Proof, error) { r, _ := l.Rel(p); return l.Prove(r, f, 0) }
+			if err := extract(archive, []File{{From: "deno.exe", To: "deno.exe"}}, place, 1<<20, reserve, prove, nil); err == nil {
+				t.Fatal("a wrong CRC was extracted")
+			}
+			dst := filepath.Join(place, "deno.exe")
+			if got, _ := os.ReadFile(dst); !bytes.Equal(got, body) {
+				t.Fatalf("the failed file holds %d bytes, not what was written", len(got))
+			}
+			if replaced {
+				if err := os.WriteFile(dst, []byte("milik pengguna"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			l.RemoveTree("staging/deno-ab12")
+			got, err := os.ReadFile(dst)
+			switch {
+			case replaced && string(got) != "milik pengguna":
+				t.Error("the file put in place of Keepin's was removed or changed")
+			case !replaced && err == nil:
+				t.Error("Keepin's failed extraction stayed")
+			}
+		})
+	}
+}
