@@ -263,7 +263,7 @@ func TestReadmeShots(t *testing.T) {
 
 		at := time.Date(2026, 12, 21, 3, 0, 0, 0, time.UTC)
 		versions := []settings.VersionChange{{To: "0.5.0-beta.1", At: at}}
-		up := &fakeUpdates{on: true, offer: &update.Artifact{Version: "0.5.0-beta.2", Size: 20_700_000,
+		up := &fakeUpdates{on: true, channel: update.ChannelBeta, offer: &update.Artifact{Version: "0.5.0-beta.2", Size: 20_700_000,
 			Notes: "https://github.com/fraxzu/keepin/releases/tag/v0.5.0-beta.2"}}
 		beta1, _ := releasenotes.Get("0.5.0-beta.1")
 		for _, lang := range []string{"en", "id"} {
