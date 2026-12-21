@@ -943,7 +943,9 @@ func (m *Manager) checkFiles(inst *Installed, rel Release) error {
 }
 
 // transact runs one install or update. On any failure or cancellation,
-// what it fetched is removed and the installed version, if any, is kept.
+// what it fetched is removed and the installed version, if any, is kept;
+// when Keepin closes (Shutdown), a package download, or a verified
+// package, stays to go on from at the next start.
 func (m *Manager) transact(ctx context.Context, name Name, it *item) {
 	rel := it.rel
 	err := m.install(ctx, rel, it)
@@ -967,7 +969,7 @@ func (m *Manager) transact(ctx context.Context, name Name, it *item) {
 	m.announceRepair()
 }
 
-func (m *Manager) install(ctx context.Context, rel Release, it *item) error {
+func (m *Manager) install(ctx context.Context, rel Release, it *item) (err error) {
 	stage := filepath.Join(m.cfg.Dir, "staging", string(rel.Name)+"-"+randID())
 	if err := os.MkdirAll(stage, 0o755); err != nil {
 		return apperr.Wrap(apperr.FolderDenied, err, "creating the staging folder")
@@ -1015,7 +1017,15 @@ func (m *Manager) install(ctx context.Context, rel Release, it *item) error {
 		}
 		return err
 	}
-	defer m.dropPartial(rel) // used: verified and kept below, or refused
+	// Used: verified and kept below, or refused. A verified package
+	// whose install Keepin's closing stopped stays for the next start,
+	// as a download does (independent review of the B1-01 fix).
+	verified := false
+	defer func() {
+		if !(verified && err != nil && closing(ctx)) {
+			m.dropPartial(rel)
+		}
+	}()
 	got, n, err := hashFile(pkg)
 	if err != nil {
 		return apperr.Wrap(apperr.ToolIntegrity, err, "reading the package")
@@ -1023,6 +1033,7 @@ func (m *Manager) install(ctx context.Context, rel Release, it *item) error {
 	if n != rel.Size || got != rel.SHA256 {
 		return apperr.New(apperr.ToolIntegrity, "the package does not match its checksum (%d bytes, %s)", n, short(got))
 	}
+	verified = true
 	if err := ctx.Err(); err != nil {
 		return err
 	}

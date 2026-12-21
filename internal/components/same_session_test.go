@@ -15,6 +15,7 @@ import (
 
 	"keepin.my.id/desktop/internal/apperr"
 	"keepin.my.id/desktop/internal/owned"
+	"keepin.my.id/desktop/internal/tool"
 )
 
 // copiesOf counts the files under dir holding exactly b.
@@ -348,7 +349,9 @@ func TestCloseKeepsTheDownloadToGoOn(t *testing.T) {
 		t.Error("an install started after Shutdown")
 	}
 	// The next run.
+	h.mu.Lock()
 	before := len(h.ranges)
+	h.mu.Unlock()
 	m2 := e.manager(t, r)
 	m2.Install(YtDlp)
 	if s := settle(t, m2, YtDlp); s.Phase != Ready {
@@ -365,5 +368,52 @@ func TestCloseKeepsTheDownloadToGoOn(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(filepath.Join(e.dir, m2.Status(YtDlp).Installed.Dir, r.Exe)); !bytes.Equal(b, content) {
 		t.Error("the installed tool differs from the package")
+	}
+}
+
+// probeHeld holds the version probe until the install is stopped.
+type probeHeld struct{ started chan struct{} }
+
+func (p *probeHeld) Run(ctx context.Context, c tool.Command) error {
+	close(p.started)
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// Second independent review of the B1-01 fix: closing Keepin while a
+// downloaded, verified package is checked keeps it, as a download is kept:
+// the next run installs it without fetching it again. Batal still removes
+// it (TestCancelInstall).
+func TestCloseWhileCheckingKeepsThePackage(t *testing.T) {
+	e := newEnv(t)
+	archive := zipOf(t, map[string]string{"ff/bin/ffmpeg.exe": "ffmpeg version 9.1 libmp3lame"})
+	r := e.pub.zipRelease(archive, []File{{From: "ff/bin/ffmpeg.exe", To: "ffmpeg.exe"}}, "ffmpeg.exe", "libmp3lame")
+	held := &probeHeld{started: make(chan struct{})}
+	m := e.managerWith(t, held, r)
+	m.Install(FFmpeg)
+	select {
+	case <-held.started:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the probe never ran")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := m.Shutdown(ctx); err != nil {
+		t.Fatalf("shutdown: %v", err)
+	}
+	if _, err := os.Stat(m.partPath(r)); err != nil {
+		t.Fatalf("the verified package is gone: %v", err)
+	}
+	before := e.pub.hit("/z/pkg.zip")
+	m2 := e.manager(t, r)
+	m2.Install(FFmpeg)
+	if s := settle(t, m2, FFmpeg); s.Phase != Ready {
+		t.Fatalf("next run: %v %v", s, s.Err)
+	}
+	if got := e.pub.hit("/z/pkg.zip") - before; got != 0 {
+		t.Errorf("the package was fetched %d more times", got)
+	}
+	if _, err := os.Stat(m2.partPath(r)); err == nil {
+		t.Error("the package stayed after the install")
 	}
 }

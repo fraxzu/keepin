@@ -376,12 +376,18 @@ func main() {
 	// change is kept whatever closed the window.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if comps != nil {
-		// A component download stops as the jobs do, its confirmed bytes
-		// kept to go on at the next start (Codex review B1-01).
-		_ = comps.Shutdown(ctx)
-	}
+	// A component download stops as the jobs do, its confirmed bytes kept
+	// to go on at the next start (Codex review B1-01). Both stop at once,
+	// so neither takes the other's time.
+	compsDone := make(chan struct{})
+	go func() {
+		defer close(compsDone)
+		if comps != nil {
+			_ = comps.Shutdown(ctx)
+		}
+	}()
 	stopped := mgr.Shutdown(ctx) == nil
+	<-compsDone
 	if apply == nil {
 		return
 	}
