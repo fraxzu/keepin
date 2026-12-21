@@ -64,9 +64,10 @@ type Entry struct {
 	PrevSize   int64  `json:"prevSize,omitempty"`
 	PrevSHA256 string `json:"prevSha256,omitempty"`
 	// PartSize and PartSHA256 are what Keepin confirmed writing to an open
-	// file: its first PartSize bytes have this SHA-256. They prove the file
-	// after a stop, so a download goes on, or goes, only when its bytes
-	// are still Keepin's.
+	// file: PartSize bytes with this SHA-256. They prove the file once its
+	// writer closed it, or after a stop, only while the file holds exactly
+	// them: a file longer than that holds bytes nobody confirmed, and a
+	// matching start proves nothing about the rest (Codex review B1-01).
 	PartSize   int64  `json:"partSize,omitempty"`
 	PartSHA256 string `json:"partSha256,omitempty"`
 }
@@ -503,21 +504,21 @@ func (l *Ledger) Owns(rel string) bool {
 	}
 	if e.Open {
 		// Written since this Keepin entered it, while it still writes it;
-		// still the content it replaces; or still beginning with the
-		// bytes Keepin confirmed. Once the writer closed it, or after a
-		// stop, the time proves nothing: another file may have been put
-		// there since (RC3-01, RC4-01).
+		// still the content it replaces; or exactly the bytes Keepin
+		// confirmed, no more. Once the writer closed it, or after a stop,
+		// the time proves nothing: another file may have been put there
+		// since (RC3-01, RC4-01, B1-01).
 		if opened && !st.ModTime().Before(e.Since) {
 			return true
 		}
-		return same(e.PrevSize, e.PrevSHA256) || l.begins(rel, st.Size(), e.PartSize, e.PartSHA256)
+		return same(e.PrevSize, e.PrevSHA256) || (e.PartSize > 0 && same(e.PartSize, e.PartSHA256))
 	}
 	return same(e.Size, e.SHA256)
 }
 
-// readProof reads the file of the open entry e once: whether its content
-// proves it (the content it replaces, or the bytes Keepin confirmed), and
-// its size and SHA-256.
+// readProof reads the file of the open entry e once: whether its whole
+// content proves it (the content it replaces, or exactly the bytes Keepin
+// confirmed), and its size and SHA-256.
 func (l *Ledger) readProof(rel string, e Entry) (proven bool, size int64, sum string) {
 	if l.throughLink(rel) {
 		return false, 0, ""
@@ -532,41 +533,14 @@ func (l *Ledger) readProof(rel string, e Entry) (proven bool, size int64, sum st
 	}
 	defer f.Close()
 	h := sha256.New()
-	part := ""
-	if e.PartSize > 0 && e.PartSHA256 != "" {
-		n, _ := io.CopyN(h, f, e.PartSize)
-		size = n
-		if n == e.PartSize {
-			part = hex.EncodeToString(h.Sum(nil))
-		}
-	}
-	n, err := io.Copy(h, f)
+	size, err = io.Copy(h, f)
 	if err != nil {
 		return false, 0, ""
 	}
-	size += n
 	sum = hex.EncodeToString(h.Sum(nil))
-	proven = (part != "" && part == e.PartSHA256) ||
+	proven = (e.PartSize > 0 && e.PartSHA256 != "" && size == e.PartSize && sum == e.PartSHA256) ||
 		(e.PrevSHA256 != "" && size == e.PrevSize && sum == e.PrevSHA256)
 	return proven, size, sum
-}
-
-// begins reports whether the file rel, of size have, begins with size bytes
-// of the SHA-256 sum: the bytes Keepin confirmed writing to it.
-func (l *Ledger) begins(rel string, have, size int64, sum string) bool {
-	if size <= 0 || sum == "" || have < size {
-		return false
-	}
-	f, err := os.Open(l.abs(rel))
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	h := sha256.New()
-	if n, err := io.Copy(h, io.LimitReader(f, size)); err != nil || n != size {
-		return false
-	}
-	return hex.EncodeToString(h.Sum(nil)) == sum
 }
 
 // Remove deletes rel when it is Keepin's, and forgets it when it is gone.

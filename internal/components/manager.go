@@ -1535,7 +1535,11 @@ func (m *Manager) downloadFrom(ctx context.Context, rel Release, it *item, pt *p
 				return apperr.New(apperr.ToolIntegrity, "the package is larger than approved")
 			}
 			if _, err := f.Write(buf[:n]); err != nil {
-				confirm(done) // what came before stays for the next try, if it can
+				// What came before stays for the next try, if it can: the
+				// file is cut back to it, so it holds only confirmed bytes.
+				if f.Truncate(done) == nil {
+					confirm(done)
+				}
 				return apperr.Wrap(apperr.DiskFull, err, "writing the download")
 			}
 			proof.Write(buf[:n])

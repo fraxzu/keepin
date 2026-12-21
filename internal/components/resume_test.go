@@ -472,10 +472,13 @@ func TestDownloadConfirmsEarly(t *testing.T) {
 	content := []byte("1" + strings.Repeat(" tool body", 60000)) // 600 kB
 	r := e.pub.exeRelease("1", content)
 	h := &rangeHost{etag: `"v1"`}
+	// The host stops at 256 KiB, the first confirm: a file stopped there
+	// holds exactly the bytes confirmed. Bytes after a confirm prove
+	// nothing (Codex review B1-01).
 	h.answer = func(w http.ResponseWriter, req *http.Request) bool {
 		w.Header().Set("ETag", `"v1"`)
 		w.Header().Set("Content-Length", fmt.Sprint(len(content)))
-		w.Write(content[:300<<10])
+		w.Write(content[:256<<10])
 		w.(http.Flusher).Flush()
 		<-req.Context().Done()
 		return true
@@ -487,7 +490,7 @@ func TestDownloadConfirmsEarly(t *testing.T) {
 	// then (reading it while Keepin replaces it would make that fail).
 	part := filepath.Join(e.dir, "staging", "yt-dlp-1.part")
 	for d := time.Now().Add(5 * time.Second); time.Now().Before(d); time.Sleep(50 * time.Millisecond) {
-		if st, err := os.Stat(part); err == nil && st.Size() >= 300<<10 {
+		if st, err := os.Stat(part); err == nil && st.Size() >= 256<<10 {
 			break
 		}
 	}
@@ -496,6 +499,6 @@ func TestDownloadConfirmsEarly(t *testing.T) {
 	m.Cancel(YtDlp)
 	settle(t, m, YtDlp)
 	if !proven {
-		t.Error("300 kB into a download, its bytes are not proven for the next run")
+		t.Error("256 KiB into a download, its bytes are not proven for the next run")
 	}
 }

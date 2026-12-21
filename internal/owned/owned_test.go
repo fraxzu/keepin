@@ -218,7 +218,9 @@ func TestReplacementAfterAStopIsNotKeepins(t *testing.T) {
 		{"other content, longer", "old bytes", "old bytez and more", false},
 		{"shorter than confirmed", "old bytes", "old byt", false},
 		{"what Keepin confirmed", "old bytes", "old bytes", true},
-		{"confirmed, and an unconfirmed tail", "old bytes", "old bytes and the rest", true},
+		// Bytes nobody confirmed after Keepin's: the start proves nothing
+		// about them (Codex review B1-01).
+		{"confirmed, and an unconfirmed tail", "old bytes", "old bytes and the rest", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -296,7 +298,6 @@ func TestProofFollowsTheWrites(t *testing.T) {
 	if err := pr.Confirm(); err != nil {
 		t.Fatal(err)
 	}
-	f.Write([]byte("unconfirmed"))
 	f.Close()
 	l2 := Open(dir, nil)
 	if !l2.Owns(rel) {
@@ -323,9 +324,25 @@ func TestProofFollowsTheWrites(t *testing.T) {
 	}
 	// The proof cannot start from more bytes than the file holds.
 	f, _ = os.Open(p)
-	defer f.Close()
 	if _, err := l2.Prove(rel, f, 1000); err == nil {
 		t.Fatal("a proof started past the end of the file")
+	}
+	f.Close()
+	// Stopped with bytes after the confirmed ones: nothing proves those,
+	// so the file is not Keepin's and stays whole (Codex review B1-01).
+	f, _ = os.OpenFile(p, os.O_RDWR|os.O_APPEND, 0o644)
+	f.Write([]byte(" unconfirmed"))
+	f.Close()
+	l3 := Open(dir, nil)
+	if l3.Owns(rel) {
+		t.Fatal("bytes nobody confirmed are proven by the confirmed start")
+	}
+	if err := l3.Reserve(rel); !errors.Is(err, ErrForeign) {
+		t.Fatalf("reserve: %v, want ErrForeign", err)
+	}
+	l3.RemoveTree("updates")
+	if read(dir, rel) != "first second third unconfirmed" {
+		t.Fatal("the file with unconfirmed bytes was changed or removed")
 	}
 }
 
@@ -488,14 +505,20 @@ func TestWriterConfirmsEarly(t *testing.T) {
 	}
 	w := pr.Writer(f)
 	chunk := make([]byte, 64<<10)
-	for i := 0; i < 5; i++ { // 320 kB, never confirmed by the caller
+	for i := 0; i < 4; i++ { // 256 KiB, never confirmed by the caller
 		if _, err := w.Write(chunk); err != nil {
 			t.Fatal(err)
 		}
 	}
-	f.Close()
 	if !Open(dir, nil).Owns(rel) {
-		t.Fatal("a download stopped after 320 kB is not proven")
+		t.Fatal("a download stopped once 256 KiB were written is not proven: the early confirm did not come")
+	}
+	// One more write, stopped before the next confirm: those bytes are
+	// nobody's proof, so the file is not proven (Codex review B1-01).
+	w.Write(chunk)
+	f.Close()
+	if Open(dir, nil).Owns(rel) {
+		t.Fatal("bytes after the last confirm are proven")
 	}
 
 	// Rename: a move that fails marks nothing; one that succeeds moves

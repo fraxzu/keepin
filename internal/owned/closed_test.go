@@ -20,7 +20,7 @@ func TestClosedEndsTheTimeProof(t *testing.T) {
 		{"other content, same size", "old bytes!", "new bytes!", false},
 		{"other content, longer", "old bytes", "old bytez and more", false},
 		{"what Keepin confirmed", "old bytes", "old bytes", true},
-		{"confirmed, and an unconfirmed tail", "old bytes", "old bytes and the rest", true},
+		{"confirmed, and an unconfirmed tail", "old bytes", "old bytes and the rest", false}, // B1-01
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -67,6 +67,15 @@ func TestClosedEndsTheTimeProof(t *testing.T) {
 			if !l.Owns(rel) {
 				t.Fatal("the file being gone on with is not proven")
 			}
+			// The writer confirms what it wrote before it closes.
+			f, err := os.Open(filepath.Join(dir, filepath.FromSlash(rel)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := l.Prove(rel, f, int64(len(tc.after+" more"))); err != nil {
+				t.Fatal(err)
+			}
+			f.Close()
 			l.Closed(rel)
 			if removed, err := l.Remove(rel); !removed {
 				t.Fatalf("Keepin's own partial stayed: %v", err)
