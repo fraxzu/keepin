@@ -570,7 +570,16 @@ func TestDownloadStoppedBeforeAnyByteLeavesNothing(t *testing.T) {
 	part := filepath.Join(dir, "Keepin-"+a.SHA256[:16]+".exe.part")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	time.AfterFunc(300*time.Millisecond, cancel)
+	go func() {
+		// Stopped once the file exists: the answer's headers came, no byte.
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			if _, err := os.Lstat(part); err == nil {
+				break
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+		cancel()
+	}()
 	if err := c.downloadTo(ctx, a, part, nil); err == nil {
 		t.Fatal("the stopped download finished")
 	}

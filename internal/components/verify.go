@@ -106,12 +106,12 @@ func hashFile(p string) (string, int64, error) {
 // link, a name listed twice, or a listed file that is missing or not a
 // regular file fails the whole extraction.
 // reserve, when set, enters each file in the ledger before it is created,
-// and gives what ends the trust its time gave it once it is closed
-// (RC4-01); prove, when set, starts the proof of each file as it is written, so its
+// and gives what ends the trust its time gave it once it is closed, told
+// whether the write failed (RC4-01); prove, when set, starts the proof of each file as it is written, so its
 // bytes are confirmed as they are synced; seal, when set, records each
 // one's SHA-256 and size once it is whole. A stop during the extraction
 // leaves every byte written so far proven (independent reviews of RC3-01).
-func extract(archive string, files []File, dir string, limit int64, reserve func(path string) (closed func(), err error),
+func extract(archive string, files []File, dir string, limit int64, reserve func(path string) (closed func(failed bool), err error),
 	prove func(path string, f *os.File) (*owned.Proof, error), seal func(path, sum string, n int64) error) error {
 	zr, err := zip.OpenReader(archive)
 	if err != nil {
@@ -143,19 +143,19 @@ func extract(archive string, files []File, dir string, limit int64, reserve func
 			return apperr.New(apperr.ToolIntegrity, "%s is larger than expected", name)
 		}
 		dst := filepath.Join(dir, filepath.FromSlash(to))
-		closed := func() {}
+		closed := func(bool) {}
 		if reserve != nil {
 			c, err := reserve(dst)
 			if c != nil {
 				closed = c
 			}
 			if err != nil {
-				closed()
+				closed(false) // not written: whatever is there stays
 				return apperr.Wrap(apperr.FolderDenied, err, "staging %s", to)
 			}
 		}
 		sum, n, err := copyEntry(zf, dst, limit, prove)
-		closed()
+		closed(err != nil)
 		if err != nil {
 			return err
 		}

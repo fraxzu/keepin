@@ -995,8 +995,16 @@ func (m *Manager) install(ctx context.Context, rel Release, it *item) error {
 			written[p] = sum
 			return m.own.SealAs(m.rel(p), sum, n)
 		}
-		reserve := func(p string) (func(), error) {
-			return func() { m.own.Closed(m.rel(p)) }, m.reserve(p)
+		reserve := func(p string) (func(bool), error) {
+			return func(failed bool) {
+				// A file that failed before its first byte goes while its
+				// time still proves it: nothing else could (independent
+				// review of RC4-01).
+				if st, err := os.Lstat(p); failed && err == nil && st.Mode().IsRegular() && st.Size() == 0 {
+					_, _ = m.own.Remove(m.rel(p))
+				}
+				m.own.Closed(m.rel(p))
+			}, m.reserve(p)
 		}
 		if err := extract(pkg, rel.Files, place, limit, reserve, prove, seal); err != nil {
 			return err

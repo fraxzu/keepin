@@ -442,7 +442,7 @@ func TestExtractedFilesAreProvenAtOnce(t *testing.T) {
 			os.WriteFile(archive, zipOf(t, map[string]string{"bin/a.exe": "satu", "bin/b.dll": big}), 0o644)
 			l := owned.Open(dir, nil)
 			place := filepath.Join(dir, "staging", "ffmpeg-ab12", "files")
-			reserve := func(p string) (func(), error) { r, _ := l.Rel(p); return func() { l.Closed(r) }, l.Reserve(r) }
+			reserve := func(p string) (func(bool), error) { r, _ := l.Rel(p); return func(bool) { l.Closed(r) }, l.Reserve(r) }
 			var prove func(string, *os.File) (*owned.Proof, error)
 			var seal func(string, string, int64) error
 			if tc.prove {

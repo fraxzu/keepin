@@ -185,7 +185,7 @@ func TestFailedExtractionIsProvenByContent(t *testing.T) {
 			}
 			l := owned.Open(dir, nil)
 			place := filepath.Join(dir, "staging", "deno-ab12", "files")
-			reserve := func(p string) (func(), error) { r, _ := l.Rel(p); return func() { l.Closed(r) }, l.Reserve(r) }
+			reserve := func(p string) (func(bool), error) { r, _ := l.Rel(p); return func(bool) { l.Closed(r) }, l.Reserve(r) }
 			prove := func(p string, f *os.File) (*owned.Proof, error) { r, _ := l.Rel(p); return l.Prove(r, f, 0) }
 			if err := extract(archive, []File{{From: "deno.exe", To: "deno.exe"}}, place, 1<<20, reserve, prove, nil); err == nil {
 				t.Fatal("a wrong CRC was extracted")
@@ -270,5 +270,38 @@ func TestEarlyEndLeavesNothingBehind(t *testing.T) {
 				t.Errorf("Keepin's own file was set aside into staging\\kept: %s", k[0].Name())
 			}
 		})
+	}
+}
+
+// Independent review of the RC4-01 fix: an extracted file that fails on
+// its first read is left empty with nothing to prove it; the install's
+// clean-up must still remove it, so no file of Keepin's stays in staging.
+func TestExtractionFailingAtOnceLeavesNothing(t *testing.T) {
+	e := newEnv(t)
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	bad := []byte("not deflate data at all, this is broken")
+	w, err := zw.CreateRaw(&zip.FileHeader{Name: "bin/ffmpeg.exe", Method: zip.Deflate, CRC32: 1,
+		CompressedSize64: uint64(len(bad)), UncompressedSize64: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Write(bad)
+	zw.Close()
+	r := e.pub.zipRelease(buf.Bytes(), []File{{From: "bin/ffmpeg.exe", To: "ffmpeg.exe"}}, "ffmpeg.exe", "ffmpeg version 9.1")
+	m := e.manager(t, r)
+	m.Install(FFmpeg)
+	if s := settle(t, m, FFmpeg); s.Phase == Ready || apperr.CodeOf(s.Err) != apperr.ToolIntegrity {
+		t.Fatalf("broken entry: %v %v", s, s.Err)
+	}
+	var left []string
+	filepath.WalkDir(filepath.Join(e.dir, "staging"), func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			left = append(left, p)
+		}
+		return nil
+	})
+	if len(left) != 0 {
+		t.Errorf("files left in staging: %v", left)
 	}
 }

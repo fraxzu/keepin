@@ -196,11 +196,15 @@ func (l *Ledger) Reserve(rel string) error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	writing := l.opened[rel]
 	l.reserveLocked(rel, cur)
 	if err := l.saveLocked(); err != nil {
 		// Not entered: the caller does not write it, and its time proves
-		// nothing (independent review of RC4-01).
-		delete(l.opened, rel)
+		// nothing; a writer already at it keeps its own (independent
+		// review of RC4-01).
+		if !writing {
+			delete(l.opened, rel)
+		}
 		return err
 	}
 	return nil
