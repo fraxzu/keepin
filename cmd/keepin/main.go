@@ -34,6 +34,7 @@ import (
 	"keepin.my.id/desktop/internal/owned"
 	"keepin.my.id/desktop/internal/planner"
 	"keepin.my.id/desktop/internal/platform/ytdlp"
+	"keepin.my.id/desktop/internal/releasenotes"
 	"keepin.my.id/desktop/internal/selfupdate"
 	"keepin.my.id/desktop/internal/settings"
 	kui "keepin.my.id/desktop/internal/ui"
@@ -115,8 +116,18 @@ func main() {
 		log.Printf("keepin: Figtree not registered (%v); the system font is used", err)
 	}
 	initial, loadErr := settings.Defaults(), error(nil)
+	// What's New: the notes of the versions after the one that ran here
+	// before, shown once; none for a new profile. Recorded once per
+	// version, so a normal start writes nothing.
+	var whatsNew []releasenotes.Release
 	if store.Path != "" {
 		initial, loadErr = store.Load()
+		if loadErr == nil {
+			if prev, fresh, err := store.NoteVersion(version, time.Now()); err == nil && !fresh {
+				whatsNew = releasenotes.Since(prev, version)
+			}
+			initial = store.Current()
+		}
 	}
 	downloads, err := hostfs.DownloadsDir()
 	if err != nil {
@@ -265,6 +276,8 @@ func main() {
 		Writable:   writable,
 		Appearance: appearance,
 		Version:    version,
+		WhatsNew:   whatsNew,
+		OpenURL:    hostfs.OpenURL,
 		HistoryErr: histErr,
 		QueueErr:   queueErr,
 		SaveFile: func(name string) (string, error) {

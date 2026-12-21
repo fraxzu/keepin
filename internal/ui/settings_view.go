@@ -6,6 +6,7 @@ import (
 
 	"keepin.my.id/desktop/internal/i18n"
 	"keepin.my.id/desktop/internal/jobs"
+	"keepin.my.id/desktop/internal/releasenotes"
 	"keepin.my.id/desktop/internal/settings"
 )
 
@@ -176,15 +177,29 @@ func indexOf(list []string, v string) int {
 	return 0
 }
 
-// updatesGroup is Settings > Pembaruan (PRD 5.5, 9.4): whether Keepin
-// checks by itself, Periksa sekarang, and what the last check found. A
-// build without an update channel says so and checks nothing.
+// updatesGroup is Settings > Pembaruan (PRD 5.5, 9.4): the release
+// channel, whether Keepin checks by itself, Periksa sekarang, and what the
+// last check found; then What's New and the update history, which need no
+// channel. A build without an update channel says so and checks nothing.
 func updatesGroup(m *Model) {
 	if m.d.Updates == nil || !m.d.Updates.On() {
 		ui.Text(m.t("settings.update.off")).Style(mutedText)
-		return
+	} else {
+		updateChecks(m)
 	}
+	ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true), s.PaddingTop(4)).Children(func() {
+		if _, ok := releasenotes.Get(m.d.Version); ok {
+			button("secondary", nil, m.t("settings.update.whatsnew"), m.showWhatsNew).Style(smallPill)
+		}
+		button("secondary", iconHistory, m.t("settings.update.history"), func() { m.goTo(scrUpdates) }).Style(smallPill)
+	})
+}
+
+// updateChecks is the part of Settings > Pembaruan of a build with an
+// update channel.
+func updateChecks(m *Model) {
 	m.upd.Set(m.d.Updates.State())
+	channelRow(m)
 	on := ui.NewSignal(m.autoUpd.Peek())
 	ui.Effect(func() { on.Set(m.autoUpd.Get()) })
 	ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center)).Children(func() {
@@ -221,6 +236,17 @@ func updatesGroup(m *Model) {
 			}
 			return i18n.T(l, "settings.update.never")
 		}).Style(metaText, s.Grow(1), s.Basis(0), s.MinWidth(200)).Role(ui.RoleStatus)
+		// What the release offered changes, from its signed notes address.
+		ui.Show(func() bool {
+			st := m.upd.Get()
+			return st.Available != nil && st.Available.Notes != "" && m.d.OpenURL != nil
+		}, func() {
+			button("ghost", nil, m.t("settings.update.notes"), func() {
+				if st := m.upd.Peek(); st.Available != nil {
+					m.openNotes(st.Available.Notes)
+				}
+			}).Style(smallPill)
+		})
 		ui.Show(func() bool { st := m.upd.Get(); return st.Available != nil && st.Ready == "" && m.updBusy.Get() == "" }, func() {
 			button("primary", iconDownload, m.t("settings.update.download"), m.downloadUpdate).Style(smallPill)
 		})

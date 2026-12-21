@@ -84,6 +84,7 @@ func View(d Deps, onReady func(*App), onQuit func()) func() {
 			}},
 			ui.AlertButton{Label: m.now("close.stay"), OnClick: func() { m.askClose.Set(false) }},
 		)
+		whatsNewDialog(m)
 	}
 }
 
@@ -131,7 +132,10 @@ func tabNav(m *Model) {
 }
 
 func navButton(m *Model, it navItem, compact bool) {
-	selected := func() bool { return m.screen.Get() == it.screen }
+	// The update history is part of Settings.
+	selected := func() bool {
+		return m.screen.Get() == it.screen || it.screen == scrSettings && m.screen.Get() == scrUpdates
+	}
 	// Selected is a binding, so the button (and its keyboard focus) stays
 	// as the screen changes; screen readers hear which one is current.
 	b := ui.ButtonBase().OnClick(func() { m.goTo(it.screen) }).
@@ -539,6 +543,7 @@ func mainLayout(m *Model, root ui.Element) {
 			ui.Show(func() bool { return m.screen.Get() == scrQueue }, func() { queueScreen(m) })
 			ui.Show(func() bool { return m.screen.Get() == scrHistory }, func() { historyScreen(m) })
 			ui.Show(func() bool { return m.screen.Get() == scrSettings }, func() { settingsScreen(m) })
+			ui.Show(func() bool { return m.screen.Get() == scrUpdates }, func() { updatesScreen(m) })
 		})
 		// The queue summary stays in view, but on the queue screen,
 		// whose full list takes its place (PRD 5.1).
