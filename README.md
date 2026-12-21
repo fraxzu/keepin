@@ -69,7 +69,7 @@ plays everywhere. No account, no ads, no telemetry.
 - **Optional components only with your consent.** yt-dlp, FFmpeg and Deno
   are downloaded from versions Keepin approves, with their size shown first
   and their official checksums verified before they run.
-- **Updates in development.** Signed release manifests, verified downloads,
+- **Updates in development builds.** Signed release manifests, verified downloads,
   automatic rollback, Stable and Beta channels, and What's New after each
   update.
 - **Built for everyone.** Indonesian and English, light and dark themes,
@@ -97,18 +97,20 @@ plays everywhere. No account, no ads, no telemetry.
 
 ## Download
 
-[GitHub Releases](https://github.com/fraxzu/keepin/releases) is the
-distribution page for Keepin Desktop. The first beta is awaiting migration.
-Until it appears there, the [original beta download](docs/MIGRATION.md#verified-source)
-and its checksums remain available.
+**[Keepin Desktop 0.5.0-beta.1 for Windows x64](https://github.com/fraxzu/keepin/releases/tag/v0.5.0-beta.1)**
+
+Choose the installer for a per-user setup or the portable ZIP to run Keepin
+from a folder. Both packages contain the same app.
 
 | Package | Size | Use it for |
 | --- | ---: | --- |
-| `Keepin-Setup-0.5.0-beta.1.exe` | 8.08 MB | Recommended. Installs for your Windows account; no administrator rights needed. |
-| `Keepin-0.5.0-beta.1-portable.zip` | 8.24 MB | Extract to a folder of its own and run `Keepin.exe`. |
-| `SHA256SUMS` | — | Checksums of both packages. |
+| [`Keepin-Setup-0.5.0-beta.1.exe`](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.1/Keepin-Setup-0.5.0-beta.1.exe) | 8.08 MB | Recommended. Installs for your Windows account without administrator rights. |
+| [`Keepin-0.5.0-beta.1-portable.zip`](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.1/Keepin-0.5.0-beta.1-portable.zip) | 8.24 MB | Extract to a folder of its own and run `Keepin.exe`. |
+| [`SHA256SUMS`](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.1/SHA256SUMS) | — | Checksums of both packages. |
 
-**Requirements:** Windows 10 or 11, 64-bit, and an internet connection.
+[Installation guide](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.1/INSTALL.md) · [Known issues](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.1/KNOWN-ISSUES.md) · [All releases](https://github.com/fraxzu/keepin/releases)
+
+**Requirements** — Windows 10 or 11, 64-bit, and an internet connection.
 At the first start Keepin asks your permission to download yt-dlp
 (23.68 MB), which it needs to look up and download media.
 

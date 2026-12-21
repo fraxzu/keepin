@@ -25,7 +25,7 @@ keeps every version there listed here.
 
 ### Changed
 
-- The project is preparing to host source and future releases together at
+- Source, issues, downloads and release notes now live together at
   [fraxzu/keepin](https://github.com/fraxzu/keepin).
 
 ## [0.5.0-beta.1] - 2026-12-21
@@ -57,5 +57,5 @@ First public beta for Windows 10 and 11 (x64).
 - This build does not check for updates.
 - See the release's `KNOWN-ISSUES.md` for the full list.
 
-[Unreleased]: https://github.com/fraxzu/keepin/compare/afff8e6eff3ef167570761781e3f6055c609e7b0...HEAD
-[0.5.0-beta.1]: docs/MIGRATION.md#verified-source
+[Unreleased]: https://github.com/fraxzu/keepin/compare/v0.5.0-beta.1...HEAD
+[0.5.0-beta.1]: https://github.com/fraxzu/keepin/releases/tag/v0.5.0-beta.1
