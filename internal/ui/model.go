@@ -22,6 +22,7 @@ import (
 	"keepin.my.id/desktop/internal/link"
 	"keepin.my.id/desktop/internal/planner"
 	"keepin.my.id/desktop/internal/platform"
+	"keepin.my.id/desktop/internal/releasenotes"
 	"keepin.my.id/desktop/internal/settings"
 	"keepin.my.id/desktop/internal/update"
 )
@@ -138,6 +139,13 @@ type Deps struct {
 	// ApplyFailed is why the last update could not be put in place
 	// ("write", "start", "other") and its version, to show in Settings.
 	ApplyFailed [2]string
+	// WhatsNew are the notes of the versions since the one that ran
+	// before, newest first, shown once at this start; none after a new
+	// install or the same version.
+	WhatsNew []releasenotes.Release
+	// OpenURL opens an HTTPS address in the browser (release notes); nil
+	// offers no link.
+	OpenURL func(url string) error
 }
 
 // Updates checks for and downloads new versions: update.Checker.
@@ -146,6 +154,9 @@ type Updates interface {
 	State() update.State
 	Check(ctx context.Context) (*update.Artifact, error)
 	Download(ctx context.Context, progress func(done, total int64)) (string, error)
+	// Channel is the release channel followed; SetChannel follows another.
+	Channel() string
+	SetChannel(ch string) error
 }
 
 // Diag is the local diagnostics log: diag.Log.
@@ -162,6 +173,8 @@ const (
 	scrQueue    = "queue"
 	scrHistory  = "history"
 	scrSettings = "settings"
+	// scrUpdates is Settings > Riwayat pembaruan.
+	scrUpdates = "updates"
 )
 
 // Lookup states of the download screen.
@@ -252,11 +265,16 @@ type Model struct {
 	// their preview is open, diagNote the result of the last action.
 	// upd is the update state shown, updBusy a check or download under
 	// way, updErr why the last failed, autoUpd the setting.
-	upd        *ui.Signal[update.State]
-	updDone    *ui.Signal[float64] // share of the download, -1 unknown
-	updBusy    *ui.Signal[string]
-	updErr     *ui.Signal[string]
-	autoUpd    *ui.Signal[bool]
+	upd     *ui.Signal[update.State]
+	updDone *ui.Signal[float64] // share of the download, -1 unknown
+	updBusy *ui.Signal[string]
+	updErr  *ui.Signal[string]
+	autoUpd *ui.Signal[bool]
+	// updChannel is the release channel followed; whatsNew whether What's
+	// New shows, and whatsNewOf the notes it shows.
+	updChannel *ui.Signal[string]
+	whatsNew   *ui.Signal[bool]
+	whatsNewOf []releasenotes.Release
 	diagEvents *ui.Signal[[]diag.Event]
 	diagOpen   *ui.Signal[bool]
 	diagNote   *ui.Signal[string]
@@ -327,6 +345,9 @@ func newModel(d Deps) *Model {
 		updBusy:     ui.NewSignal(""),
 		updErr:      ui.NewSignal(""),
 		autoUpd:     ui.NewSignal(st.AutoUpdates()),
+		updChannel:  ui.NewSignal(""),
+		whatsNew:    ui.NewSignal(len(d.WhatsNew) > 0),
+		whatsNewOf:  d.WhatsNew,
 		diagEvents:  ui.NewSignalFunc([]diag.Event(nil), nil),
 		diagOpen:    ui.NewSignal(false),
 		diagNote:    ui.NewSignal(""),
@@ -336,6 +357,9 @@ func newModel(d Deps) *Model {
 	}
 	if d.LoadErr != nil {
 		m.loadErr.Set(d.LoadErr.Error())
+	}
+	if d.Updates != nil && d.Updates.On() {
+		m.updChannel.Set(d.Updates.Channel())
 	}
 	m.jobs.Set(d.Jobs.Snapshot())
 	m.queueErr.Set(queueErrText(cmp.Or(d.Jobs.SaveErr(), d.QueueErr)))
@@ -1416,6 +1440,46 @@ func (m *Model) downloadUpdate() {
 		_, err := m.d.Updates.Download(ctx, m.updProgress)
 		c.Post(func() { m.updEnded(err, "fetch") })
 	}()
+}
+
+// setChannel follows another release channel: saved in settings.json,
+// then followed, then checked at once, so the choice shows what it gives.
+func (m *Model) setChannel(ch string) {
+	if m.d.Updates == nil || !m.d.Updates.On() || ch == m.updChannel.Peek() || m.updBusy.Peek() != "" {
+		return
+	}
+	if m.d.Settings != nil {
+		if _, err := m.d.Settings.Update(func(s *settings.Settings) { s.UpdateChannel = ch }); err != nil {
+			m.saveErr.Set(m.now("settings.savefailed"))
+			m.updChannel.Set(m.d.Updates.Channel())
+			return
+		}
+	}
+	m.saveErr.Set("")
+	if err := m.d.Updates.SetChannel(ch); err != nil {
+		m.updErr.Set("settings.update.failed")
+	}
+	m.updChannel.Set(m.d.Updates.Channel())
+	m.upd.Set(m.d.Updates.State())
+	m.checkUpdate(false)
+}
+
+// openNotes opens a release's notes in the browser.
+func (m *Model) openNotes(url string) {
+	if m.d.OpenURL == nil || url == "" {
+		return
+	}
+	if err := m.d.OpenURL(url); err != nil {
+		m.updErr.Set("settings.update.notes.failed")
+	}
+}
+
+// showWhatsNew shows the running version's notes again (Apa yang baru).
+func (m *Model) showWhatsNew() {
+	if r, ok := releasenotes.Get(m.d.Version); ok {
+		m.whatsNewOf = []releasenotes.Release{r}
+		m.whatsNew.Set(true)
+	}
 }
 
 // setAutoUpdate saves whether Keepin checks for updates by itself.

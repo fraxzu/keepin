@@ -3,6 +3,7 @@
 package hostfs
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -53,4 +54,12 @@ func Reveal(path string) error {
 		dir = filepath.Dir(path)
 	}
 	return exec.Command("xdg-open", dir).Start()
+}
+
+// OpenURL is Windows-only; elsewhere it opens nothing.
+func OpenURL(u string) error {
+	if err := webAddress(u); err != nil {
+		return err
+	}
+	return errors.New("hostfs: opening a browser is not supported here")
 }

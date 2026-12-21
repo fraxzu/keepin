@@ -34,6 +34,7 @@ import (
 	"keepin.my.id/desktop/internal/owned"
 	"keepin.my.id/desktop/internal/planner"
 	"keepin.my.id/desktop/internal/platform/ytdlp"
+	"keepin.my.id/desktop/internal/releasenotes"
 	"keepin.my.id/desktop/internal/selfupdate"
 	"keepin.my.id/desktop/internal/settings"
 	kui "keepin.my.id/desktop/internal/ui"
@@ -43,14 +44,17 @@ import (
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "0.5.0-phase5-dev"
 
-// The update channel, set at build time once the owner decided where
-// releases live and which keys sign them (PRD 9.4, 15):
+// The update channel, set at build time (PRD 9.4, 15): the keys whose
+// public halves verify the signed manifests, and optionally another
+// address for them ({channel} is replaced by stable or beta):
 //
-//	-X main.updateURL=https://…/stable/manifest.json
 //	-X main.updateKeys=<base64 Ed25519 public key>[,…]
 //	-X main.updateThreshold=1
+//	-X main.updateURL=https://…/{channel}.json
 //
-// Empty, the build checks nothing and fetches nothing for updates.
+// Without keys the build checks nothing and fetches nothing for updates.
+// Without an address it reads the manifests in Keepin's repository
+// (update.Official); their apps are its GitHub Releases' assets.
 var updateURL, updateKeys, updateThreshold string
 
 func main() {
@@ -112,8 +116,18 @@ func main() {
 		log.Printf("keepin: Figtree not registered (%v); the system font is used", err)
 	}
 	initial, loadErr := settings.Defaults(), error(nil)
+	// What's New: the notes of the versions after the one that ran here
+	// before, shown once; none for a new profile. Recorded once per
+	// version, so a normal start writes nothing.
+	var whatsNew []releasenotes.Release
 	if store.Path != "" {
 		initial, loadErr = store.Load()
+		if loadErr == nil {
+			if prev, fresh, err := store.NoteVersion(version, time.Now()); err == nil && !fresh {
+				whatsNew = releasenotes.Since(prev, version)
+			}
+			initial = store.Current()
+		}
 	}
 	downloads, err := hostfs.DownloadsDir()
 	if err != nil {
@@ -262,6 +276,8 @@ func main() {
 		Writable:   writable,
 		Appearance: appearance,
 		Version:    version,
+		WhatsNew:   whatsNew,
+		OpenURL:    hostfs.OpenURL,
 		HistoryErr: histErr,
 		QueueErr:   queueErr,
 		SaveFile: func(name string) (string, error) {
@@ -302,7 +318,11 @@ func main() {
 				_ = diagLog.Record(diag.Event{Kind: "update", Code: string(apperr.Internal), Stage: "apply", Version: notice.Failed})
 			}
 		}
-		updates = update.New(update.Config{URL: updateURL, Keys: keys, Channel: "stable", Running: version,
+		manifests := updateURL
+		if manifests == "" {
+			manifests = update.Official
+		}
+		updates = update.New(update.Config{URL: manifests, Keys: keys, Channel: store.Current().UpdateChannel, Running: version,
 			Dir: updDir, Replace: hostfs.Replace, Skip: func(a update.Artifact) bool { return apply.Refused(a.SHA256) }, Owned: ledger})
 		deps.Updates = updates
 		if updates.On() && apply.Exe() != "" {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -31,11 +32,42 @@ const retryAfter = time.Hour
 // no keys. Nothing is fetched.
 var ErrOff = errors.New("update: no update channel in this build")
 
+// The release channels. Stable offers releases; Beta offers pre-releases
+// as well, and is where a pre-release build starts.
+const (
+	ChannelStable = "stable"
+	ChannelBeta   = "beta"
+)
+
+// ErrNoChannel marks a channel this Keepin does not know.
+var ErrNoChannel = errors.New("update: unknown release channel")
+
+// ValidChannel reports whether ch is a release channel.
+func ValidChannel(ch string) bool { return ch == ChannelStable || ch == ChannelBeta }
+
+// DefaultChannel is the channel a build follows until the user picks one:
+// Beta for a pre-release such as 0.6.0-beta.1, Stable otherwise.
+func DefaultChannel(running string) string {
+	if v, err := parseVersion(running); err == nil && len(v.pre) > 0 {
+		return ChannelBeta
+	}
+	return ChannelStable
+}
+
+// Official is the address of the signed manifests in Keepin's repository,
+// one per channel: {channel} is replaced by its name. The apps they offer
+// are assets of the repository's GitHub Releases.
+const Official = "https://raw.githubusercontent.com/fraxzu/keepin/main/updates/{channel}.json"
+
 // Config is the channel a build checks: its manifest address and keys,
 // set at build time. An empty URL or no keys turns updates off.
 type Config struct {
-	URL     string
-	Keys    Keys
+	// URL is the manifest's address; "{channel}" in it is replaced by the
+	// channel's name.
+	URL  string
+	Keys Keys
+	// Channel is the channel followed at start; empty or unknown, the
+	// running version's DefaultChannel.
 	Channel string
 	Running string
 	// Dir is where the state and downloads are kept (the data folder's
@@ -56,8 +88,14 @@ type Config struct {
 // State is update.json: the last manifest taken, when it was checked, and
 // a verified download waiting to be applied.
 type State struct {
-	SchemaVersion int  `json:"schemaVersion"`
-	Last          Last `json:"last"`
+	SchemaVersion int `json:"schemaVersion"`
+	// Last is the Stable channel's floor: the last manifest version taken.
+	Last Last `json:"last"`
+	// Floors are the other channels' floors, by channel.
+	Floors map[string]Last `json:"floors,omitempty"`
+	// Channel is the channel the check, the offer and the download below
+	// come from; empty is Stable (Keepin 0.5.0-beta.1 and before).
+	Channel string `json:"channel,omitempty"`
 	// CheckedAt is the last check that succeeded; FailedAt and Failure the
 	// last that did not, when it came after ("offline", "refused").
 	CheckedAt time.Time `json:"checkedAt,omitempty"`
@@ -76,6 +114,8 @@ type Checker struct {
 	file fsutil.StateFile
 	mu   sync.Mutex
 	st   State
+	// channel is the channel followed now.
+	channel string
 	// busy keeps one check or download at a time.
 	busy sync.Mutex
 }
@@ -100,11 +140,23 @@ func New(cfg Config) *Checker {
 	if cfg.Owned == nil && cfg.Dir != "" {
 		cfg.Owned = owned.Open(cfg.Dir, cfg.Replace)
 	}
-	c := &Checker{cfg: cfg, file: fsutil.StateFile{Path: filepath.Join(cfg.Dir, "update.json"), Schema: 1, Replace: cfg.Replace}}
+	c := &Checker{cfg: cfg, file: fsutil.StateFile{Path: filepath.Join(cfg.Dir, "update.json"), Schema: 1, Replace: cfg.Replace},
+		channel: cfg.Channel}
+	if !ValidChannel(c.channel) {
+		c.channel = DefaultChannel(cfg.Running)
+	}
 	if cfg.Dir != "" {
 		var st State
 		if c.file.Load(&st) == nil {
 			c.st = st
+		}
+		// What another channel checked, offered or downloaded is not this
+		// one's (its floor stays).
+		switched := stateChannel(c.st) != c.channel
+		if switched {
+			c.st.CheckedAt, c.st.FailedAt, c.st.Failure = time.Time{}, time.Time{}, ""
+			c.st.Available, c.st.Ready = nil, ""
+			c.st.Channel = c.channel
 		}
 		// What was read from disk is checked again: a download offered
 		// must still be well formed.
@@ -120,17 +172,101 @@ func New(cfg Config) *Checker {
 		}
 		// The last valid manifest kept stays the floor of what is taken,
 		// should update.json be lost or damaged (PRD 9.4).
-		if v := c.keptVersion(); v > c.st.Last.Version {
-			c.st.Last.Version = v
+		for _, ch := range []string{ChannelStable, ChannelBeta} {
+			if v := c.keptVersion(ch); v > floorOf(c.st, ch).Version {
+				c.st = withFloor(c.st, ch, Last{Version: v})
+			}
+		}
+		// Only expose signed offers and notes to the UI. A stale copy
+		// needs a fresh check even if the previous one was recent.
+		if a := c.st.Available; a != nil && c.On() {
+			if err := c.verifyOffer(c.st); err != nil {
+				c.st.Available, c.st.Ready = nil, ""
+				c.st.CheckedAt = time.Time{}
+			} else if c.st.Ready != "" {
+				name := downloadName(*a)
+				if fi, err := os.Lstat(filepath.Join(cfg.Dir, name)); c.st.Ready != name || err != nil || !fi.Mode().IsRegular() || fi.Size() != a.Size {
+					c.st.Ready = ""
+				}
+			}
+		}
+		if switched {
+			c.removeStaleLocked()
 		}
 	}
 	return c
 }
 
+// stateChannel is the channel st belongs to.
+func stateChannel(st State) string {
+	if st.Channel == "" {
+		return ChannelStable
+	}
+	return st.Channel
+}
+
+// floorOf is ch's floor in st.
+func floorOf(st State, ch string) Last {
+	if ch == ChannelStable {
+		return st.Last
+	}
+	return st.Floors[ch]
+}
+
+// withFloor returns st with ch's floor set to l.
+func withFloor(st State, ch string, l Last) State {
+	if ch == ChannelStable {
+		st.Last = l
+		return st
+	}
+	floors := make(map[string]Last, len(st.Floors)+1)
+	for k, v := range st.Floors {
+		floors[k] = v
+	}
+	floors[ch] = l
+	st.Floors = floors
+	return st
+}
+
+// Channel is the channel followed now.
+func (c *Checker) Channel() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.channel
+}
+
+// SetChannel follows ch from now on. What the other channel offered or
+// downloaded is dropped, never applied; ch is checked as never before.
+func (c *Checker) SetChannel(ch string) error {
+	if !ValidChannel(ch) {
+		return fmt.Errorf("%w: %q", ErrNoChannel, ch)
+	}
+	c.busy.Lock() // after a check or download under way
+	defer c.busy.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if ch == c.channel {
+		return nil
+	}
+	c.channel = ch
+	next := c.st
+	next.SchemaVersion = 1
+	next.Channel = ch
+	next.CheckedAt, next.FailedAt, next.Failure = time.Time{}, time.Time{}, ""
+	next.Available, next.Ready = nil, ""
+	err := c.saveLocked(next)
+	c.st = next // followed even if not saved: it is the user's choice
+	c.removeStaleLocked()
+	return err
+}
+
+// url is the manifest's address for ch.
+func (c *Checker) url(ch string) string { return strings.ReplaceAll(c.cfg.URL, "{channel}", ch) }
+
 // On reports whether this build has an update channel: an HTTPS address
 // and keys.
 func (c *Checker) On() bool {
-	u, err := url.Parse(c.cfg.URL)
+	u, err := url.Parse(c.url(ChannelStable))
 	return err == nil && u.Scheme == "https" && u.Host != "" &&
 		len(c.cfg.Keys.Public) > 0 && c.cfg.Keys.Threshold > 0 && c.cfg.Dir != ""
 }
@@ -141,6 +277,7 @@ func (c *Checker) State() State {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	st := c.st
+	st.Floors = maps.Clone(st.Floors)
 	if st.Available != nil {
 		a := *st.Available
 		st.Available = &a
@@ -171,20 +308,39 @@ func (c *Checker) ReadyToApply() (string, *Artifact, bool) {
 	if !c.On() {
 		return "", nil, false
 	}
+	// Closing must not wait for an in-flight network transfer.
+	if !c.busy.TryLock() {
+		return "", nil, false
+	}
+	defer c.busy.Unlock()
 	st := c.State()
-	if st.Available == nil || st.Ready == "" {
+	if st.Available == nil || st.Ready != downloadName(*st.Available) || c.verifyOffer(st) != nil {
 		return "", nil, false
 	}
-	raw, err := os.ReadFile(c.manifestCopy())
+	return filepath.Join(c.cfg.Dir, st.Ready), st.Available, true
+}
+
+func downloadName(a Artifact) string { return "Keepin-" + a.SHA256[:16] + ".exe" }
+
+// verifyOffer binds cached metadata to the selected channel and its
+// latest accepted serial. Call during construction or while holding busy.
+func (c *Checker) verifyOffer(st State) error {
+	ch := c.channel
+	if stateChannel(st) != ch {
+		return ErrChannel
+	}
+	raw, err := os.ReadFile(c.manifestCopy(ch))
 	if err != nil {
-		return "", nil, false
+		return err
 	}
-	m, newer, err := Verify(raw, Check{Keys: c.cfg.Keys, Channel: c.cfg.Channel, Running: c.cfg.Running, Now: c.cfg.Now()})
-	if err != nil || !newer || m.App != *st.Available {
-		return "", nil, false
+	m, newer, err := Verify(raw, Check{Keys: c.cfg.Keys, Channel: ch, Running: c.cfg.Running, Now: c.cfg.Now(), Last: floorOf(st, ch)})
+	if err != nil {
+		return err
 	}
-	a := m.App
-	return filepath.Join(c.cfg.Dir, st.Ready), &a, true
+	if !newer || st.Available == nil || m.App != *st.Available {
+		return ErrArtifact
+	}
+	return nil
 }
 
 // Due reports whether a check is due: none yet, the last a day ago, and
@@ -199,13 +355,19 @@ func (c *Checker) Due() bool {
 	return c.st.CheckedAt.IsZero() || now.Sub(c.st.CheckedAt) >= Every
 }
 
-// manifestCopy is the last valid manifest kept, in Dir.
-func (c *Checker) manifestCopy() string { return filepath.Join(c.cfg.Dir, "manifest.json") }
+// manifestCopy is ch's last valid manifest kept, in Dir: manifest.json
+// for Stable, as Keepin 0.5.0-beta.1 kept it, and manifest-<ch>.json.
+func (c *Checker) manifestCopy(ch string) string {
+	if ch == ChannelStable {
+		return filepath.Join(c.cfg.Dir, "manifest.json")
+	}
+	return filepath.Join(c.cfg.Dir, "manifest-"+ch+".json")
+}
 
-// keptVersion is the version of the manifest copy, if its signatures
-// still hold; its expiry does not matter for a floor.
-func (c *Checker) keptVersion() int64 {
-	raw, err := os.ReadFile(c.manifestCopy())
+// keptVersion is the version of ch's manifest copy, if its signatures
+// still hold and it is ch's; its expiry does not matter for a floor.
+func (c *Checker) keptVersion(ch string) int64 {
+	raw, err := os.ReadFile(c.manifestCopy(ch))
 	if err != nil {
 		return 0
 	}
@@ -214,7 +376,7 @@ func (c *Checker) keptVersion() int64 {
 		return 0
 	}
 	var m Manifest
-	if strictUnmarshal(env.Signed, &m) != nil {
+	if strictUnmarshal(env.Signed, &m) != nil || m.Channel != ch {
 		return 0
 	}
 	return m.Version
@@ -229,19 +391,26 @@ func (c *Checker) Check(ctx context.Context) (*Artifact, error) {
 	}
 	c.busy.Lock()
 	defer c.busy.Unlock()
-	raw, err := c.fetch(ctx)
 	c.mu.Lock()
-	last := c.st.Last
+	ch := c.channel
+	last := floorOf(c.st, ch)
 	c.mu.Unlock()
+	raw, err := c.fetch(ctx, ch)
 	var m *Manifest
 	var newer bool
 	if err == nil {
-		m, newer, err = Verify(raw, Check{Keys: c.cfg.Keys, Channel: c.cfg.Channel, Running: c.cfg.Running, Last: last, Now: c.cfg.Now()})
+		m, newer, err = Verify(raw, Check{Keys: c.cfg.Keys, Channel: ch, Running: c.cfg.Running, Last: last, Now: c.cfg.Now()})
+	}
+	// A pre-release running ahead of its channel, as after moving from
+	// Beta to Stable: the signed manifest says nothing newer is there.
+	if errors.Is(err, ErrDowngrade) && m != nil && DefaultChannel(c.cfg.Running) == ChannelBeta {
+		err, newer = nil, false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	next := c.st
 	next.SchemaVersion = 1
+	next.Channel = ch
 	if err != nil {
 		// Not taken: never "up to date" for it. A manifest that offers an
 		// older app also withdraws any offer kept.
@@ -258,7 +427,7 @@ func (c *Checker) Check(ctx context.Context) (*Artifact, error) {
 		return nil, err
 	}
 	next.CheckedAt, next.FailedAt, next.Failure = c.cfg.Now().UTC(), time.Time{}, ""
-	next.Last = Last{Version: m.Version}
+	next = withFloor(next, ch, Last{Version: m.Version})
 	c.adoptReadyLocked(next) // before it may stop being the one ready
 	if newer && c.offered(m.App) {
 		if next.Available == nil || *next.Available != m.App {
@@ -269,13 +438,21 @@ func (c *Checker) Check(ctx context.Context) (*Artifact, error) {
 	} else {
 		next.Available, next.Ready = nil, ""
 	}
-	if err := c.saveLocked(next); err != nil {
+	// Keep the signed proof before advertising the offer. If saving
+	// update.json fails, the copy still protects the floor on restart.
+	if err := fsutil.WriteAtomic(c.manifestCopy(ch), raw, c.cfg.Replace); err != nil {
 		return nil, err
 	}
-	// The last valid manifest, kept for the floor it sets.
-	_ = fsutil.WriteAtomic(c.manifestCopy(), raw, c.cfg.Replace)
+	if err := c.saveLocked(next); err != nil {
+		c.st = next
+		return nil, err
+	}
 	c.removeStaleLocked()
-	return next.Available, nil
+	if next.Available == nil {
+		return nil, nil
+	}
+	offer := *next.Available
+	return &offer, nil
 }
 
 // removeStaleLocked removes downloads other than the one ready: only the
@@ -316,8 +493,8 @@ func (c *Checker) rel(abs string) string {
 	return r
 }
 
-func (c *Checker) fetch(ctx context.Context) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.cfg.URL, nil)
+func (c *Checker) fetch(ctx context.Context, ch string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.url(ch), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -373,7 +550,10 @@ func (c *Checker) Download(ctx context.Context, progress func(done, total int64)
 	if err := a.valid(); err != nil {
 		return "", err
 	}
-	name := "Keepin-" + a.SHA256[:16] + ".exe"
+	if err := c.verifyOffer(st); err != nil {
+		return "", err
+	}
+	name := downloadName(a)
 	final := filepath.Join(c.cfg.Dir, name)
 	if st.Ready == name {
 		if f, err := os.Open(final); err == nil {

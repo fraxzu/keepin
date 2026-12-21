@@ -1,0 +1,24 @@
+[
+  {
+    "version": "0.5.0-beta.1",
+    "date": "2026-12-21",
+    "notes": {
+      "en": [
+        "First public beta of Keepin Desktop for Windows.",
+        "Download from YouTube, TikTok, Instagram, Facebook and X, choosing from the qualities each video really offers.",
+        "Paste several links, one per line, to queue them; pause, resume, cancel and retry, up to four at once.",
+        "Save audio as M4A or WebM/Opus, or as MP3 with the optional FFmpeg.",
+        "History of finished downloads, with search and a platform filter.",
+        "yt-dlp, FFmpeg and Deno are installed only with your consent, and verified before they run."
+      ],
+      "id": [
+        "Beta publik pertama Keepin Desktop untuk Windows.",
+        "Unduh dari YouTube, TikTok, Instagram, Facebook dan X, dengan pilihan kualitas yang benar-benar tersedia.",
+        "Tempel beberapa tautan, satu per baris, untuk mengantrekannya; jeda, lanjutkan, batalkan dan coba lagi, hingga empat sekaligus.",
+        "Simpan audio sebagai M4A atau WebM/Opus, atau MP3 dengan FFmpeg opsional.",
+        "Riwayat unduhan selesai, dengan pencarian dan filter platform.",
+        "yt-dlp, FFmpeg dan Deno hanya dipasang dengan izin Anda, dan diverifikasi sebelum dijalankan."
+      ]
+    }
+  }
+]

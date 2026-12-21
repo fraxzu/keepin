@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"keepin.my.id/desktop/internal/apperr"
 )
@@ -246,5 +247,73 @@ func TestNewerFileKeyedInAnotherCaseIsNeverOverwritten(t *testing.T) {
 				t.Error("newer file overwritten")
 			}
 		})
+	}
+}
+
+// The update channel is stable, beta or the running version's own.
+func TestUpdateChannelNormalized(t *testing.T) {
+	for in, want := range map[string]string{"stable": "stable", "beta": "beta", "": "", "nightly": "", "Beta": ""} {
+		if got := (Settings{UpdateChannel: in}).Normalize().UpdateChannel; got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
+
+// The start of each version is recorded once: the version before, and
+// whether the profile is new.
+func TestNoteVersion(t *testing.T) {
+	at := time.Date(2027, 1, 10, 9, 0, 0, 0, time.UTC)
+	dir := t.TempDir()
+	st := &Store{Path: filepath.Join(dir, "settings.json")}
+	if _, err := st.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if prev, fresh, err := st.NoteVersion("0.5.0-beta.2", at); err != nil || prev != "" || !fresh {
+		t.Fatalf("first start: %q %v %v", prev, fresh, err)
+	}
+	// The same version again records nothing.
+	if prev, _, _ := st.NoteVersion("0.5.0-beta.2", at); prev != "0.5.0-beta.2" || len(st.Current().Versions) != 1 {
+		t.Fatalf("same version: %q %+v", prev, st.Current().Versions)
+	}
+	st2 := &Store{Path: st.Path}
+	if _, err := st2.Load(); err != nil {
+		t.Fatal(err)
+	}
+	prev, fresh, err := st2.NoteVersion("0.6.0", at.Add(time.Hour))
+	if err != nil || prev != "0.5.0-beta.2" || fresh {
+		t.Fatalf("update: %q %v %v", prev, fresh, err)
+	}
+	vs := st2.Current().Versions
+	if len(vs) != 2 || vs[0] != (VersionChange{To: "0.5.0-beta.2", At: at}) || vs[1].From != "0.5.0-beta.2" || vs[1].To != "0.6.0" {
+		t.Fatalf("log: %+v", vs)
+	}
+	// A profile of Keepin 0.5.0-beta.1: settings, no record.
+	old := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(old, []byte(`{"schemaVersion":1,"language":"en","theme":"system","quality":"auto","maxActive":2}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st3 := &Store{Path: old}
+	if _, err := st3.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if prev, fresh, _ := st3.NoteVersion("0.5.0-beta.2", at); prev != "" || fresh {
+		t.Errorf("profile of 0.5.0-beta.1: %q fresh=%v", prev, fresh)
+	}
+	if st3.Current().Language != "en" {
+		t.Error("recording a version changed another setting")
+	}
+}
+
+// The log keeps the last MaxVersions changes and drops entries without a
+// version.
+func TestVersionLogBounded(t *testing.T) {
+	var s Settings
+	for i := 0; i < MaxVersions+5; i++ {
+		s.Versions = append(s.Versions, VersionChange{To: fmt.Sprintf("0.%d.0", i)})
+	}
+	s.Versions = append(s.Versions, VersionChange{From: "x"})
+	n := s.Normalize()
+	if len(n.Versions) != MaxVersions || n.Versions[0].To != "0.5.0" || n.Versions[MaxVersions-1].To != fmt.Sprintf("0.%d.0", MaxVersions+4) {
+		t.Errorf("kept %d: first %+v", len(n.Versions), n.Versions[0])
 	}
 }

@@ -59,7 +59,7 @@ type Signature struct {
 // Manifest is the signed content.
 type Manifest struct {
 	SchemaVersion int `json:"schemaVersion"`
-	// Channel is the release channel, "stable".
+	// Channel is the release channel: "stable" or "beta".
 	Channel string `json:"channel"`
 	// Version counts manifests up: a lower one than the last taken is a
 	// rollback or a replay, and is refused.
@@ -111,7 +111,10 @@ type Check struct {
 }
 
 // Verify takes a served manifest. It returns it with whether its app is
-// newer than the running one, or the reason it is refused.
+// newer than the running one, or the reason it is refused. A manifest
+// refused only because it offers an older app is returned with
+// ErrDowngrade: it is signed and current, and says this channel has
+// nothing newer.
 func Verify(raw []byte, c Check) (*Manifest, bool, error) {
 	var env Envelope
 	if err := strictUnmarshal(raw, &env); err != nil || len(env.Signed) == 0 {
@@ -130,7 +133,7 @@ func Verify(raw []byte, c Check) (*Manifest, bool, error) {
 		return nil, false, fmt.Errorf("%w: schema %d", ErrNewer, m.SchemaVersion)
 	case m.SchemaVersion < 1 || m.Version < 1 || m.Expires.IsZero():
 		return nil, false, fmt.Errorf("%w: schema, version or expiry missing", ErrFormat)
-	case m.Channel != c.Channel:
+	case !ValidChannel(m.Channel) || m.Channel != c.Channel:
 		return nil, false, fmt.Errorf("%w: %q", ErrChannel, m.Channel)
 	case !c.Now.Before(m.Expires):
 		return nil, false, fmt.Errorf("%w: on %s", ErrExpired, m.Expires.UTC().Format(time.RFC3339))
@@ -145,7 +148,10 @@ func Verify(raw []byte, c Check) (*Manifest, bool, error) {
 		return nil, false, fmt.Errorf("%w: %v", ErrFormat, err)
 	}
 	if cmp < 0 {
-		return nil, false, fmt.Errorf("%w: %s while %s runs", ErrDowngrade, m.App.Version, c.Running)
+		return &m, false, fmt.Errorf("%w: %s while %s runs", ErrDowngrade, m.App.Version, c.Running)
+	}
+	if m.Channel == ChannelStable && DefaultChannel(m.App.Version) == ChannelBeta {
+		return nil, false, fmt.Errorf("%w: pre-release on Stable", ErrChannel)
 	}
 	return &m, cmp > 0, nil
 }
@@ -180,7 +186,7 @@ func (a Artifact) valid() error {
 	case err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil:
 		return fmt.Errorf("%w: %q", ErrUnsafeAddr, a.URL)
 	case a.Notes != "":
-		if n, err := url.Parse(a.Notes); err != nil || n.Scheme != "https" || n.Host == "" {
+		if n, err := url.Parse(a.Notes); err != nil || n.Scheme != "https" || n.Host == "" || n.User != nil {
 			return fmt.Errorf("%w: notes", ErrUnsafeAddr)
 		}
 	}

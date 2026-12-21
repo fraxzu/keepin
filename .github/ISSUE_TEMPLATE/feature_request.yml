@@ -1,0 +1,25 @@
+name: Feature request
+description: Suggest an improvement to Keepin Desktop.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Keepin stays local-first: no accounts, ads, telemetry or background services, and it does not work around a platform's restrictions or sign-ins.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do, and what gets in the way?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you propose
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered

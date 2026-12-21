@@ -4,13 +4,16 @@
 # Prints each size and SHA-256 with the commit they were built from.
 #
 # Usage: powershell -File scripts\build.ps1 [-Version 0.5.0-phase5]
-#          [-UpdateURL https://.../manifest.json -UpdateKeys <base64>[,...] [-UpdateThreshold 1]]
+#          [-UpdateKeys <base64>[,...] [-UpdateThreshold 1] [-UpdateURL https://.../{channel}.json]]
 #          [-SignCommand 'signtool sign ... "{file}"']
 #
-# Update channel (PRD 9.4): without -UpdateURL and -UpdateKeys the build
-# checks nothing and fetches nothing. They default to the environment
-# variables KEEPIN_UPDATE_URL, KEEPIN_UPDATE_KEYS and KEEPIN_UPDATE_THRESHOLD.
-# Only public keys go here; docs\RELEASING.md tells where they come from.
+# Update channel (PRD 9.4): without -UpdateKeys the build checks nothing
+# and fetches nothing. With them it reads the signed manifests of Keepin's
+# repository (raw.githubusercontent.com/fraxzu/keepin/main/updates/), or
+# -UpdateURL, in which {channel} stands for stable or beta. They default to
+# the environment variables KEEPIN_UPDATE_KEYS, KEEPIN_UPDATE_THRESHOLD and
+# KEEPIN_UPDATE_URL. Only public keys go here; docs\RELEASING.md tells
+# where they come from.
 #
 # Code signing is optional and off by default: -SignCommand (or
 # KEEPIN_SIGN_COMMAND) is run on Keepin.exe after the build, with {file}
@@ -34,8 +37,8 @@ try {
   if ($LASTEXITCODE -ne 0) { throw "go build failed" }
   $appFlags = "-s -w -H windowsgui -X main.version=$Version"
   if ($UpdateURL -or $UpdateKeys) {
-    if (-not ($UpdateURL -and $UpdateKeys)) { throw "-UpdateURL and -UpdateKeys go together" }
-    if (-not $UpdateURL.StartsWith("https://")) { throw "-UpdateURL must be HTTPS" }
+    if (-not $UpdateKeys) { throw "-UpdateURL needs -UpdateKeys" }
+    if ($UpdateURL -and -not $UpdateURL.StartsWith("https://")) { throw "-UpdateURL must be HTTPS" }
     if ($UpdateKeys -match '\s') { throw "-UpdateKeys: base64 keys separated by commas, no spaces" }
     # A key or threshold the build would not read would ship a Keepin that
     # never updates: the build stops instead.
@@ -43,9 +46,14 @@ try {
     if ($UpdateThreshold) { $keyArgs += @("-threshold", $UpdateThreshold) }
     & dist\keepin-release.exe @keyArgs
     if ($LASTEXITCODE -ne 0) { throw "-UpdateKeys / -UpdateThreshold do not read" }
-    $appFlags += " -X main.updateURL=$UpdateURL -X main.updateKeys=$UpdateKeys"
+    $appFlags += " -X main.updateKeys=$UpdateKeys"
     if ($UpdateThreshold) { $appFlags += " -X main.updateThreshold=$UpdateThreshold" }
-    "update channel: $UpdateURL"
+    if ($UpdateURL) {
+      $appFlags += " -X main.updateURL=$UpdateURL"
+      "update channel: $UpdateURL"
+    } else {
+      "update channel: the signed manifests in github.com/fraxzu/keepin (updates/{channel}.json)"
+    }
   } else {
     "update channel: none (this build never checks for updates)"
   }
@@ -56,7 +64,7 @@ try {
   if ($SignCommand) {
     $target = (Get-Item dist\Keepin.exe).FullName
     $line = $SignCommand.Replace("{file}", $target)
-    "signing: $line"
+    "Signing Keepin.exe"
     & cmd.exe /d /c $line
     if ($LASTEXITCODE -ne 0) { throw "signing failed" }
   }

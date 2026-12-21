@@ -36,7 +36,7 @@ import (
 // relative to the data folder.
 var stateFiles = map[string][]string{
 	".":       {"settings.json", "history.json", "queue.json", "components.json", owned.File},
-	"updates": {"update.json", "manifest.json", "apply.json"},
+	"updates": {"update.json", "manifest.json", "manifest-beta.json", "apply.json"},
 	"logs":    {"keepin.log", "keepin.1.log"},
 }
 

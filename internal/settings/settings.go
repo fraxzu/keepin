@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"keepin.my.id/desktop/internal/apperr"
 	"keepin.my.id/desktop/internal/fsutil"
@@ -53,7 +54,30 @@ type Settings struct {
 	// AutoUpdate is whether Keepin checks for updates by itself while open
 	// (PRD 9.4); missing means on.
 	AutoUpdate *bool `json:"autoUpdate,omitempty"`
+	// UpdateChannel is the release channel the user picked, "stable" or
+	// "beta"; empty follows the running version (a pre-release follows
+	// Beta).
+	UpdateChannel string `json:"updateChannel,omitempty"`
+	// SeenVersion is the Keepin version whose start was last recorded: a
+	// newer one shows What's New once. Missing in a profile of Keepin
+	// 0.5.0-beta.1 and before.
+	SeenVersion string `json:"seenVersion,omitempty"`
+	// Versions are the version changes this profile saw, oldest first, at
+	// most MaxVersions (Settings > Riwayat pembaruan).
+	Versions []VersionChange `json:"versions,omitempty"`
 }
+
+// VersionChange is one start of another Keepin version than before: an
+// update, a manual install, or one taken back.
+type VersionChange struct {
+	// From is the version before, empty for the first start recorded.
+	From string    `json:"from,omitempty"`
+	To   string    `json:"to"`
+	At   time.Time `json:"at"`
+}
+
+// MaxVersions is how many version changes are kept.
+const MaxVersions = 20
 
 // AutoUpdates reports whether Keepin checks for updates by itself.
 func (s Settings) AutoUpdates() bool { return s.AutoUpdate == nil || *s.AutoUpdate }
@@ -100,6 +124,19 @@ func (s Settings) Normalize() Settings {
 	if s.Folder != "" && !filepath.IsAbs(s.Folder) {
 		s.Folder = ""
 	}
+	if s.UpdateChannel != "stable" && s.UpdateChannel != "beta" {
+		s.UpdateChannel = ""
+	}
+	var versions []VersionChange
+	for _, v := range s.Versions {
+		if v.To != "" {
+			versions = append(versions, v)
+		}
+	}
+	if len(versions) > MaxVersions {
+		versions = versions[len(versions)-MaxVersions:]
+	}
+	s.Versions = versions
 	clean := map[string]Choice{}
 	for name, c := range s.Components {
 		if (c.Decision == "granted" || c.Decision == "later") && c.Publisher != "" && name != "" {
@@ -122,9 +159,12 @@ type Store struct {
 	Replace func(src, dst string) error
 	// readOnly is set when the file was written by a newer Keepin.
 	readOnly bool
-	mu       sync.Mutex
-	cur      Settings
-	loaded   bool
+	// existed is whether the file was there when it was read: a profile
+	// that ran Keepin before.
+	existed bool
+	mu      sync.Mutex
+	cur     Settings
+	loaded  bool
 }
 
 // ErrNewer marks a file written by a newer Keepin: it is read as far as
@@ -147,6 +187,7 @@ func (st *Store) load() (Settings, error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		return Defaults(), nil
 	}
+	st.existed = true
 	if err != nil {
 		return Defaults(), apperr.Wrap(apperr.StateWriteFailed, err, "reading settings")
 	}
@@ -181,6 +222,24 @@ func (st *Store) Save(s Settings) error {
 	}
 	st.cur, st.loaded = s.Normalize(), true
 	return nil
+}
+
+// NoteVersion records that version starts, once per version: it returns
+// the version that started before, and whether this is a new profile (no
+// settings file was read: Keepin never ran here). A profile kept by
+// Keepin 0.5.0-beta.1 or before has no record, and gives "" and false.
+func (st *Store) NoteVersion(version string, now time.Time) (prev string, fresh bool, err error) {
+	st.mu.Lock()
+	prev, fresh = st.cur.SeenVersion, !st.existed
+	st.mu.Unlock()
+	if prev == version {
+		return prev, fresh, nil
+	}
+	_, err = st.Update(func(s *Settings) {
+		s.SeenVersion = version
+		s.Versions = append(s.Versions, VersionChange{From: prev, To: version, At: now.UTC()})
+	})
+	return prev, fresh, err
 }
 
 // Current returns the settings as last read or saved.
@@ -223,6 +282,9 @@ func clone(s Settings) Settings {
 	if s.AutoUpdate != nil {
 		a := *s.AutoUpdate
 		s.AutoUpdate = &a
+	}
+	if s.Versions != nil {
+		s.Versions = append([]VersionChange(nil), s.Versions...)
 	}
 	if s.Components != nil {
 		c := make(map[string]Choice, len(s.Components))
