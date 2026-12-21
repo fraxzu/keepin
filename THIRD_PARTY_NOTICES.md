@@ -23,7 +23,10 @@ list follows `go version -m dist\Keepin.exe`.
 
 The icons in `internal/ui/icons.go` are Keepin's own.
 
-Test-only dependency, not linked into any executable:
+Additional modules outside the distributed app include
+[golang.org/x/image](https://pkg.go.dev/golang.org/x/image) v0.46.0
+(BSD-3-Clause, Go Authors, the same terms reproduced below) and the
+test-only dependency
 [github.com/go-test/deep](https://github.com/go-test/deep) v1.1.0 (MIT), used by mp4ff's tests.
 
 Keepin Desktop does not bundle yt-dlp, FFmpeg or Deno. They are optional
@@ -78,7 +81,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## Go standard library, golang.org/x/sys, golang.org/x/net, golang.org/x/text and golang.org/x/crypto — BSD-3-Clause
+## Go standard library, golang.org/x/sys, golang.org/x/net, golang.org/x/text, golang.org/x/image and golang.org/x/crypto — BSD-3-Clause
 
 ```
 Copyright 2009 The Go Authors.
