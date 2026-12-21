@@ -32,3 +32,20 @@ ada817a run 50680266770: success (both jobs)   <- RC.4 code
 ada817a run 50680271060: success (both jobs)
 Android ARM64 shared core (local, 608101a and ada817a): 29 packages build and vet; 21/21 test binaries link.
 Full suite and vet locally on 4fc2e37, 608101a, 9685934 and ada817a: pass (components in parallel parts).
+
+--- RC.4 docs (4863c0f)
+4863c0f run 50683247256: success (both jobs)
+4863c0f run 50683240484: success (both jobs)
+
+--- beta.1 round (RC4-01)
+80663a4 run 50712280454: success (both jobs)
+80663a4 run 50712275335: success (both jobs)
+93f07f6 run 50714329395: success (both jobs)
+93f07f6 run 50714324617: failure (vet/test/build success; race failed in TestAfterACutInTheSameRun/Hapus_replaced=false, "transaction never ended": settle's 10 s limit)
+f2e3771 run 50715621022: success (both jobs)   <- beta.1 code
+f2e3771 run 50715625745: failure (vet/test/build success; race failed in TestDamagedRecordKeepsFilesUntilRepaired, "transaction never ended", and TestStalledMetadataKeepsTheOldVersion, whose 200 ms stall watchdog also stopped its setup install; both in the same second, the setup install alone took about 5 s)
+  Locally the affected tests take as long on f2e3771 as on 4863c0f (5 runs each). The race job's components package: 92/72 s (4863c0f), 57/94 s (80663a4), 122/122 s (93f07f6), 139/109 s (f2e3771), with the new tests. Fixed in the tests only (a45e8d8): settle waits 45 s; the short watchdog applies only to the update under test.
+a45e8d8 run 50717081626: success (both jobs)
+a45e8d8 run 50717075044: success (both jobs)
+Android ARM64 shared core (local, 80663a4, 93f07f6 and f2e3771): 29 packages build and vet; 21/21 test binaries link.
+Full suite and vet locally on 80663a4, 93f07f6 and f2e3771: pass (components in three parallel parts).

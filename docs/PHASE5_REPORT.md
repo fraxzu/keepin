@@ -1,22 +1,23 @@
 # Laporan serah terima Phase 5 — Keepin Desktop (distribusi, release candidate)
 
 ```text
-Keepin Desktop · Phase 5 · 0.5.0-rc.4 · 21 Desember 2026 · acuan PRD v1.4.1
-Keputusan        Diserahkan untuk review akhir Codex. Belum di-merge (PR #8).
-                 Kandidat terakhir sebelum beta; feature freeze.
+Keepin Desktop · Phase 5 · 0.5.0-beta.1 · 21 Desember 2026 · acuan PRD v1.4.1
+Keputusan        Diserahkan untuk review terarah Codex (RC4-01). Belum di-merge (PR #8).
+                 Feature freeze: sejak RC.4 hanya perbaikan RC4-01.
                  BUKAN rilis publik: tanpa Authenticode, kanal rilis belum dibuat,
-                 WPR belum dijalankan (perlu Administrator).
+                 WPR belum dijalankan (perlu Administrator), tidak dipublikasikan.
 Repositori       github.com/fraxzu/keepin (PRIVATE), branch feature/phase5-prep;
                  main 06d6a53 (PR #7 sudah di-merge dan diintegrasikan, bbb02cb)
-Artefak RC.4     build FINAL dari commit bersih ada817a (vcs.modified=false),
-                 scripts\build.ps1 -Version 0.5.0-rc.4, tanpa kanal rilis
-                 Keepin.exe                      20.616.704 B   f59167c8f03b4e6334211199b604a9a60d3e6317e898722a01cbe2d0d23bb940
-                 Keepin-Setup-0.5.0-rc.4.exe      8.076.043 B   8326d373ee3791c8856642e4baed5a9217814454cd67b0bb129125b7e6e692b3
-                 Keepin-0.5.0-rc.4-portable.zip   8.242.748 B   eb64e38a94be3c4e4acfc33aeea7a35008a0ab5995689422388611a13e5a04c8
-                 test-signing/manifest.json                     e08ca5e5c4b7e5a0033bb54532af75d96248989245dcd327acec61d201cfc355
+Artefak beta.1   build FINAL dari commit bersih f2e3771 (vcs.modified=false),
+                 scripts\build.ps1 -Version 0.5.0-beta.1, tanpa kanal rilis;
+                 installer /DFileVersion=0.5.0.5 (naik dari 0.5.0.4 milik RC.4)
+                 Keepin.exe                        20.624.384 B   2574ef9ae2288c4c5522866a68e1b7e682dafaf87dd96018e6054768e465094f
+                 Keepin-Setup-0.5.0-beta.1.exe      8.078.192 B   6d673087f4d53fa86d475a6f631404e5c772eff1941a9558a766321bf1ef588e
+                 Keepin-0.5.0-beta.1-portable.zip   8.244.794 B   0efdcd89e215dd098d82edda837dd484b210e5898246819346be749f12273064
+                 test-signing/manifest.json                       6d3c5d5658fa057b14125c37c10f90bdc573344091d01d194416090421f68031
                  (lokal, tidak di-commit; manifes contoh ditandatangani kunci UJI yang sudah dihapus)
-                 Commit setelah ada817a hanya dokumen dan bukti; kode artefak = ada817a.
-Digantikan       RC.3 (d080e45) karena RC3-01/RC3-02; rc.2 (64d99dc); rc.1 (298f922)
+                 Commit setelah f2e3771 hanya tes (a45e8d8), dokumen dan bukti; kode artefak = f2e3771.
+Digantikan       RC.4 (ada817a) karena RC4-01; RC.3 (d080e45); rc.2 (64d99dc); rc.1 (298f922)
 MB desimal (1 MB = 1.000.000 byte), PRD 12.1.
 ```
 
@@ -41,16 +42,16 @@ Alur kerja tetap: Opus mengimplementasikan, subagen reviewer terpisah
 meninjau, lalu temuan diperbaiki dengan tes dan uji mutasi. Bukti teks
 disimpan untuk audit Codex.
 
-## 2. Ukuran (artefak RC.4)
+## 2. Ukuran (artefak beta.1)
 
 | Ukuran | Hasil | Target | Status |
 | --- | --- | --- | --- |
-| `Keepin.exe` | **20,62 MB** (RC.3: 20,59) | ideal < 30, wajib < 50 | Lulus ideal |
+| `Keepin.exe` | **20,62 MB** (20.624.384 B; RC.4: 20.616.704) | ideal < 30, wajib < 50 | Lulus ideal |
 | Installer (terukur, Inno Setup 6.7.4, LZMA2) | **8,08 MB** | ideal < 20, wajib < 30 | Lulus ideal |
 | ZIP portable (EXE, lisensi, pemberitahuan) | **8,24 MB** | — | — |
 | Unduhan wajib yt-dlp 2026.12.12 | **23,68 MB** | — | — |
-| Instalasi dasar: folder aplikasi 25,15 MB (terukur pada installer RC.4: EXE, lisensi, uninstaller 4,45 MB) + yt-dlp 23,68 MB | **48,83 MB** | — | terukur |
-| Instalasi dasar portable (berkas ZIP terurai + yt-dlp) | **44,36 MB** | — | terhitung dari berkas |
+| Instalasi dasar: folder aplikasi 25,16 MB (terukur pada RC.4: 25,15 MB, ditambah 7.680 B EXE beta.1) + yt-dlp 23,68 MB | **48,84 MB** | — | terhitung dari ukuran RC.4 yang terukur |
+| Instalasi dasar portable (berkas ZIP terurai 20,69 MB + yt-dlp) | **44,37 MB** | — | terhitung dari berkas |
 | Dengan semua komponen (+ FFmpeg 161,90 MB terpasang, unduhan 82,79 MB; + Deno 101,42 MB terpasang, unduhan 44,36 MB) | **312,15 MB** | — | terukur per komponen |
 | Salinan rollback `Keepin.exe.prev` | **≈ 20,62 MB** (ukuran EXE sebelumnya) | — | terukur di uji pembaruan |
 | Puncak saat pembaruan (unduhan + `.new` sebelum swap) | **≈ +41,23 MB** sementara; unduhan dihapus setelah terpasang (kini juga unduhan dari rc.2, §4) | — | terhitung |
@@ -62,9 +63,26 @@ disimpan untuk audit Codex.
 Pembanding milik pemilik, MixMusic v0.5.14 x64: EXE 77,52 MB, installer
 21,13 MB, ZIP 28,13 MB.
 
-## 3. Performa (artefak RC.4, mesin pengembang)
+## 3. Performa
 
-Saat RC.4 diukur, **layar Windows sedang terkunci** (`LogonUI.exe` dan
+**beta.1:** pemilik menyatakan seluruh benchmark utama sudah diverifikasi
+Codex pada RC.4, jadi beta.1 tidak diukur ulang. Perbaikan RC4-01 hanya
+mengubah penulis berkas (unduhan komponen, ekstraksi, unduhan pembaruan,
+`WriteFile`) dan tidak menyentuh jalur start. Angka Codex untuk RC.4
+(`review-codex/REVIEW.md` RC.4):
+
+| Ukuran (Codex, RC.4) | Median | P95 | Target |
+| --- | ---: | ---: | --- |
+| Kolom menerima teks, peluncuran berturut-turut, CPU sistem 84–97 % | 542 ms | 671 ms | wajib P95 < 1.000 |
+| Kolom menerima teks, jeda 450 ms setelah proses berhenti | 234 ms | 249 ms | ideal P95 < 500 |
+| Tombol Pasang & Lanjutkan aktif, profil baru | 253 ms | 323 ms | ideal < 500 |
+| RAM privat P95, peluncuran pertama, layar persiapan | 79,91 MB | | pengecualian sementara, menunggu WPR |
+| RAM privat, yt-dlp siap | 58,89 MB | | < 70 MB |
+| CPU idle | 0,00 % | | < 1 % |
+
+Pengukuran Claude sendiri untuk RC.4, di bawah, tetap dicatat.
+
+Saat RC.4 diukur oleh Claude, **layar Windows sedang terkunci** (`LogonUI.exe` dan
 `LockApp.exe` berjalan). Pada desktop terkunci, UI Automation tidak bisa
 mengetik ke kolom: `SetValue` pada kolom tautan kembali setelah sekitar
 2.020 ms dengan nilai kosong, untuk RC.3 dan RC.4 sama saja, juga setelah
@@ -104,14 +122,35 @@ Satu start yang dilacak: jendela muncul 477–487 ms, kolom tautan aktif
 | RC3-01 (review Codex RC.3) | Waktu modifikasi membuktikan entri terbuka hanya selama Keepin yang membukanya masih berjalan. Setelah berhenti, hanya isi yang membuktikan: isi lama yang tersegel, atau SHA-256 bagian yang sudah dikonfirmasi (dicatat setelah setiap sync unduhan, ekstraksi dan `WriteFile`). Unduhan sebagian yang diganti tidak dilanjutkan, dipotong atau dihapus; ia dipindah utuh ke `staging\kept\` | 4fc2e37, 608101a, 9685934, ada817a |
 | RC3-02 (review Codex RC.3) | Salinan sementara diberi nama `.<nama>-<acak>-<SHA-256 isi>.tmp` dan dibuat eksklusif. Saat `Load`, pembersihan log dan uninstall, salinan hanya dihapus bila isinya cocok dengan hash di namanya; nama yang mirip saja tidak pernah dihapus. Settings dan penulisan ulang log memakai penulis yang sama | 4fc2e37, 608101a |
 | Ketahanan | Pemindahan atomik dicoba ulang 3 kali (50/100/200 ms) bila program lain memegang berkas sebentar; installer menolak berkas staging yang berubah setelah ditulis | 9685934, ada817a |
+| RC4-01 (review Codex RC.4) | Waktu modifikasi membuktikan berkas hanya selama Keepin menulisnya. Setiap penulis mengonfirmasi byte yang ditulis sebelum menutup berkas, apa pun yang menghentikannya (putus, Batal, penolakan), lalu `Closed`: sejak itu, juga di sesi yang sama, hanya isi yang membuktikan. Coba lagi, Batal, Nanti dan Hapus memeriksa isi dulu; berkas yang berbeda dipindah utuh ke `staging\kept\` dan unduhan mulai dari nol sampai Ready. Unduhan sebagian milik Keepin tetap dilanjutkan dari offset yang benar. Berkas baru yang belum mendapat byte apa pun dihapus selagi waktunya masih membuktikannya | 80663a4, 93f07f6, f2e3771 |
 | Integrasi PR #7 | Konflik `model.go` dan `tools_test.go` diselesaikan dengan mempertahankan kedua perilaku dan kedua tes; Deno siap memicu cari ulang tepat sekali dan tidak melewati gerbang yt-dlp (`TestDenoReadyDoesNotBypassTheGate`) | bbb02cb |
 
 ## 5. Pengujian
 
 Build **simulasi** adalah build uji dari commit yang sama dengan versi
-`-test`/`-e2e` dan kanal uji. Build **final** adalah artefak RC.4 di
-atas. Semua uji distribusi diulang dari ada817a setelah perbaikan
-terakhir.
+`-test`/`-e2e` dan kanal uji. Build **final** adalah artefak beta.1 di
+atas. Semua uji distribusi diulang dari f2e3771.
+
+### beta.1 (RC4-01)
+
+| Uji | Build | Hasil | Bukti |
+| --- | --- | --- | --- |
+| Reproduksi RC4-01 dengan `review_rc4_test.go` Codex sebelum perbaikan | kode 4863c0f (= kode RC.4) | `TestRC4RetryInSameSession` 3/3 gagal (kedua ukuran), sama dengan log Codex; tiga tes lain lulus | `evidence/rc4-01-reproduce-before.txt` |
+| Empat tes REVIEW.md, ×3 | kode f2e3771 | 4/4 lulus 3/3, termasuk resume yang benar di sesi yang sama | `evidence/rc4-01-reproduce-after.txt` |
+| Regresi RC.2 dan RC.3 Codex, ×3 | kode f2e3771 | 5/5 lulus 3/3 | `evidence/beta1-checks.txt` |
+| Hapus, Nanti, Batal setelah putus di sesi yang sama; resume setelah dua kali putus; berhenti sebelum byte pertama | kode f2e3771 | lulus | `evidence/rc4-01-reviews.md` |
+| Seluruh suite (28 paket + 87 tes komponen), vet | kode f2e3771 | lulus | `evidence/beta1-checks.txt` |
+| Android ARM64 shared core | kode f2e3771 | 29 paket build dan vet; 21/21 binari tes tertaut | `evidence/beta1-checks.txt` |
+| CI (vet/test/build, race) | 80663a4 … a45e8d8 | lihat `ci-runs.txt`: dua run race gagal karena batas waktu tes pada runner yang lambat; diperbaiki di tes (a45e8d8) | `evidence/ci-runs.txt` |
+| Review independen, 2 putaran | kode | Putaran 1: 0 tinggi, 1 sedang, 2 rendah. Putaran 2: 0 tinggi/sedang, 1 rendah. Semua diperbaiki dengan tes yang gagal dulu, kecuali satu rendah yang diterima (Sync gagal: berkas dibiarkan, tidak dihapus) | `evidence/rc4-01-reviews.md` |
+| Uji mutasi | kode | 12 mutasi, semua tertangkap | `evidence/rc4-01-reviews.md` |
+| `isolated.py` Codex (RC.4) dan kontrol positif | **final beta.1** | start ×3 dan hapus data ×3: tidak ada berkas pengguna terhapus; semua berkas Keepin yang terbukti terhapus | `evidence/exe-isolated-beta1.txt` |
+| Installer terisolasi, skrip lengkap (19 berkas pengguna) | simulasi f2e3771 | **56/56** | `evidence/installer-tests-sim-f2e3771.txt` |
+| Installer FINAL: upgrade dari 0.4.9-test ke `Keepin-Setup-0.5.0-beta.1.exe` | **final beta.1** | **55/55** | `evidence/installer-tests-final-beta1.txt` |
+| Pembaruan dan rollback nyata | simulasi f2e3771 | **19/19** | `evidence/e2e-apply-f2e3771.txt` |
+| U24–U26 nyata (UI Automation, profil terisolasi) | **final beta.1** | **37/37** | `evidence/e2e-u24-u26-beta1.txt` |
+
+### RC.4
 
 | Uji | Build | Hasil | Bukti |
 | --- | --- | --- | --- |
@@ -138,8 +177,15 @@ Dicatat apa adanya:
   tes membuat penggantian atomik Keepin gagal ("Access is denied"). Itu
   memperlihatkan risiko nyata (pemindai yang memegang berkas sebentar),
   dan karenanya pemindahan atomik kini dicoba ulang.
-- Benchmark RC.4 berjalan saat layar terkunci (§3); metrik "menerima teks"
-  dan jalur persiapan perlu diulang.
+- Benchmark RC.4 Claude berjalan saat layar terkunci (§3); Codex
+  kemudian mengukur metrik "menerima teks" dan jalur persiapan (§3).
+- beta.1: satu tes lama diubah karena mengharapkan perilaku RC4-01
+  (`TestAlteredPartialIsRefusedAndDropped`, rinciannya di
+  `rc4-01-reviews.md`).
+- Versi: menurut SemVer `0.5.0-beta.1` < `0.5.0-rc.4` ("beta" < "rc").
+  Pemeriksa pembaruan tidak akan menawarkan beta.1 kepada RC. Ini tidak
+  berpengaruh karena RC dibangun tanpa kanal. Installer memakai
+  `ignoreversion` dan tidak menolak penurunan versi.
 
 ## 6. Yang belum terpenuhi untuk rilis publik
 
@@ -148,14 +194,15 @@ Dicatat apa adanya:
   mati secara bawaan.
 - **Kanal rilis:** repositori rilis publik dan kunci produksi belum ada.
   RC dibangun tanpa kanal, jadi RC tidak memeriksa pembaruan.
-- **RAM peluncuran pertama:** 76,03 MB dari folder baru (RC.4), di atas 70 MB.
+- **RAM peluncuran pertama:** 76,03 MB dari folder baru (RC.4, Claude);
+  Codex: P95 79,91 MB. Di atas 70 MB.
   Investigasi WPR memerlukan Administrator. Prosedurnya ada di
   `docs/phase5/WPR.md` dan `scripts/wpr-first-launch.ps1`, menunggu
   persetujuan pemilik.
 - **Belum diuji:** Windows 10, akun standar terpisah, unduhan nyata dari
   halaman rilis, dan Narrator didengar langsung.
-- **Belum diukur ulang untuk RC.4:** waktu buka sampai kolom menerima
-  teks dan jalur persiapan, karena layar terkunci saat pengukuran (§3).
+- **Tidak diukur ulang untuk beta.1:** benchmark sudah diverifikasi
+  Codex pada RC.4 (§3).
 
 ## 7. Keputusan untuk pemilik dan risiko yang dicatat
 
@@ -169,6 +216,10 @@ Dicatat apa adanya:
   3. UI untuk `staging\kept\` ditunda.
   4. WPR menyusul.
   5. Feature freeze: RC.4 hanya memuat perbaikan.
+- **Keputusan pemilik untuk beta.1 (21 Desember 2026):** perbaiki RC4-01
+  saja; benchmark utama sudah diverifikasi Codex; tidak ada fitur atau
+  perubahan desain; build v0.5.0-beta.1; tidak di-merge dan tidak
+  dipublikasikan sebelum persetujuan.
 - **Untuk Codex (dari review independen, tidak diubah):**
   - `keepin.log` dan `keepin.1.log` dirotasi dan dipangkas berdasarkan
     nama tetap dan waktu, dan folder `logs` tidak diperiksa sebagai

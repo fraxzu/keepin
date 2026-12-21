@@ -1,0 +1,53 @@
+The same command on f2e3771 (beta.1 code), after the fix:
+
+=== RUN   TestCutDownloadGoesOnWhereItStopped
+--- PASS: TestCutDownloadGoesOnWhereItStopped (1.33s)
+=== RUN   TestReplacedPartialIsNeitherResumedNorTrimmed
+=== RUN   TestReplacedPartialIsNeitherResumedNorTrimmed/extra_0
+=== RUN   TestReplacedPartialIsNeitherResumedNorTrimmed/extra_70000
+--- PASS: TestReplacedPartialIsNeitherResumedNorTrimmed (4.55s)
+    --- PASS: TestReplacedPartialIsNeitherResumedNorTrimmed/extra_0 (2.52s)
+    --- PASS: TestReplacedPartialIsNeitherResumedNorTrimmed/extra_70000 (2.03s)
+=== RUN   TestRC4RetryInSameSession
+=== RUN   TestRC4RetryInSameSession/extra_0
+=== RUN   TestRC4RetryInSameSession/extra_70000
+--- PASS: TestRC4RetryInSameSession (4.56s)
+    --- PASS: TestRC4RetryInSameSession/extra_0 (2.48s)
+    --- PASS: TestRC4RetryInSameSession/extra_70000 (2.08s)
+=== RUN   TestRC4IntactRetryInSameSession
+--- PASS: TestRC4IntactRetryInSameSession (1.83s)
+=== RUN   TestCutDownloadGoesOnWhereItStopped
+--- PASS: TestCutDownloadGoesOnWhereItStopped (1.82s)
+=== RUN   TestReplacedPartialIsNeitherResumedNorTrimmed
+=== RUN   TestReplacedPartialIsNeitherResumedNorTrimmed/extra_0
+=== RUN   TestReplacedPartialIsNeitherResumedNorTrimmed/extra_70000
+--- PASS: TestReplacedPartialIsNeitherResumedNorTrimmed (4.46s)
+    --- PASS: TestReplacedPartialIsNeitherResumedNorTrimmed/extra_0 (2.13s)
+    --- PASS: TestReplacedPartialIsNeitherResumedNorTrimmed/extra_70000 (2.33s)
+=== RUN   TestRC4RetryInSameSession
+=== RUN   TestRC4RetryInSameSession/extra_0
+=== RUN   TestRC4RetryInSameSession/extra_70000
+--- PASS: TestRC4RetryInSameSession (4.06s)
+    --- PASS: TestRC4RetryInSameSession/extra_0 (2.28s)
+    --- PASS: TestRC4RetryInSameSession/extra_70000 (1.77s)
+=== RUN   TestRC4IntactRetryInSameSession
+--- PASS: TestRC4IntactRetryInSameSession (2.10s)
+=== RUN   TestCutDownloadGoesOnWhereItStopped
+--- PASS: TestCutDownloadGoesOnWhereItStopped (2.00s)
+=== RUN   TestReplacedPartialIsNeitherResumedNorTrimmed
+=== RUN   TestReplacedPartialIsNeitherResumedNorTrimmed/extra_0
+=== RUN   TestReplacedPartialIsNeitherResumedNorTrimmed/extra_70000
+--- PASS: TestReplacedPartialIsNeitherResumedNorTrimmed (2.94s)
+    --- PASS: TestReplacedPartialIsNeitherResumedNorTrimmed/extra_0 (1.52s)
+    --- PASS: TestReplacedPartialIsNeitherResumedNorTrimmed/extra_70000 (1.42s)
+=== RUN   TestRC4RetryInSameSession
+=== RUN   TestRC4RetryInSameSession/extra_0
+=== RUN   TestRC4RetryInSameSession/extra_70000
+--- PASS: TestRC4RetryInSameSession (3.25s)
+    --- PASS: TestRC4RetryInSameSession/extra_0 (1.62s)
+    --- PASS: TestRC4RetryInSameSession/extra_70000 (1.63s)
+=== RUN   TestRC4IntactRetryInSameSession
+--- PASS: TestRC4IntactRetryInSameSession (1.24s)
+PASS
+ok  	keepin.my.id/desktop/internal/components	34.519s
+exit 0
