@@ -1019,10 +1019,13 @@ func (m *Manager) install(ctx context.Context, rel Release, it *item) (err error
 	}
 	// Used: verified and kept below, or refused. A verified package
 	// whose install Keepin's closing stopped stays for the next start,
-	// as a download does (independent review of the B1-01 fix).
+	// as a download does, while it is still there: a plain executable is
+	// moved into the staging folder, which goes (independent reviews of
+	// the B1-01 fix).
 	verified := false
 	defer func() {
-		if !(verified && err != nil && closing(ctx)) {
+		_, gone := os.Lstat(pkg)
+		if !(verified && err != nil && closing(ctx) && gone == nil) {
 			m.dropPartial(rel)
 		}
 	}()

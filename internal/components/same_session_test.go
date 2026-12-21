@@ -417,3 +417,34 @@ func TestCloseWhileCheckingKeepsThePackage(t *testing.T) {
 		t.Error("the package stayed after the install")
 	}
 }
+
+// Third independent review of the B1-01 fix: a plain executable is moved
+// into the staging folder before its probe, so closing then leaves neither
+// it nor its record behind: the next start downloads it again.
+func TestCloseWhileCheckingAnExecutableLeavesNoRecord(t *testing.T) {
+	e := newEnv(t)
+	r := e.pub.exeRelease("1", []byte("tool 1"))
+	held := &probeHeld{started: make(chan struct{})}
+	m := e.managerWith(t, held, r)
+	m.Install(YtDlp)
+	select {
+	case <-held.started:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the probe never ran")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := m.Shutdown(ctx); err != nil {
+		t.Fatalf("shutdown: %v", err)
+	}
+	for _, p := range []string{m.partPath(r), m.partPath(r) + ".json"} {
+		if _, err := os.Lstat(p); err == nil {
+			t.Errorf("%s stayed", filepath.Base(p))
+		}
+	}
+	m2 := e.manager(t, r)
+	m2.Install(YtDlp)
+	if s := settle(t, m2, YtDlp); s.Phase != Ready {
+		t.Fatalf("next run: %v %v", s, s.Err)
+	}
+}
