@@ -190,6 +190,27 @@ func TestChooseUpdateChannel(t *testing.T) {
 	}
 }
 
+func TestChannelSelectionRestoredWhenBusy(t *testing.T) {
+	up := &fakeUpdates{on: true}
+	h := updatesHarness(t, 960, 2400, false, up, nil, nil, nil)
+	h.tt.Key(ui.Cmd, ui.KeyComma)
+	h.until("settings", func() bool { return h.tt.HasText("Kanal pembaruan") })
+	h.app.m.updBusy.Set("settings.update.checking")
+	if err := h.tt.Click("Beta"); err != nil {
+		t.Fatal(err)
+	}
+	h.tt.Frame()
+	if up.Channel() != update.ChannelStable {
+		t.Fatal("busy checker changed channel")
+	}
+	h.app.m.updBusy.Set("")
+	// A second click must still be a change from Stable.
+	if err := h.tt.Click("Beta"); err != nil {
+		t.Fatal(err)
+	}
+	h.until("beta", func() bool { return up.Channel() == update.ChannelBeta && h.app.m.updBusy.Peek() == "" })
+}
+
 // An update offered with release notes links to them; one that cannot be
 // opened says so.
 func TestReleaseNotesLink(t *testing.T) {

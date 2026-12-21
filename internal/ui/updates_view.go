@@ -83,6 +83,9 @@ func channelRow(m *Model) {
 		segmented(ui.Segmented(idx, i18n.T(m.lang.Peek(), "settings.update.channel.stable"),
 			i18n.T(m.lang.Peek(), "settings.update.channel.beta")), 2).Label(m.t("settings.update.channel")).OnChange(func() {
 			m.setChannel(channelOrder[idx.Peek()])
+            // Busy or read-only settings leave the model unchanged, so
+            // the effect below won't run to restore the selection.
+            idx.Set(indexOf(channelOrder,m.updChannel.Peek()))
 		})
 		ui.Effect(func() { idx.Set(indexOf(channelOrder, m.updChannel.Get())) }) // back to what is followed
 	})

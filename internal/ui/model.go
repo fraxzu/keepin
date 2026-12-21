@@ -1446,7 +1446,6 @@ func (m *Model) downloadUpdate() {
 // then followed, then checked at once, so the choice shows what it gives.
 func (m *Model) setChannel(ch string) {
 	if m.d.Updates == nil || !m.d.Updates.On() || ch == m.updChannel.Peek() || m.updBusy.Peek() != "" {
-		m.updChannel.Set(m.updChannel.Peek()) // back to what is followed
 		return
 	}
 	if m.d.Settings != nil {
