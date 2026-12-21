@@ -40,7 +40,7 @@ plays everywhere. No account, no ads, no telemetry.
 - **Everything stays on your computer.** No account, no server of its own,
   no analytics and no telemetry. Keepin talks to the platforms you download
   from, and to a component's publisher only when you agree to install that
-  component.
+  component. Builds with update keys also contact GitHub for release checks.
 - **Files that play everywhere.** YouTube video is saved as a progressive
   MP4 that common players, galleries and WhatsApp open, without
   re-encoding. Every result is checked before it gets its name.
@@ -69,7 +69,7 @@ plays everywhere. No account, no ads, no telemetry.
 - **Optional components only with your consent.** yt-dlp, FFmpeg and Deno
   are downloaded from versions Keepin approves, with their size shown first
   and their official checksums verified before they run.
-- **Updates you can trust.** Signed release manifests, verified downloads,
+- **Updates in development.** Signed release manifests, verified downloads,
   automatic rollback, Stable and Beta channels, and What's New after each
   update.
 - **Built for everyone.** Indonesian and English, light and dark themes,
@@ -97,14 +97,16 @@ plays everywhere. No account, no ads, no telemetry.
 
 ## Download
 
-Get the latest release from
-**[GitHub Releases](https://github.com/fraxzu/keepin/releases)**.
+[GitHub Releases](https://github.com/fraxzu/keepin/releases) is the
+distribution page for Keepin Desktop. The first beta is awaiting migration.
+Until it appears there, the [original beta download](docs/MIGRATION.md#verified-source)
+and its checksums remain available.
 
 | Package | Size | Use it for |
 | --- | ---: | --- |
-| [`Keepin-Setup-0.5.0-beta.1.exe`](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.1/Keepin-Setup-0.5.0-beta.1.exe) | 8.08 MB | Recommended. Installs for your Windows account; no administrator rights needed. |
-| [`Keepin-0.5.0-beta.1-portable.zip`](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.1/Keepin-0.5.0-beta.1-portable.zip) | 8.24 MB | Extract to a folder of its own and run `Keepin.exe`. |
-| [`SHA256SUMS`](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.1/SHA256SUMS) | — | Checksums of both packages. |
+| `Keepin-Setup-0.5.0-beta.1.exe` | 8.08 MB | Recommended. Installs for your Windows account; no administrator rights needed. |
+| `Keepin-0.5.0-beta.1-portable.zip` | 8.24 MB | Extract to a folder of its own and run `Keepin.exe`. |
+| `SHA256SUMS` | — | Checksums of both packages. |
 
 **Requirements:** Windows 10 or 11, 64-bit, and an internet connection.
 At the first start Keepin asks your permission to download yt-dlp
@@ -132,7 +134,7 @@ Keepin is free and its packages are not yet signed with an Authenticode
 certificate, so SmartScreen or your browser may warn that the app is
 unrecognized.
 - Check the SHA-256 first, as above.
-- Only download Keepin from this repository's releases.
+- Use the official downloads linked above.
 - Keep SmartScreen, Microsoft Defender and your antivirus turned on.
 - If Windows reports a threat, or your organization blocks the app, do not
   install it.
@@ -156,6 +158,10 @@ unrecognized.
 
 ## Updates
 
+**The downloadable 0.5.0-beta.1 requires manual upgrades.** The features
+below describe development builds with update keys. The screenshots use
+sample release data. Version 0.5.0-beta.2 is an example.
+
 - **Stable and Beta channels.** Stable gets tested releases. Beta gets
   pre-releases earlier. Pre-release builds follow Beta until you choose
   otherwise in *Settings → Updates*.
@@ -167,7 +173,7 @@ unrecognized.
 - **Applied safely.** An update is put in place when Keepin closes with no
   download unfinished. A version that does not start is taken back
   automatically.
-- **At most once a day,** while Keepin is open, never blocking its start.
+- **Daily checks** run while Keepin is open. Failed checks can retry after an hour.
   You can turn automatic checks off and use *Check now* instead.
 - **What's New** appears once after an update. *Update history* lists the
   versions your computer ran and the notes of every release.
@@ -190,11 +196,6 @@ unrecognized.
     </td>
   </tr>
 </table>
-
-> [!NOTE]
-> 0.5.0-beta.1 was built before the update channel existed and never
-> checks for updates. Install later versions from
-> [Releases](https://github.com/fraxzu/keepin/releases).
 
 ## Known issues
 
@@ -221,7 +222,7 @@ Settings before you share anything.
 
 ## Build from source
 
-You need Windows 10 or 11 x64 and [Go 1.27](https://go.dev/dl/) or later.
+You need Windows 10 or 11 x64 and [Go 1.27.4](https://go.dev/dl/) or later.
 No C compiler is needed.
 
 ```powershell
