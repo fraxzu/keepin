@@ -1,0 +1,201 @@
+# Developing Keepin Desktop
+
+This guide covers setting up a development machine, building, testing and
+the tools around Keepin. Read [ARCHITECTURE.md](../ARCHITECTURE.md) for how
+the code is organized and [CONTRIBUTING.md](../CONTRIBUTING.md) for how
+changes are made.
+
+## Requirements
+
+- Windows 10 or 11, x64.
+- [Go 1.27](https://go.dev/dl/) or later. `go.mod` names the exact version.
+- Git.
+
+No C compiler is needed: Keepin builds with `CGO_ENABLED=0`, and MyGo
+reaches the system through [purego](https://github.com/ebitengine/purego).
+
+Optional tools:
+- **A C compiler** (MinGW-w64 `gcc`), only for the race detector.
+- **[Inno Setup](https://jrsoftware.org/isinfo.php) 6.3 or later,** only to
+  build the installer. It is tested with 6.7.4, and a per-user install is
+  enough.
+
+## Build and run
+
+```powershell
+git clone https://github.com/fraxzu/keepin.git
+cd keepin
+go build -o dist\Keepin.exe .\cmd\keepin   # a development build
+.\dist\Keepin.exe
+```
+
+Release builds go through the script, which prints each file's size and
+SHA-256 together with the commit they came from:
+
+```powershell
+powershell -File scripts\build.ps1 -Version 0.5.0-dev
+```
+
+It writes three programs to `dist\`:
+- `Keepin.exe`, the app;
+- `keepin-engine.exe`, the command-line test tool;
+- `keepin-release.exe`, the release tool, which never ships.
+
+A build without `-UpdateKeys` never checks for updates; see
+[RELEASING.md](RELEASING.md).
+
+### A separate profile
+
+`KEEPIN_DATA_DIR` points Keepin at another data folder. Tests, benchmarks
+and screenshots use it so that they never touch your own settings, queue or
+history:
+
+```powershell
+$env:KEEPIN_DATA_DIR = "$env:TEMP\keepin-dev"
+.\dist\Keepin.exe
+```
+
+## Test
+
+```powershell
+gofmt -l .               # must print nothing
+go vet ./...
+go test ./...            # offline: httptest servers and generated media
+go test -short ./...     # skips the 600 MB memory test
+```
+
+The tests never use the network.
+- **`internal/integration`** tests against the real platforms and
+  publishers. They run only when `KEEPIN_INTEGRATION_DIR` names a folder.
+- **The race detector** needs cgo, and so a C compiler:
+
+  ```powershell
+  $env:CGO_ENABLED = "1"; go test -race ./...
+  ```
+
+- **The Android ARM64 check.** The shared core must keep building for
+  Android (Phase 6). The UI layer is left out:
+
+  ```powershell
+  $env:GOOS = "android"; $env:GOARCH = "arm64"; $env:CGO_ENABLED = "0"
+  $core = go list ./internal/... | Where-Object { $_ -notmatch '/internal/(ui|archtest)$' }
+  go build $core; go vet $core
+  ```
+
+- **`internal/archtest`** fails if a core package imports MyGo, an OS API
+  or `os/exec`.
+
+CI (GitHub Actions, [.github/workflows/ci.yml](../.github/workflows/ci.yml))
+runs all of these on every push and pull request.
+
+### Screenshots
+
+`ui.Tester` renders the real view offscreen with sample data. No screen is
+captured and nobody's media is shown. The README's images come from
+`TestReadmeShots`:
+
+```powershell
+$env:KEEPIN_SHOTS = "$env:TEMP\keepin-shots"; mkdir $env:KEEPIN_SHOTS
+go test -run TestReadmeShots ./internal/ui
+```
+
+## The engine test tool
+
+`keepin-engine.exe` runs the download engine without the window. It is
+useful to reproduce a problem with a single link:
+
+```powershell
+dist\keepin-engine.exe info "https://youtu.be/aqz-KE-bpKQ" --thumb preview.jpg
+dist\keepin-engine.exe download "https://youtu.be/aqz-KE-bpKQ" --quality 1080
+dist\keepin-engine.exe download "https://www.youtube.com/shorts/<id>" --quality m4a --out D:\Media
+dist\keepin-engine.exe check "D:\Media\file.mp4" --video --audio --duration 634.6
+dist\keepin-engine.exe idle --seconds 90      # for memory and CPU measurements
+```
+
+- **Qualities:** `best`, `1080`, `720`, `480`, `m4a`, `opus`, or an exact
+  option ID from `info` with `--option`.
+- **Output:** files go to `Downloads\Keepin` by default.
+- **Cancel:** `Ctrl+C` cancels, and the job's temporary folder is removed.
+- **Tracing:** `KEEPIN_TRACE=1` prints each range's HTTP status, never the
+  URL.
+
+## What the engine does
+
+YouTube links are recognized:
+- inside share text, for watch, `youtu.be`, Shorts, mobile, music and embed
+  links;
+- look-alike domains, credentials, odd ports and private addresses are
+  rejected.
+
+The title, duration, thumbnail and qualities are read natively in Go,
+through YouTube's player API as the visionOS client, signed out.
+
+Downloads are made in ranged chunks:
+- with progress, retries, refresh of expired URLs and cancellation;
+- without holding media in memory.
+
+H.264 or AV1 video and AAC audio are joined into a **progressive MP4 with
+faststart** (`ftyp → moov → mdat`, no fragments):
+- with [mp4ff](https://github.com/Eyevinn/mp4ff), without re-encoding;
+- keeping each track's timescale and real durations in `mvhd`, `tkhd` and
+  `mdhd`.
+
+Every result is verified before it is named. A failed or canceled job
+leaves no file behind.
+
+TikTok, Instagram, Facebook and X, and YouTube's fallback, go through
+yt-dlp (`internal/platform/ytdlp`). MP3 is converted by FFmpeg.
+
+## Package layout
+
+The shared core is pure Go and builds for Windows and Android alike. OS
+code lives in adapters.
+
+```
+cmd/keepin/               Keepin.exe, the Windows app (a host)
+cmd/keepin-engine/        command-line test tool (a host)
+cmd/keepin-release/       the owner's offline release tool: keys, signing (host)
+internal/ui/              MyGo screens, theme, Figtree font, icons (UI)
+internal/jobs/            the download queue (core)
+internal/settings/        versioned settings file, atomic writes (core)
+internal/i18n/            Indonesian and English strings and numbers (core)
+internal/engine/          one job, from link to verified file (core)
+internal/platform/        shared media shape; youtube/ is the native client (core)
+internal/platform/ytdlp/  TikTok, Instagram, Facebook, X and YouTube's fallback (core)
+internal/planner/         quality classes and option choice (core)
+internal/transfer/        ranged HTTP download with checks and retries (core)
+internal/media/mp4mux/    fragmented/progressive inputs → progressive MP4 (core)
+internal/media/mp4check/  MP4 contract check (core)
+internal/media/mp4probe/  reads a remote MP4's tracks before download (core)
+internal/media/mp3check/  MP3 result check (core)
+internal/media/webm/      WebM/Opus check (core)
+internal/media/mp4test/   synthetic MP4 fixtures for tests (core)
+internal/link/            link recognition, validation, bulk paste lines (core)
+internal/fsutil/          safe names, no-overwrite claims, atomic writes (core)
+internal/apperr/          stable error codes and messages (core)
+internal/components/      approved yt-dlp, FFmpeg and Deno: consent, install, checks (core)
+internal/tool/            how the core runs a component, through the host (core)
+internal/update/          signed update manifests, channels, the daily check (core)
+internal/releasenotes/    each release's notes, shown in What's New (core)
+internal/history/         finished downloads, history.json (core)
+internal/diag/            local diagnostics with nothing personal (core)
+internal/owned/           ledger of the files Keepin made, the only ones it removes (core)
+internal/hostfs/          desktop storage, data folder, Explorer, browser (OS adapter)
+internal/hostexec/        runs a component in its own Job Object (OS adapter)
+internal/selfupdate/      puts an update in place on close, takes it back (host)
+internal/dataclean/       the uninstaller's removal of Keepin's own files (host)
+internal/integration/     tests against the real publishers and platforms
+internal/archtest/        keeps OS and UI code out of the core
+installer/                Inno Setup script of the per-user installer
+scripts/                  build and measurement scripts
+updates/                  signed update manifests, one per channel
+```
+
+## Release notes
+
+Each released version has notes in
+[`internal/releasenotes/notes.json`](../internal/releasenotes/notes.json),
+in Indonesian and English, and a section in
+[CHANGELOG.md](../CHANGELOG.md). A test keeps the two listing the same
+versions. The app shows the notes in What's New and in *Settings →
+Update history*.
