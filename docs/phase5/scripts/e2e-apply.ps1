@@ -5,7 +5,7 @@ param([string]$Bin, [string]$Work)
 $ErrorActionPreference = "Stop"
 $v1 = Join-Path $Bin "Keepin-0.5.0-e2e.1.exe"
 $v2 = Join-Path $Bin "Keepin-0.5.0-e2e.2.exe"
-if (Test-Path $Work) { Remove-Item -Recurse -Force $Work }
+if (Test-Path -LiteralPath $Work) { throw "Choose a new, unused work directory" }
 $appDir = Join-Path $Work "app"; $dataDir = Join-Path $Work "data"; $updDir = Join-Path $dataDir "updates"
 New-Item -ItemType Directory -Force $appDir, $updDir | Out-Null
 $exePath = Join-Path $appDir "Keepin.exe"
@@ -17,10 +17,10 @@ $readyName = "Keepin-" + $h2.Substring(0, 16) + ".exe"
 Copy-Item $v2 (Join-Path $updDir $readyName)
 # The signed manifest kept from a check, and update.json as a check and a
 # download leave them; checked just now, so nothing is fetched.
-Copy-Item (Join-Path $Bin "manifest.json") (Join-Path $updDir "manifest.json")
-$serial = ((Get-Content (Join-Path $Bin "manifest.json") -Raw | ConvertFrom-Json).signed.version)
+Copy-Item (Join-Path $Bin "manifest-beta.json") (Join-Path $updDir "manifest-beta.json")
+$serial = ((Get-Content (Join-Path $Bin "manifest-beta.json") -Raw | ConvertFrom-Json).signed.version)
 $checked = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-$state = @{ schemaVersion = 1; last = @{ version = $serial }; checkedAt = $checked; available = @{ version = "0.5.0-e2e.2"; url = "https://example.invalid/Keepin.exe"; size = $size2; sha256 = $h2 }; ready = $readyName } | ConvertTo-Json -Depth 5
+$state = @{ schemaVersion = 1; channel = "beta"; floors = @{ beta = @{ version = $serial } }; checkedAt = $checked; available = @{ version = "0.5.0-e2e.2"; url = "https://example.invalid/Keepin.exe"; size = $size2; sha256 = $h2 }; ready = $readyName } | ConvertTo-Json -Depth 5
 [IO.File]::WriteAllText((Join-Path $updDir "update.json"), $state)
 $env:KEEPIN_DATA_DIR = $dataDir
 
@@ -92,3 +92,4 @@ if ($back) {
 }
 Check (-not (Find-Keepin)) "no Keepin left running"
 "failures: $fails"
+if ($fails) { exit 1 }
