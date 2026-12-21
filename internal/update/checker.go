@@ -464,6 +464,14 @@ func (c *Checker) downloadTo(ctx context.Context, a Artifact, part string, progr
 	// Once closed, only the bytes confirmed prove it is Keepin's, in this
 	// run too (Codex review RC4-01).
 	defer c.cfg.Owned.Closed(c.rel(part))
+	// A file that got no byte goes, closed, while its time still proves
+	// it: nothing else could (independent review of RC4-01).
+	var wrote int64
+	defer func() {
+		if wrote == 0 {
+			_, _ = c.cfg.Owned.Remove(c.rel(part))
+		}
+	}()
 	f, err := os.OpenFile(part, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o644)
 	if err != nil {
 		return err
@@ -481,7 +489,7 @@ func (c *Checker) downloadTo(ctx context.Context, a Artifact, part string, progr
 		body = &counting{r: body, total: a.Size, fn: progress}
 	}
 	w := proof.Writer(f)
-	if _, err := io.Copy(w, body); err != nil {
+	if wrote, err = io.Copy(w, body); err != nil {
 		_ = w.Confirm() // what came stays proven, so it can go
 		return err
 	}

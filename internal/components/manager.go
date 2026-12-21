@@ -1459,6 +1459,14 @@ func (m *Manager) downloadFrom(ctx context.Context, rel Release, it *item, pt *p
 	// is Keepin's, in this run too: a retry, Batal or Hapus checks them
 	// before it goes on, trims or removes (Codex review RC4-01).
 	defer m.own.Closed(m.rel(m.partPath(rel)))
+	// A new file that got no byte goes, closed, while its time still
+	// proves it: nothing else could (independent review of RC4-01).
+	var done int64
+	defer func() {
+		if start == 0 && done == 0 {
+			m.dropPartial(rel)
+		}
+	}()
 	f, err := os.OpenFile(m.partPath(rel), flag, 0o644)
 	if err != nil {
 		return apperr.Wrap(apperr.FolderDenied, err, "creating the download")
@@ -1499,7 +1507,8 @@ func (m *Manager) downloadFrom(ctx context.Context, rel Release, it *item, pt *p
 		return nil
 	}
 	buf := make([]byte, 256<<10)
-	done, mark := start, start
+	done = start
+	mark := start
 	// Whatever ends the transfer (Batal, a refusal, an error), the bytes
 	// written are confirmed before the file closes: from then on only they
 	// prove it is Keepin's, to go on from or to remove (RC4-01).

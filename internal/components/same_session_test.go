@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"keepin.my.id/desktop/internal/apperr"
 	"keepin.my.id/desktop/internal/owned"
@@ -205,6 +206,68 @@ func TestFailedExtractionIsProvenByContent(t *testing.T) {
 				t.Error("the file put in place of Keepin's was removed or changed")
 			case !replaced && err == nil:
 				t.Error("Keepin's failed extraction stayed")
+			}
+		})
+	}
+}
+
+// Independent review of the RC4-01 fix: a fresh download that ends before
+// or soon after its first byte (Batal, or a cut right after the headers)
+// leaves no file of Keepin's behind, in the same run, and its own file is
+// never set aside into staging\kept as if it were someone else's.
+func TestEarlyEndLeavesNothingBehind(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body int
+		cut  bool
+	}{{"Batal before the first byte", 0, false}, {"Batal after 50000 bytes", 50000, false}, {"cut before the first byte", 0, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			e, r, h, content := cutEnv(t, 0)
+			m := e.manager(t, r)
+			h.mu.Lock()
+			h.answer = func(w http.ResponseWriter, req *http.Request) bool {
+				w.Header().Set("ETag", `"v1"`)
+				w.Header().Set("Content-Length", fmt.Sprint(len(content)))
+				w.WriteHeader(http.StatusOK)
+				w.Write(content[:tc.body])
+				w.(http.Flusher).Flush()
+				if tc.cut {
+					time.Sleep(100 * time.Millisecond)
+					conn, _, _ := w.(http.Hijacker).Hijack()
+					conn.Close()
+					return true
+				}
+				<-req.Context().Done()
+				return true
+			}
+			h.mu.Unlock()
+			m.Install(YtDlp)
+			if !tc.cut {
+				for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+					if st, err := os.Stat(m.partPath(r)); err == nil && st.Size() >= int64(tc.body) {
+						break
+					}
+					if time.Now().After(deadline) {
+						t.Fatal("the download did not start")
+					}
+				}
+				time.Sleep(100 * time.Millisecond)
+				m.Cancel(YtDlp)
+			}
+			if s := settle(t, m, YtDlp); s.Phase == Ready {
+				t.Fatalf("finished: %v", s)
+			}
+			if !tc.cut {
+				if _, err := os.Lstat(m.partPath(r)); err == nil {
+					t.Error("Keepin's own partial stayed after Batal")
+				}
+			}
+			m.Install(YtDlp)
+			if s := settle(t, m, YtDlp); s.Phase != Ready {
+				t.Fatalf("retry: %v %v", s, s.Err)
+			}
+			if k, _ := os.ReadDir(filepath.Join(e.dir, "staging", "kept")); len(k) > 0 {
+				t.Errorf("Keepin's own file was set aside into staging\\kept: %s", k[0].Name())
 			}
 		})
 	}

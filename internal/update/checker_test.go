@@ -27,7 +27,7 @@ type host struct {
 	manifest []byte
 	app      []byte
 	served   int
-	stall    int // bytes of the app served before the answer stalls; 0 none
+	stall    int // bytes of the app served before the answer stalls; 0 none, -1 no byte
 }
 
 func newHost(t *testing.T) *host {
@@ -40,10 +40,10 @@ func newHost(t *testing.T) *host {
 			w.Write(h.manifest)
 		case "/Keepin.exe":
 			h.served++
-			if h.stall > 0 {
+			if h.stall != 0 {
 				// Part of the body, then nothing until the client goes:
 				// a transfer that a stop cuts.
-				part, total := h.app[:h.stall], len(h.app)
+				part, total := h.app[:max(h.stall, 0)], len(h.app)
 				h.mu.Unlock()
 				w.Header().Set("Content-Length", fmt.Sprint(total))
 				w.Write(part)
@@ -553,5 +553,28 @@ func TestStoppedDownloadIsProvenByContentInTheSameRun(t *testing.T) {
 				t.Error("Keepin's stopped download stayed")
 			}
 		})
+	}
+}
+
+// Independent review of the RC4-01 fix: a download stopped before its
+// first byte leaves no file, rather than an empty one nothing proves.
+func TestDownloadStoppedBeforeAnyByteLeavesNothing(t *testing.T) {
+	h, s, dir := newHost(t), newSigner(t), t.TempDir()
+	h.publish(t, s, 7, "0.5.0", []byte(strings.Repeat("Keepin 0.5.0 ", 80000)))
+	h.stall = -1
+	c := checker(t, h, s, dir)
+	if _, err := c.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	a := *c.State().Available
+	part := filepath.Join(dir, "Keepin-"+a.SHA256[:16]+".exe.part")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	time.AfterFunc(300*time.Millisecond, cancel)
+	if err := c.downloadTo(ctx, a, part, nil); err == nil {
+		t.Fatal("the stopped download finished")
+	}
+	if _, err := os.Lstat(part); err == nil {
+		t.Error("an empty download stayed")
 	}
 }

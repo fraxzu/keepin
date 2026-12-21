@@ -126,3 +126,37 @@ func TestFailedWriteFileIsProvenByContent(t *testing.T) {
 		t.Fatal("the other file was changed or removed")
 	}
 }
+
+// Independent review of the RC4-01 fix: a Reserve whose ledger cannot be
+// saved does not enter the file, so its time proves nothing after.
+func TestReserveNotSavedLeavesNoTimeProof(t *testing.T) {
+	const rel = "staging/yt-dlp-1.part"
+	dir := t.TempDir()
+	l := Open(dir, nil)
+	if err := l.Reserve(rel); err != nil {
+		t.Fatal(err)
+	}
+	put(t, dir, rel, "Keepin's bytes")
+	f, err := os.Open(filepath.Join(dir, filepath.FromSlash(rel)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Prove(rel, f, 14); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	l.Closed(rel)
+	// The ledger cannot be written from here on.
+	ledger := filepath.Join(dir, File)
+	if err := os.Chmod(ledger, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(ledger, 0o644)
+	if err := l.Reserve(rel); err == nil {
+		t.Skip("the ledger could still be saved")
+	}
+	put(t, dir, rel, "someone's file")
+	if l.Owns(rel) {
+		t.Fatal("a file put there counts as Keepin's after a Reserve that was not saved")
+	}
+}
