@@ -200,9 +200,12 @@ func newEnv(t *testing.T) *env {
 }
 
 // settle waits until no transaction runs.
+// settle waits for name's transaction to end. Its limit only tells a hang
+// from a slow runner: the race detector on a loaded CI machine has taken
+// over 10 s for an install that takes 0.5 s locally.
 func settle(t *testing.T, m *Manager, name Name) Status {
 	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+	for deadline := time.Now().Add(45 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 		if s := m.Status(name); s.Phase != Fetching && s.Phase != Checking {
 			return s
 		}
