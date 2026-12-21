@@ -7,6 +7,8 @@
 package hostfs
 
 import (
+	"fmt"
+	"net/url"
 	"os"
 
 	"keepin.my.id/desktop/internal/fsutil"
@@ -42,4 +44,14 @@ func (Local) Publish(src, dir, base, ext string) (string, error) {
 		return "", err
 	}
 	return final, nil
+}
+
+// webAddress checks that u is an HTTPS address, the only kind OpenURL
+// opens.
+func webAddress(u string) error {
+	p, err := url.Parse(u)
+	if err != nil || p.Scheme != "https" || p.Host == "" || p.User != nil {
+		return fmt.Errorf("hostfs: not an HTTPS address: %q", u)
+	}
+	return nil
 }

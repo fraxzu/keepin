@@ -91,3 +91,20 @@ func Reveal(path string) error {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `explorer.exe /select,"` + path + `"`}
 	return cmd.Start()
 }
+
+// OpenURL opens an HTTPS address in the user's browser, as release notes
+// are; nothing else is opened.
+func OpenURL(u string) error {
+	if err := webAddress(u); err != nil {
+		return err
+	}
+	verb, err := windows.UTF16PtrFromString("open")
+	if err != nil {
+		return err
+	}
+	target, err := windows.UTF16PtrFromString(u)
+	if err != nil {
+		return err
+	}
+	return windows.ShellExecute(0, verb, target, nil, nil, windows.SW_SHOWNORMAL)
+}
