@@ -157,6 +157,41 @@ type Manager struct {
 	unknown map[string]json.RawMessage
 	// repaired: a write just replaced a damaged record (announceRepair).
 	repaired bool
+	// running counts the install transactions under way; closing refuses
+	// new ones once Keepin closes (Shutdown).
+	running sync.WaitGroup
+	closing bool
+}
+
+// errClosing is why a transfer stops when Keepin closes: its package
+// download stays, confirmed whole, to go on at the next start.
+var errClosing = errors.New("components: Keepin is closing")
+
+// Shutdown stops every install or update under way because Keepin closes,
+// as the download jobs stop: a package download stays to go on at the next
+// start, holding exactly the bytes Keepin confirmed, so the next run can
+// prove it (Codex review B1-01). It waits for them to end, at most until
+// ctx is done.
+func (m *Manager) Shutdown(ctx context.Context) error {
+	m.mu.Lock()
+	m.closing = true
+	for _, it := range m.items {
+		if it.cancel != nil {
+			it.cancel(errClosing)
+		}
+	}
+	m.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		m.running.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // ErrNewerState marks a components.json written by a newer Keepin: this
@@ -174,7 +209,7 @@ type item struct {
 	phase  Phase
 	done   int64
 	err    error
-	cancel context.CancelFunc
+	cancel context.CancelCauseFunc
 	users  int
 	remove bool
 	// removeErr is why the last removal failed.
@@ -686,13 +721,21 @@ func (m *Manager) Install(name Name) error {
 		m.mu.Unlock()
 		return nil
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	if m.closing {
+		m.mu.Unlock()
+		return errClosing
+	}
+	ctx, cancel := context.WithCancelCause(context.Background())
 	it.cancel = cancel
 	it.prev = it.phase
 	it.phase, it.done, it.err, it.remove = Fetching, 0, nil, false
+	m.running.Add(1)
 	m.mu.Unlock()
 	m.notify(name)
-	go m.transact(ctx, name, it)
+	go func() {
+		defer m.running.Done()
+		m.transact(ctx, name, it)
+	}()
 	return nil
 }
 
@@ -703,7 +746,7 @@ func (m *Manager) Cancel(name Name) {
 	m.mu.Lock()
 	it, ok := m.items[name]
 	if ok && it.cancel != nil {
-		it.cancel()
+		it.cancel(nil)
 	}
 	m.mu.Unlock()
 }
@@ -963,10 +1006,11 @@ func (m *Manager) install(ctx context.Context, rel Release, it *item) error {
 
 	// 2. The package, to its exact size, going on from a download a cut
 	// connection left; then its whole SHA-256. A partial download stays
-	// only for a cut connection; anything else, Batal included, removes it.
+	// only for a cut connection, or when Keepin closes; anything else,
+	// Batal included, removes it.
 	pkg := m.partPath(rel)
 	if err := m.download(ctx, rel, it); err != nil {
-		if !keepsPartial(err) || ctx.Err() != nil {
+		if keep := closing(ctx) || keepsPartial(err) && ctx.Err() == nil; !keep {
 			m.dropPartial(rel)
 		}
 		return err
@@ -1360,6 +1404,11 @@ func (m *Manager) savePartial(rel Release, pt *partial) error {
 	return m.own.WriteFile(m.rel(m.partPath(rel))+".json", b, m.cfg.Replace)
 }
 
+// closing reports a transfer stopped because Keepin closes (Shutdown).
+func closing(ctx context.Context) bool {
+	return errors.Is(context.Cause(ctx), errClosing)
+}
+
 // keepsPartial reports a download failure worth going on from later: the
 // connection, not the package or the user.
 func keepsPartial(err error) bool {
@@ -1545,8 +1594,9 @@ func (m *Manager) downloadFrom(ctx context.Context, rel Release, it *item, pt *p
 			proof.Write(buf[:n])
 			done += int64(n)
 			m.progress(rel.Name, it, done)
-			// Confirmed early once, then every 4 MB: a stop leaves little
-			// that nothing proves (independent review of RC3-01).
+			// Confirmed early once, then every 4 MB. A stop in between
+			// leaves bytes nothing proves, and the file is kept whole
+			// (B1-01); a cut, Batal or closing Keepin confirm all of it.
 			if done-mark >= 4<<20 || (mark == start && done-start >= 256<<10) {
 				if err := confirm(done); err != nil {
 					return err
@@ -1559,7 +1609,7 @@ func (m *Manager) downloadFrom(ctx context.Context, rel Release, it *item, pt *p
 		}
 		if rerr != nil {
 			err := stalled(ctx, netErr(ctx, rerr))
-			if keepsPartial(err) {
+			if keepsPartial(err) || closing(ctx) {
 				confirm(done) // what came stays for the next try
 			}
 			return err

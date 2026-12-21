@@ -250,10 +250,11 @@ func (l *Ledger) Closed(rel string) {
 	l.mu.Unlock()
 }
 
-// Checkpoint records that the first size bytes Keepin wrote to the open
-// file rel have the SHA-256 sum, once they are on disk (synced): after a
-// stop, they prove the file is Keepin's, to go on from or to remove. A file
-// whose bytes differ is not Keepin's (Codex review RC3-01).
+// Checkpoint records that the size bytes Keepin wrote to the open file rel
+// have the SHA-256 sum, once they are on disk (synced): once the writer
+// closed it, or after a stop, a file holding exactly them is Keepin's, to
+// go on from or to remove. A file whose bytes differ, or that holds more,
+// is not Keepin's (Codex reviews RC3-01, B1-01).
 func (l *Ledger) Checkpoint(rel string, size int64, sum string) error {
 	rel, ok := clean(rel)
 	if !ok {
@@ -301,8 +302,9 @@ func (l *Ledger) Prove(rel string, f io.ReaderAt, from int64) (*Proof, error) {
 }
 
 // confirmFirst and confirmEvery are when a Writer records the bytes synced:
-// once early, so a stop leaves little that nothing proves, then every few
-// MB.
+// once early, then every few MB. A stop between two confirms leaves bytes
+// nothing proves, so the file is kept whole rather than gone on with or
+// removed (B1-01); writers confirm everything when they stop normally.
 var confirmFirst, confirmEvery int64 = 256 << 10, 4 << 20
 
 // Writer writes to f, adds what it writes to the proof, and syncs and

@@ -465,8 +465,10 @@ func TestExtractedFilesAreProvenAtOnce(t *testing.T) {
 }
 
 // Independent review of RC3-01: a component download confirms its bytes
-// early, so a stop soon after it began (here: while the transfer hangs)
-// leaves them proven rather than in staging for good.
+// early. A hard stop exactly at that confirm (here: the transfer hangs
+// there) leaves the file proven; one between confirms leaves bytes nothing
+// proves, and the file is kept whole (B1-01, TestCloseKeepsTheDownloadToGoOn
+// for closing Keepin).
 func TestDownloadConfirmsEarly(t *testing.T) {
 	e := newEnv(t)
 	content := []byte("1" + strings.Repeat(" tool body", 60000)) // 600 kB

@@ -3,6 +3,7 @@ package components
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -303,5 +304,66 @@ func TestExtractionFailingAtOnceLeavesNothing(t *testing.T) {
 	})
 	if len(left) != 0 {
 		t.Errorf("files left in staging: %v", left)
+	}
+}
+
+// Independent review of the B1-01 fix: closing Keepin during a package
+// download stops it as the jobs stop, with exactly the bytes it confirmed
+// on disk, so the next run goes on from them rather than keeping the file
+// aside and starting over.
+func TestCloseKeepsTheDownloadToGoOn(t *testing.T) {
+	e := newEnv(t)
+	content := []byte("1" + strings.Repeat(" tool body", 60000)) // 600 kB
+	r := e.pub.exeRelease("1", content)
+	h := &rangeHost{etag: `"v1"`}
+	e.pub.serve = h.serve(content, "/v1/tool.exe")
+	m := e.manager(t, r)
+	const sent = 300 << 10 // past the first confirm, short of the next
+	h.mu.Lock()
+	h.answer = func(w http.ResponseWriter, req *http.Request) bool {
+		w.Header().Set("ETag", `"v1"`)
+		w.Header().Set("Content-Length", fmt.Sprint(len(content)))
+		w.WriteHeader(http.StatusOK)
+		w.Write(content[:sent])
+		w.(http.Flusher).Flush()
+		<-req.Context().Done()
+		return true
+	}
+	h.mu.Unlock()
+	m.Install(YtDlp)
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if st, err := os.Stat(m.partPath(r)); err == nil && st.Size() >= sent {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the download did not start")
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := m.Shutdown(ctx); err != nil {
+		t.Fatalf("shutdown: %v", err)
+	}
+	if err := m.Install(YtDlp); err == nil {
+		t.Error("an install started after Shutdown")
+	}
+	// The next run.
+	before := len(h.ranges)
+	m2 := e.manager(t, r)
+	m2.Install(YtDlp)
+	if s := settle(t, m2, YtDlp); s.Phase != Ready {
+		t.Fatalf("going on: %v %v", s, s.Err)
+	}
+	h.mu.Lock()
+	asked := h.ranges[before:]
+	h.mu.Unlock()
+	if len(asked) != 1 || asked[0] != fmt.Sprintf("bytes=%d-", sent) {
+		t.Errorf("asked %q, want one request going on from %d", asked, sent)
+	}
+	if k, _ := os.ReadDir(filepath.Join(e.dir, "staging", "kept")); len(k) > 0 {
+		t.Errorf("Keepin's own download was set aside: %s", k[0].Name())
+	}
+	if b, _ := os.ReadFile(filepath.Join(e.dir, m2.Status(YtDlp).Installed.Dir, r.Exe)); !bytes.Equal(b, content) {
+		t.Error("the installed tool differs from the package")
 	}
 }
