@@ -49,3 +49,19 @@ a45e8d8 run 50717081626: success (both jobs)
 a45e8d8 run 50717075044: success (both jobs)
 Android ARM64 shared core (local, 80663a4, 93f07f6 and f2e3771): 29 packages build and vet; 21/21 test binaries link.
 Full suite and vet locally on 80663a4, 93f07f6 and f2e3771: pass (components in three parallel parts).
+
+--- beta.1 docs (de07477)
+de07477 run 50718231177: success (both jobs)
+de07477 run 50718226940: success (both jobs)
+
+--- beta.1 rebuilt (B1-01)
+595c615 run 50721462061: success (both jobs)
+595c615 run 50721456914: success (both jobs)
+8894dd4 run 50723180215: success (both jobs)
+8894dd4 run 50723174466: success (both jobs)
+9d59b81 run 50724756378: success (both jobs)
+9d59b81 run 50724753827: success (both jobs)
+afff8e6 run 50726748486: success (both jobs)   <- beta.1 code (rebuilt)
+afff8e6 run 50726741664: success (both jobs)
+Android ARM64 shared core (local, 595c615, 8894dd4, 9d59b81 and afff8e6): 29 packages build and vet; 21/21 test binaries link.
+Full suite and vet locally on 595c615, 8894dd4, 9d59b81 and afff8e6: pass (components in three parallel parts).

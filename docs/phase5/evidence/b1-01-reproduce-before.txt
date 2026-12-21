@@ -1,0 +1,63 @@
+Codex review_beta1_test.go (B1-01) on de07477 (= beta.1 code f2e3771), before any fix:
+go test -count=3 -v -run '^TestBeta1' ./internal/components
+
+=== RUN   TestBeta1LongerReplacement
+=== RUN   TestBeta1LongerReplacement/1
+    review_beta1_test.go:44: confirmed=1 replacement=21 last range="bytes=1-": no intact replacement left
+=== RUN   TestBeta1LongerReplacement/50000
+    review_beta1_test.go:44: confirmed=50000 replacement=50020 last range="bytes=50000-": no intact replacement left
+--- FAIL: TestBeta1LongerReplacement (1.91s)
+    --- FAIL: TestBeta1LongerReplacement/1 (0.99s)
+    --- FAIL: TestBeta1LongerReplacement/50000 (0.91s)
+=== RUN   TestBeta1PreserveLongerAfterStop
+=== RUN   TestBeta1PreserveLongerAfterStop/Hapus
+    review_beta1_test.go:89: replacement missing after Hapus
+=== RUN   TestBeta1PreserveLongerAfterStop/Nanti
+    review_beta1_test.go:89: replacement missing after Nanti
+=== RUN   TestBeta1PreserveLongerAfterStop/RetryAfterRestart
+    review_beta1_test.go:89: replacement missing after RetryAfterRestart
+--- FAIL: TestBeta1PreserveLongerAfterStop (1.74s)
+    --- FAIL: TestBeta1PreserveLongerAfterStop/Hapus (0.44s)
+    --- FAIL: TestBeta1PreserveLongerAfterStop/Nanti (0.45s)
+    --- FAIL: TestBeta1PreserveLongerAfterStop/RetryAfterRestart (0.85s)
+=== RUN   TestBeta1LongerReplacement
+=== RUN   TestBeta1LongerReplacement/1
+    review_beta1_test.go:44: confirmed=1 replacement=21 last range="bytes=1-": no intact replacement left
+=== RUN   TestBeta1LongerReplacement/50000
+    review_beta1_test.go:44: confirmed=50000 replacement=50020 last range="bytes=50000-": no intact replacement left
+--- FAIL: TestBeta1LongerReplacement (1.83s)
+    --- FAIL: TestBeta1LongerReplacement/1 (0.92s)
+    --- FAIL: TestBeta1LongerReplacement/50000 (0.91s)
+=== RUN   TestBeta1PreserveLongerAfterStop
+=== RUN   TestBeta1PreserveLongerAfterStop/Hapus
+    review_beta1_test.go:89: replacement missing after Hapus
+=== RUN   TestBeta1PreserveLongerAfterStop/Nanti
+    review_beta1_test.go:89: replacement missing after Nanti
+=== RUN   TestBeta1PreserveLongerAfterStop/RetryAfterRestart
+    review_beta1_test.go:89: replacement missing after RetryAfterRestart
+--- FAIL: TestBeta1PreserveLongerAfterStop (1.97s)
+    --- FAIL: TestBeta1PreserveLongerAfterStop/Hapus (0.55s)
+    --- FAIL: TestBeta1PreserveLongerAfterStop/Nanti (0.46s)
+    --- FAIL: TestBeta1PreserveLongerAfterStop/RetryAfterRestart (0.96s)
+=== RUN   TestBeta1LongerReplacement
+=== RUN   TestBeta1LongerReplacement/1
+    review_beta1_test.go:44: confirmed=1 replacement=21 last range="bytes=1-": no intact replacement left
+=== RUN   TestBeta1LongerReplacement/50000
+    review_beta1_test.go:44: confirmed=50000 replacement=50020 last range="bytes=50000-": no intact replacement left
+--- FAIL: TestBeta1LongerReplacement (1.85s)
+    --- FAIL: TestBeta1LongerReplacement/1 (0.94s)
+    --- FAIL: TestBeta1LongerReplacement/50000 (0.91s)
+=== RUN   TestBeta1PreserveLongerAfterStop
+=== RUN   TestBeta1PreserveLongerAfterStop/Hapus
+    review_beta1_test.go:89: replacement missing after Hapus
+=== RUN   TestBeta1PreserveLongerAfterStop/Nanti
+    review_beta1_test.go:89: replacement missing after Nanti
+=== RUN   TestBeta1PreserveLongerAfterStop/RetryAfterRestart
+    review_beta1_test.go:89: replacement missing after RetryAfterRestart
+--- FAIL: TestBeta1PreserveLongerAfterStop (1.77s)
+    --- FAIL: TestBeta1PreserveLongerAfterStop/Hapus (0.47s)
+    --- FAIL: TestBeta1PreserveLongerAfterStop/Nanti (0.41s)
+    --- FAIL: TestBeta1PreserveLongerAfterStop/RetryAfterRestart (0.88s)
+FAIL
+FAIL	keepin.my.id/desktop/internal/components	11.383s
+FAIL

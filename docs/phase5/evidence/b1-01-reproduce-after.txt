@@ -1,0 +1,180 @@
+Codex's REVIEW.md command (plus the close and early-confirm tests) on afff8e6 (beta.1 code), after the fix:
+go test -count=3 -v -run '^Test(Beta1|RC4|AfterACut|RetryAfterACut|AlteredPartial|CutDownload|ReplacedPartial|CloseKeeps|CloseWhileChecking|DownloadConfirmsEarly)' ./internal/components
+
+=== RUN   TestCutDownloadGoesOnWhereItStopped
+--- PASS: TestCutDownloadGoesOnWhereItStopped (1.38s)
+=== RUN   TestAlteredPartialIsKeptAndStartedOver
+--- PASS: TestAlteredPartialIsKeptAndStartedOver (1.32s)
+=== RUN   TestAlteredPartialIsRefusedAndDropped
+--- PASS: TestAlteredPartialIsRefusedAndDropped (1.80s)
+=== RUN   TestReplacedPartialIsNeitherResumedNorTrimmed
+=== RUN   TestReplacedPartialIsNeitherResumedNorTrimmed/extra_0
+=== RUN   TestReplacedPartialIsNeitherResumedNorTrimmed/extra_70000
+--- PASS: TestReplacedPartialIsNeitherResumedNorTrimmed (3.54s)
+    --- PASS: TestReplacedPartialIsNeitherResumedNorTrimmed/extra_0 (1.29s)
+    --- PASS: TestReplacedPartialIsNeitherResumedNorTrimmed/extra_70000 (2.25s)
+=== RUN   TestDownloadConfirmsEarly
+--- PASS: TestDownloadConfirmsEarly (1.03s)
+=== RUN   TestBeta1LongerReplacement
+=== RUN   TestBeta1LongerReplacement/1
+=== RUN   TestBeta1LongerReplacement/50000
+--- PASS: TestBeta1LongerReplacement (3.43s)
+    --- PASS: TestBeta1LongerReplacement/1 (2.27s)
+    --- PASS: TestBeta1LongerReplacement/50000 (1.16s)
+=== RUN   TestBeta1PreserveLongerAfterStop
+=== RUN   TestBeta1PreserveLongerAfterStop/Hapus
+=== RUN   TestBeta1PreserveLongerAfterStop/Nanti
+=== RUN   TestBeta1PreserveLongerAfterStop/RetryAfterRestart
+--- PASS: TestBeta1PreserveLongerAfterStop (2.48s)
+    --- PASS: TestBeta1PreserveLongerAfterStop/Hapus (0.71s)
+    --- PASS: TestBeta1PreserveLongerAfterStop/Nanti (0.63s)
+    --- PASS: TestBeta1PreserveLongerAfterStop/RetryAfterRestart (1.14s)
+=== RUN   TestRC4RetryInSameSession
+=== RUN   TestRC4RetryInSameSession/extra_0
+=== RUN   TestRC4RetryInSameSession/extra_70000
+--- PASS: TestRC4RetryInSameSession (2.52s)
+    --- PASS: TestRC4RetryInSameSession/extra_0 (1.29s)
+    --- PASS: TestRC4RetryInSameSession/extra_70000 (1.23s)
+=== RUN   TestRC4IntactRetryInSameSession
+--- PASS: TestRC4IntactRetryInSameSession (1.18s)
+=== RUN   TestAfterACutInTheSameRun
+=== RUN   TestAfterACutInTheSameRun/Hapus_replaced=false
+=== RUN   TestAfterACutInTheSameRun/Hapus_replaced=true
+=== RUN   TestAfterACutInTheSameRun/Nanti_replaced=false
+=== RUN   TestAfterACutInTheSameRun/Nanti_replaced=true
+=== RUN   TestAfterACutInTheSameRun/Batal_replaced=false
+=== RUN   TestAfterACutInTheSameRun/Batal_replaced=true
+--- PASS: TestAfterACutInTheSameRun (3.76s)
+    --- PASS: TestAfterACutInTheSameRun/Hapus_replaced=false (0.59s)
+    --- PASS: TestAfterACutInTheSameRun/Hapus_replaced=true (0.69s)
+    --- PASS: TestAfterACutInTheSameRun/Nanti_replaced=false (0.59s)
+    --- PASS: TestAfterACutInTheSameRun/Nanti_replaced=true (0.63s)
+    --- PASS: TestAfterACutInTheSameRun/Batal_replaced=false (0.69s)
+    --- PASS: TestAfterACutInTheSameRun/Batal_replaced=true (0.57s)
+=== RUN   TestRetryAfterACutKeepsResuming
+--- PASS: TestRetryAfterACutKeepsResuming (1.55s)
+=== RUN   TestCloseKeepsTheDownloadToGoOn
+--- PASS: TestCloseKeepsTheDownloadToGoOn (1.59s)
+=== RUN   TestCloseWhileCheckingKeepsThePackage
+--- PASS: TestCloseWhileCheckingKeepsThePackage (1.05s)
+=== RUN   TestCloseWhileCheckingAnExecutableLeavesNoRecord
+--- PASS: TestCloseWhileCheckingAnExecutableLeavesNoRecord (1.25s)
+=== RUN   TestCutDownloadGoesOnWhereItStopped
+--- PASS: TestCutDownloadGoesOnWhereItStopped (1.28s)
+=== RUN   TestAlteredPartialIsKeptAndStartedOver
+--- PASS: TestAlteredPartialIsKeptAndStartedOver (1.37s)
+=== RUN   TestAlteredPartialIsRefusedAndDropped
+--- PASS: TestAlteredPartialIsRefusedAndDropped (1.58s)
+=== RUN   TestReplacedPartialIsNeitherResumedNorTrimmed
+=== RUN   TestReplacedPartialIsNeitherResumedNorTrimmed/extra_0
+=== RUN   TestReplacedPartialIsNeitherResumedNorTrimmed/extra_70000
+--- PASS: TestReplacedPartialIsNeitherResumedNorTrimmed (2.57s)
+    --- PASS: TestReplacedPartialIsNeitherResumedNorTrimmed/extra_0 (1.21s)
+    --- PASS: TestReplacedPartialIsNeitherResumedNorTrimmed/extra_70000 (1.36s)
+=== RUN   TestDownloadConfirmsEarly
+--- PASS: TestDownloadConfirmsEarly (1.03s)
+=== RUN   TestBeta1LongerReplacement
+=== RUN   TestBeta1LongerReplacement/1
+=== RUN   TestBeta1LongerReplacement/50000
+--- PASS: TestBeta1LongerReplacement (2.39s)
+    --- PASS: TestBeta1LongerReplacement/1 (1.11s)
+    --- PASS: TestBeta1LongerReplacement/50000 (1.28s)
+=== RUN   TestBeta1PreserveLongerAfterStop
+=== RUN   TestBeta1PreserveLongerAfterStop/Hapus
+=== RUN   TestBeta1PreserveLongerAfterStop/Nanti
+=== RUN   TestBeta1PreserveLongerAfterStop/RetryAfterRestart
+--- PASS: TestBeta1PreserveLongerAfterStop (2.40s)
+    --- PASS: TestBeta1PreserveLongerAfterStop/Hapus (0.62s)
+    --- PASS: TestBeta1PreserveLongerAfterStop/Nanti (0.65s)
+    --- PASS: TestBeta1PreserveLongerAfterStop/RetryAfterRestart (1.12s)
+=== RUN   TestRC4RetryInSameSession
+=== RUN   TestRC4RetryInSameSession/extra_0
+=== RUN   TestRC4RetryInSameSession/extra_70000
+--- PASS: TestRC4RetryInSameSession (2.49s)
+    --- PASS: TestRC4RetryInSameSession/extra_0 (1.28s)
+    --- PASS: TestRC4RetryInSameSession/extra_70000 (1.20s)
+=== RUN   TestRC4IntactRetryInSameSession
+--- PASS: TestRC4IntactRetryInSameSession (1.16s)
+=== RUN   TestAfterACutInTheSameRun
+=== RUN   TestAfterACutInTheSameRun/Hapus_replaced=false
+=== RUN   TestAfterACutInTheSameRun/Hapus_replaced=true
+=== RUN   TestAfterACutInTheSameRun/Nanti_replaced=false
+=== RUN   TestAfterACutInTheSameRun/Nanti_replaced=true
+=== RUN   TestAfterACutInTheSameRun/Batal_replaced=false
+=== RUN   TestAfterACutInTheSameRun/Batal_replaced=true
+--- PASS: TestAfterACutInTheSameRun (4.05s)
+    --- PASS: TestAfterACutInTheSameRun/Hapus_replaced=false (0.67s)
+    --- PASS: TestAfterACutInTheSameRun/Hapus_replaced=true (0.64s)
+    --- PASS: TestAfterACutInTheSameRun/Nanti_replaced=false (0.52s)
+    --- PASS: TestAfterACutInTheSameRun/Nanti_replaced=true (0.72s)
+    --- PASS: TestAfterACutInTheSameRun/Batal_replaced=false (0.75s)
+    --- PASS: TestAfterACutInTheSameRun/Batal_replaced=true (0.75s)
+=== RUN   TestRetryAfterACutKeepsResuming
+--- PASS: TestRetryAfterACutKeepsResuming (1.50s)
+=== RUN   TestCloseKeepsTheDownloadToGoOn
+--- PASS: TestCloseKeepsTheDownloadToGoOn (1.51s)
+=== RUN   TestCloseWhileCheckingKeepsThePackage
+--- PASS: TestCloseWhileCheckingKeepsThePackage (0.91s)
+=== RUN   TestCloseWhileCheckingAnExecutableLeavesNoRecord
+--- PASS: TestCloseWhileCheckingAnExecutableLeavesNoRecord (1.12s)
+=== RUN   TestCutDownloadGoesOnWhereItStopped
+--- PASS: TestCutDownloadGoesOnWhereItStopped (1.19s)
+=== RUN   TestAlteredPartialIsKeptAndStartedOver
+--- PASS: TestAlteredPartialIsKeptAndStartedOver (1.09s)
+=== RUN   TestAlteredPartialIsRefusedAndDropped
+--- PASS: TestAlteredPartialIsRefusedAndDropped (1.46s)
+=== RUN   TestReplacedPartialIsNeitherResumedNorTrimmed
+=== RUN   TestReplacedPartialIsNeitherResumedNorTrimmed/extra_0
+=== RUN   TestReplacedPartialIsNeitherResumedNorTrimmed/extra_70000
+--- PASS: TestReplacedPartialIsNeitherResumedNorTrimmed (2.38s)
+    --- PASS: TestReplacedPartialIsNeitherResumedNorTrimmed/extra_0 (1.13s)
+    --- PASS: TestReplacedPartialIsNeitherResumedNorTrimmed/extra_70000 (1.25s)
+=== RUN   TestDownloadConfirmsEarly
+--- PASS: TestDownloadConfirmsEarly (1.08s)
+=== RUN   TestBeta1LongerReplacement
+=== RUN   TestBeta1LongerReplacement/1
+=== RUN   TestBeta1LongerReplacement/50000
+--- PASS: TestBeta1LongerReplacement (2.33s)
+    --- PASS: TestBeta1LongerReplacement/1 (1.07s)
+    --- PASS: TestBeta1LongerReplacement/50000 (1.26s)
+=== RUN   TestBeta1PreserveLongerAfterStop
+=== RUN   TestBeta1PreserveLongerAfterStop/Hapus
+=== RUN   TestBeta1PreserveLongerAfterStop/Nanti
+=== RUN   TestBeta1PreserveLongerAfterStop/RetryAfterRestart
+--- PASS: TestBeta1PreserveLongerAfterStop (2.24s)
+    --- PASS: TestBeta1PreserveLongerAfterStop/Hapus (0.66s)
+    --- PASS: TestBeta1PreserveLongerAfterStop/Nanti (0.49s)
+    --- PASS: TestBeta1PreserveLongerAfterStop/RetryAfterRestart (1.09s)
+=== RUN   TestRC4RetryInSameSession
+=== RUN   TestRC4RetryInSameSession/extra_0
+=== RUN   TestRC4RetryInSameSession/extra_70000
+--- PASS: TestRC4RetryInSameSession (2.19s)
+    --- PASS: TestRC4RetryInSameSession/extra_0 (1.04s)
+    --- PASS: TestRC4RetryInSameSession/extra_70000 (1.15s)
+=== RUN   TestRC4IntactRetryInSameSession
+--- PASS: TestRC4IntactRetryInSameSession (0.96s)
+=== RUN   TestAfterACutInTheSameRun
+=== RUN   TestAfterACutInTheSameRun/Hapus_replaced=false
+=== RUN   TestAfterACutInTheSameRun/Hapus_replaced=true
+=== RUN   TestAfterACutInTheSameRun/Nanti_replaced=false
+=== RUN   TestAfterACutInTheSameRun/Nanti_replaced=true
+=== RUN   TestAfterACutInTheSameRun/Batal_replaced=false
+=== RUN   TestAfterACutInTheSameRun/Batal_replaced=true
+--- PASS: TestAfterACutInTheSameRun (3.47s)
+    --- PASS: TestAfterACutInTheSameRun/Hapus_replaced=false (0.58s)
+    --- PASS: TestAfterACutInTheSameRun/Hapus_replaced=true (0.52s)
+    --- PASS: TestAfterACutInTheSameRun/Nanti_replaced=false (0.56s)
+    --- PASS: TestAfterACutInTheSameRun/Nanti_replaced=true (0.64s)
+    --- PASS: TestAfterACutInTheSameRun/Batal_replaced=false (0.51s)
+    --- PASS: TestAfterACutInTheSameRun/Batal_replaced=true (0.66s)
+=== RUN   TestRetryAfterACutKeepsResuming
+--- PASS: TestRetryAfterACutKeepsResuming (1.34s)
+=== RUN   TestCloseKeepsTheDownloadToGoOn
+--- PASS: TestCloseKeepsTheDownloadToGoOn (1.53s)
+=== RUN   TestCloseWhileCheckingKeepsThePackage
+--- PASS: TestCloseWhileCheckingKeepsThePackage (0.88s)
+=== RUN   TestCloseWhileCheckingAnExecutableLeavesNoRecord
+--- PASS: TestCloseWhileCheckingAnExecutableLeavesNoRecord (1.21s)
+PASS
+ok  	keepin.my.id/desktop/internal/components	76.970s
+exit 0
