@@ -248,3 +248,12 @@ func TestNewerFileKeyedInAnotherCaseIsNeverOverwritten(t *testing.T) {
 		})
 	}
 }
+
+// The update channel is stable, beta or the running version's own.
+func TestUpdateChannelNormalized(t *testing.T) {
+	for in, want := range map[string]string{"stable": "stable", "beta": "beta", "": "", "nightly": "", "Beta": ""} {
+		if got := (Settings{UpdateChannel: in}).Normalize().UpdateChannel; got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}

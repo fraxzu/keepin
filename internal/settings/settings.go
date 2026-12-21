@@ -53,6 +53,10 @@ type Settings struct {
 	// AutoUpdate is whether Keepin checks for updates by itself while open
 	// (PRD 9.4); missing means on.
 	AutoUpdate *bool `json:"autoUpdate,omitempty"`
+	// UpdateChannel is the release channel the user picked, "stable" or
+	// "beta"; empty follows the running version (a pre-release follows
+	// Beta).
+	UpdateChannel string `json:"updateChannel,omitempty"`
 }
 
 // AutoUpdates reports whether Keepin checks for updates by itself.
@@ -99,6 +103,9 @@ func (s Settings) Normalize() Settings {
 	}
 	if s.Folder != "" && !filepath.IsAbs(s.Folder) {
 		s.Folder = ""
+	}
+	if s.UpdateChannel != "stable" && s.UpdateChannel != "beta" {
+		s.UpdateChannel = ""
 	}
 	clean := map[string]Choice{}
 	for name, c := range s.Components {
