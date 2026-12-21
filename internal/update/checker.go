@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -176,6 +177,19 @@ func New(cfg Config) *Checker {
 				c.st = withFloor(c.st, ch, Last{Version: v})
 			}
 		}
+		// Only expose signed offers and notes to the UI. A stale copy
+		// needs a fresh check even if the previous one was recent.
+		if a := c.st.Available; a != nil && c.On() {
+			if err := c.verifyOffer(c.st); err != nil {
+				c.st.Available, c.st.Ready = nil, ""
+				c.st.CheckedAt = time.Time{}
+			} else if c.st.Ready != "" {
+				name := downloadName(*a)
+				if fi, err := os.Lstat(filepath.Join(cfg.Dir, name)); c.st.Ready != name || err != nil || !fi.Mode().IsRegular() || fi.Size() != a.Size {
+					c.st.Ready = ""
+				}
+			}
+		}
 		if switched {
 			c.removeStaleLocked()
 		}
@@ -263,6 +277,7 @@ func (c *Checker) State() State {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	st := c.st
+	st.Floors = maps.Clone(st.Floors)
 	if st.Available != nil {
 		a := *st.Available
 		st.Available = &a
@@ -293,21 +308,39 @@ func (c *Checker) ReadyToApply() (string, *Artifact, bool) {
 	if !c.On() {
 		return "", nil, false
 	}
-	st := c.State()
-	if st.Available == nil || st.Ready == "" {
+	// Closing must not wait for an in-flight network transfer.
+	if !c.busy.TryLock() {
 		return "", nil, false
 	}
-	ch := c.Channel()
+	defer c.busy.Unlock()
+	st := c.State()
+	if st.Available == nil || st.Ready != downloadName(*st.Available) || c.verifyOffer(st) != nil {
+		return "", nil, false
+	}
+	return filepath.Join(c.cfg.Dir, st.Ready), st.Available, true
+}
+
+func downloadName(a Artifact) string { return "Keepin-" + a.SHA256[:16] + ".exe" }
+
+// verifyOffer binds cached metadata to the selected channel and its
+// latest accepted serial. Call during construction or while holding busy.
+func (c *Checker) verifyOffer(st State) error {
+	ch := c.channel
+	if stateChannel(st) != ch {
+		return ErrChannel
+	}
 	raw, err := os.ReadFile(c.manifestCopy(ch))
 	if err != nil {
-		return "", nil, false
+		return err
 	}
-	m, newer, err := Verify(raw, Check{Keys: c.cfg.Keys, Channel: ch, Running: c.cfg.Running, Now: c.cfg.Now()})
-	if err != nil || !newer || m.App != *st.Available {
-		return "", nil, false
+	m, newer, err := Verify(raw, Check{Keys: c.cfg.Keys, Channel: ch, Running: c.cfg.Running, Now: c.cfg.Now(), Last: floorOf(st, ch)})
+	if err != nil {
+		return err
 	}
-	a := m.App
-	return filepath.Join(c.cfg.Dir, st.Ready), &a, true
+	if !newer || st.Available == nil || m.App != *st.Available {
+		return ErrArtifact
+	}
+	return nil
 }
 
 // Due reports whether a check is due: none yet, the last a day ago, and
@@ -405,13 +438,21 @@ func (c *Checker) Check(ctx context.Context) (*Artifact, error) {
 	} else {
 		next.Available, next.Ready = nil, ""
 	}
-	if err := c.saveLocked(next); err != nil {
+	// Keep the signed proof before advertising the offer. If saving
+	// update.json fails, the copy still protects the floor on restart.
+	if err := fsutil.WriteAtomic(c.manifestCopy(ch), raw, c.cfg.Replace); err != nil {
 		return nil, err
 	}
-	// The last valid manifest, kept for the floor it sets.
-	_ = fsutil.WriteAtomic(c.manifestCopy(ch), raw, c.cfg.Replace)
+	if err := c.saveLocked(next); err != nil {
+		c.st = next
+		return nil, err
+	}
 	c.removeStaleLocked()
-	return next.Available, nil
+	if next.Available == nil {
+		return nil, nil
+	}
+	offer := *next.Available
+	return &offer, nil
 }
 
 // removeStaleLocked removes downloads other than the one ready: only the
@@ -509,7 +550,10 @@ func (c *Checker) Download(ctx context.Context, progress func(done, total int64)
 	if err := a.valid(); err != nil {
 		return "", err
 	}
-	name := "Keepin-" + a.SHA256[:16] + ".exe"
+	if err := c.verifyOffer(st); err != nil {
+		return "", err
+	}
+	name := downloadName(a)
 	final := filepath.Join(c.cfg.Dir, name)
 	if st.Ready == name {
 		if f, err := os.Open(final); err == nil {

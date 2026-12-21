@@ -244,3 +244,97 @@ func TestOfficialAddress(t *testing.T) {
 		t.Error("on without keys")
 	}
 }
+
+func TestCachedOfferNeedsCurrentSignedManifest(t *testing.T) {
+	h, s, dir := newChannels(t), newSigner(t), t.TempDir()
+	h.publish(t, s, ChannelBeta, 7, "1.1.0-beta.1")
+	c := h.checker(s, dir, ChannelBeta, "1.0.0")
+	if _, err := c.Check(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Download(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	// A renewed manifest may offer the same bytes under a new serial.
+	path := c.manifestCopy(ChannelBeta)
+	old, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.publish(t, s, ChannelBeta, 8, "1.1.0-beta.1")
+	if _, err := c.Check(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := c.ReadyToApply(); !ok {
+		t.Fatal("renewed offer missing")
+	}
+	if err := os.WriteFile(path, old, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := c.ReadyToApply(); ok {
+		t.Error("older manifest accepted at close")
+	}
+	if _, err := c.Download(t.Context(), nil); !errors.Is(err, ErrRollback) {
+		t.Errorf("download: %v", err)
+	}
+	after := h.checker(s, dir, ChannelBeta, "1.0.0")
+	if st := after.State(); st.Available != nil || st.Ready != "" || !after.Due() {
+		t.Error("stale offer presented on restart")
+	}
+}
+
+func TestSnapshotAndReadyFilename(t *testing.T) {
+	h, s := newChannels(t), newSigner(t)
+	h.publish(t, s, ChannelBeta, 9, "1.1.0")
+	c := h.checker(s, t.TempDir(), ChannelBeta, "1.0.0")
+	offer, err := c.Check(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	offer.Size++
+	st := c.State()
+	st.Floors[ChannelBeta] = Last{}
+	if c.State().Floors[ChannelBeta].Version != 9 || c.State().Available.Size == offer.Size {
+		t.Fatal("snapshot changed checker state")
+	}
+	if _, err := c.Download(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	c.st.Ready = "../other.exe"
+	if _, _, ok := c.ReadyToApply(); ok {
+		t.Fatal("noncanonical file accepted")
+	}
+}
+
+func TestStableExcludesPrereleases(t *testing.T) {
+	h, s := newChannels(t), newSigner(t)
+	h.publish(t, s, ChannelStable, 4, "1.1.0-beta.1")
+	c := h.checker(s, t.TempDir(), ChannelStable, "1.0.0")
+	if a, err := c.Check(t.Context()); a != nil || !errors.Is(err, ErrChannel) {
+		t.Errorf("stable: %+v %v", a, err)
+	}
+}
+
+func TestLegacyStableOffer(t *testing.T) {
+	h, s, dir := newChannels(t), newSigner(t), t.TempDir()
+	h.publish(t, s, ChannelStable, 4, "1.1.0")
+	c := h.checker(s, dir, ChannelStable, "1.0.0")
+	if _, err := c.Check(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Download(t.Context(), nil); err != nil {
+		t.Fatal(err)
+	}
+	st := c.State()
+	st.Channel = ""
+	if err := c.file.Save(st); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := h.checker(s, dir, "", "1.0.0").ReadyToApply(); !ok {
+		t.Fatal("legacy stable offer lost")
+	}
+	beta := h.checker(s, dir, "", "1.0.1-beta.1")
+	if _, _, ok := beta.ReadyToApply(); ok || beta.State().Available != nil {
+		t.Fatal("legacy stable offer on beta")
+	}
+}

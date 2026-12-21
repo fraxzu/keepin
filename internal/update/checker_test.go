@@ -187,7 +187,8 @@ func TestCurrentOrForeignManifest(t *testing.T) {
 	if c.State().Available != nil {
 		t.Error("a foreign manifest offered an app")
 	}
-	h.publish(t, s, 8, "0.4.0-phase4", []byte("the running one"))
+	c.cfg.Running = "0.4.0"
+	h.publish(t, s, 8, c.cfg.Running, []byte("the running one"))
 	if a, err := c.Check(context.Background()); err != nil || a != nil {
 		t.Errorf("current: %+v %v", a, err)
 	}

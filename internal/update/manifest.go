@@ -133,7 +133,7 @@ func Verify(raw []byte, c Check) (*Manifest, bool, error) {
 		return nil, false, fmt.Errorf("%w: schema %d", ErrNewer, m.SchemaVersion)
 	case m.SchemaVersion < 1 || m.Version < 1 || m.Expires.IsZero():
 		return nil, false, fmt.Errorf("%w: schema, version or expiry missing", ErrFormat)
-	case m.Channel != c.Channel:
+	case !ValidChannel(m.Channel) || m.Channel != c.Channel:
 		return nil, false, fmt.Errorf("%w: %q", ErrChannel, m.Channel)
 	case !c.Now.Before(m.Expires):
 		return nil, false, fmt.Errorf("%w: on %s", ErrExpired, m.Expires.UTC().Format(time.RFC3339))
@@ -149,6 +149,9 @@ func Verify(raw []byte, c Check) (*Manifest, bool, error) {
 	}
 	if cmp < 0 {
 		return &m, false, fmt.Errorf("%w: %s while %s runs", ErrDowngrade, m.App.Version, c.Running)
+	}
+	if m.Channel == ChannelStable && DefaultChannel(m.App.Version) == ChannelBeta {
+		return nil, false, fmt.Errorf("%w: pre-release on Stable", ErrChannel)
 	}
 	return &m, cmp > 0, nil
 }
@@ -183,7 +186,7 @@ func (a Artifact) valid() error {
 	case err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil:
 		return fmt.Errorf("%w: %q", ErrUnsafeAddr, a.URL)
 	case a.Notes != "":
-		if n, err := url.Parse(a.Notes); err != nil || n.Scheme != "https" || n.Host == "" {
+		if n, err := url.Parse(a.Notes); err != nil || n.Scheme != "https" || n.Host == "" || n.User != nil {
 			return fmt.Errorf("%w: notes", ErrUnsafeAddr)
 		}
 	}
