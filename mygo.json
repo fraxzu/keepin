@@ -1,0 +1,10 @@
+{
+  "name": "Keepin",
+  "identifier": "id.my.keepin.android",
+  "version": "0.1.0",
+  "main": "./cmd/keepin-mobile",
+  "android": {
+    "minSdk": 26,
+    "gradle": { "networkTimeout": 120000 }
+  }
+}
