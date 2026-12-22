@@ -1,10 +1,13 @@
 {
   "name": "Keepin",
   "identifier": "id.my.keepin.android",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "main": "./cmd/keepin-mobile",
   "android": {
     "minSdk": 26,
+    "adaptiveIcon": { "foreground": "resources/icon-foreground.png", "background": "#15110C" },
+    "splash": "#FFFFFF",
+    "splashDark": "#121211",
     "gradle": { "networkTimeout": 120000 }
   }
 }
