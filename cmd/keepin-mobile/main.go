@@ -26,7 +26,25 @@ func main() {
 		}
 		a := newApp(root, newEngine(), realPhone{})
 		w := mygo.NewWindow(mygo.WindowOptions{Title: "Keepin", Width: 392, Height: 820, Content: ui.View(a.view)})
+		field, err := phone.NewLinkField(w, func(text string, submit bool) {
+			if a.looking.Peek() {
+				return
+			}
+			a.input.Set(text)
+			if submit {
+				a.check()
+			}
+		})
+		if err == nil {
+			a.field.Set(field)
+		} else {
+			log.Print("Native link field unavailable, using MyGo text input")
+		}
 		w.OnClosed(func() {
+			if field != nil {
+				a.field.Set(nil)
+				field.Close()
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
 			a.close(ctx)

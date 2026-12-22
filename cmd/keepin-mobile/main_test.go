@@ -406,6 +406,18 @@ func TestVerificationActions(t *testing.T) {
 		t.Fatalf("unexpected verification: %q", tt.Texts())
 	}
 	click(t, tt, "Buka di YouTube")
+	a.share("https://youtu.be/aaaaaaaaaaa?si=again")
+	tt.Frame()
+	if a.looking.Peek() || !tt.HasText("bukan bot") {
+		t.Fatal("returning from YouTube retried the refusal")
+	}
+	a.input.Set("")
+	tt.Frame()
+	a.share("https://youtube.com/shorts/aaaaaaaaaaa")
+	tt.Frame()
+	if a.looking.Peek() || !tt.HasText("cek terakhir") || calls.Load() != 1 {
+		t.Fatal("shared URL variant retried the refusal")
+	}
 	a.connectionChanged(phone.Connection{Transport: "cellular", Validated: true})
 	tt.Frame()
 	if len(p.opened) != 1 || p.opened[0] != watch || a.looking.Peek() || calls.Load() != 1 {

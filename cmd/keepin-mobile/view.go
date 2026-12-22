@@ -83,9 +83,15 @@ func (a *app) linkCard() {
 				ui.Text(connectionText(c)).Style(muted)
 			}
 		})
-		ui.TextInput(a.input).Keyboard(ui.KeyboardURL).ReturnKey(ui.ReturnGo).Autocorrect(false).Capitalize(ui.CapitalizeNone).
-			Placeholder("Tempel tautan video atau Shorts").OnSubmit(a.check).Label("Tautan YouTube").
-			Style(s.Width(s.Fill), s.Height(50), s.Radius(12), s.PaddingX(12)).Disabled(a.looking.Get)
+		ui.Dynamic(func() {
+			if field := a.field.Get(); field != nil {
+				ui.WebView(field.View).Style(s.Width(s.Fill), s.Height(50), s.Radius(12))
+				return
+			}
+			ui.TextInput(a.input).Keyboard(ui.KeyboardURL).ReturnKey(ui.ReturnGo).Autocorrect(false).Capitalize(ui.CapitalizeNone).
+				Placeholder("Tempel tautan video atau Shorts").OnSubmit(a.check).Label("Tautan YouTube").
+				Style(s.Width(s.Fill), s.Height(50), s.Radius(12), s.PaddingX(12)).Disabled(a.looking.Get)
+		})
 		ui.Dynamic(func() {
 			if a.looking.Get() {
 				ui.ProgressBar(-1.0).Style(s.Width(s.Fill))
@@ -99,8 +105,10 @@ func (a *app) linkCard() {
 						a.status.Set("Tidak ada teks yang bisa ditempel.")
 						return
 					}
-					a.input.Set(value)
-					a.status.Set("")
+					if value != a.input.Peek() {
+						a.replaceInput(value)
+						a.status.Set("")
+					}
 				})
 				ui.PrimaryButton("Cek tautan").Style(pill, s.Grow(1)).OnClick(a.check)
 			})

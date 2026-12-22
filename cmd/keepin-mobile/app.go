@@ -58,6 +58,7 @@ type app struct {
 	service *service
 
 	input, status *ui.Signal[string]
+	field         *ui.Signal[*phone.LinkField]
 	looking       *ui.Signal[bool]
 	connection    *ui.Signal[phone.Connection]
 	diagnostic    *ui.Signal[string]
@@ -74,6 +75,9 @@ type app struct {
 	pendingID    string
 	checkedInput string
 	recent       lookupCache
+	// Only an explicit check can retry the last verification. Android can
+	// deliver the same shared link again when returning from YouTube.
+	verificationID string
 
 	// post runs fn on the window's thread, once there is one.
 	postMu sync.Mutex
@@ -85,6 +89,7 @@ func newApp(root string, eng jobs.Engine, ph device) *app {
 	a := &app{
 		dir: media, engine: eng, phone: ph,
 		input: ui.NewSignal(""), status: ui.NewSignal(""),
+		field:      ui.NewSignal[*phone.LinkField](nil),
 		looking:    ui.NewSignal(false),
 		diagnostic: ui.NewSignal(""),
 		connection: ui.NewSignal(phone.Connection{}), refused: ui.NewSignal(""),
@@ -217,20 +222,46 @@ func (a *app) stopLookup() {
 	}
 	a.turn++
 	a.pendingID = ""
-	a.looking.Set(false)
+	if a.looking.Peek() {
+		a.looking.Set(false)
+		a.syncField()
+	}
 }
 
-// share takes the text another app shared to Keepin: its link is looked up
-// at once, and nothing is downloaded before the user chooses.
+func (a *app) syncField() {
+	if field := a.field.Peek(); field != nil {
+		field.Update(a.input.Peek(), a.looking.Peek())
+	}
+}
+
+func (a *app) replaceInput(text string) {
+	a.input.Set(text)
+	a.syncField()
+}
+
+// share checks a shared link once. A previous verification needs a manual retry.
 func (a *app) share(text string) {
 	if l, err := link.ParseText(text); err == nil {
 		if l.Platform == link.YouTube && l.ID == a.pendingID {
 			return
 		}
+		if l.Platform == link.YouTube && l.ID == a.verificationID {
+			if a.refused.Peek() == l.URL && a.input.Peek() == a.checkedInput {
+				return
+			}
+			a.stopLookup()
+			a.checkedInput = l.URL
+			a.replaceInput(l.URL)
+			a.lookup.Set(nil)
+			a.diagnostic.Set("")
+			a.refused.Set(l.URL)
+			a.status.Set("YouTube meminta verifikasi pada cek terakhir. Tekan Cek tautan untuk mencoba lagi.")
+			return
+		}
 		text = l.URL
 	}
 	a.stopLookup()
-	a.input.Set(strings.TrimSpace(text))
+	a.replaceInput(strings.TrimSpace(text))
 	a.check()
 }
 
@@ -262,7 +293,7 @@ func message(err error) string {
 func refusalMessage(why apperr.Refusal) string {
 	switch why {
 	case apperr.VerifyHuman:
-		return "YouTube meminta verifikasi bahwa kamu bukan bot. Keepin tidak bisa menyelesaikan verifikasi ini."
+		return "YouTube meminta verifikasi bahwa kamu bukan bot. Kamu bisa menonton di YouTube. Keepin tidak memakai sesi login YouTube."
 	case apperr.Unauthorized:
 		return "YouTube meminta autentikasi (HTTP 401)."
 	case apperr.Forbidden:
@@ -359,6 +390,7 @@ func (a *app) check() {
 	a.cancel = cancel
 	turn := a.turn
 	a.looking.Set(true)
+	a.syncField()
 	a.status.Set("Memeriksa tautan…")
 	go func() {
 		defer cancel()
@@ -372,6 +404,11 @@ func (a *app) check() {
 			a.stopLookup()
 			a.diagnostic.Set(detail)
 			a.status.Set(message(err))
+			if apperr.RefusalOf(err) == apperr.VerifyHuman {
+				a.verificationID = l.ID
+			} else if err == nil && a.verificationID == l.ID {
+				a.verificationID = ""
+			}
 			if apperr.Is(err, apperr.SourceRefused) {
 				a.refused.Set(l.URL)
 			}
@@ -431,7 +468,7 @@ func (a *app) download() {
 	a.lookup.Set(nil)
 	a.diagnostic.Set("")
 	a.checkedInput = ""
-	a.input.Set("")
+	a.replaceInput("")
 	a.status.Set("")
 	go func() { _ = a.phone.AskNotifications(context.Background()) }()
 }

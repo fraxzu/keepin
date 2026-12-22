@@ -30,8 +30,20 @@ import org.json.JSONObject
 
 /** Keepin's Android side: the download service, the gallery and links shared to the app. */
 class KeepinPlugin : MyGoPlugin {
+    private var field: KeepinLinkField? = null
+
+    init {
+        PluginHost.registerView("keepin.link") { context, id, _ ->
+            KeepinLinkField(context, id).also { field = it }
+        }
+    }
+
     override fun call(method: String, args: JSONObject, reply: PluginReply) {
         when (method) {
+            "link" -> {
+                field?.applyState(args)
+                reply.success(null)
+            }
             "ready" -> {
                 if (!ready) watchConnection()
                 ready = true
