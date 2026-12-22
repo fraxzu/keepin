@@ -17,7 +17,7 @@ import (
 )
 
 func (a *app) downloadPage() {
-	scroll(func() {
+	page := scroll(func() {
 		ui.Row().Style(s.Align(s.Center), s.Gap(8)).Children(func() {
 			kui.LogoMark(s.Palette.Text, 26)
 			ui.Text("Keepin").Style(font(18), s.FontWeight(s.Semibold))
@@ -38,6 +38,7 @@ func (a *app) downloadPage() {
 		ui.Show(func() bool { return active(a.jobs.Get()) > 0 }, a.queueSummary)
 		a.recentDownloads()
 	})
+	a.toTop = func() { page.ScrollTo(0, 0) }
 }
 
 // linkField is the link with its icon before it and, while there is text,

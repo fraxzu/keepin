@@ -91,6 +91,8 @@ type app struct {
 	prefs *ui.Signal[settings.Settings]
 	sheet sheet
 	ctx   *ui.Context
+	// toTop scrolls the first page to its field.
+	toTop func()
 
 	// status is what the last search says under the field, wrong whether it
 	// tells of a failure.
@@ -370,6 +372,9 @@ func (a *app) share(text string) {
 	// The link shows where it is looked up, whatever was open.
 	a.sheet.close()
 	a.page.Set(pageDownload)
+	if a.toTop != nil {
+		a.toTop()
+	}
 	if l, err := link.ParseText(text); err == nil {
 		if keyOf(l) == a.pending {
 			return

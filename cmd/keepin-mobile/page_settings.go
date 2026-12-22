@@ -23,14 +23,15 @@ const (
 
 // placeText names where finished files go.
 func placeText(p settings.Settings) string {
-	place := "Keepin"
-	if p.Gallery {
-		place += tr(" dan galeri", " and the gallery")
+	switch folder := p.CopyToName; {
+	case p.Gallery && p.CopyTo != "":
+		return tr("Keepin, galeri, dan folder ", "Keepin, the gallery and the folder ") + folder
+	case p.Gallery:
+		return tr("Keepin dan galeri", "Keepin and the gallery")
+	case p.CopyTo != "":
+		return tr("Keepin dan folder ", "Keepin and the folder ") + folder
 	}
-	if p.CopyTo != "" {
-		place += tr(" dan folder ", " and the folder ") + p.CopyToName
-	}
-	return place
+	return "Keepin"
 }
 
 // group is a card of settings under a heading.

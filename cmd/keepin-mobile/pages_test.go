@@ -208,9 +208,19 @@ func TestNavigation(t *testing.T) {
 		t.Fatalf("queue %+v", j)
 	}
 	// A link shared from another app shows, whatever page was open.
+	tt.Resize(360, 320)
+	tt.Frame()
+	tt.Scroll(ui.Point{X: 180, Y: 150}, 0, 600)
+	tt.Advance(time.Second)
+	if r, ok := tt.Find("Unduh dari tautan"); ok && r.Y >= 0 {
+		t.Fatalf("not scrolled: %+v", r)
+	}
 	a.page.Set(pageHistory)
 	a.share("https://youtu.be/ddddddddddd")
-	tt.Frame()
+	tt.Advance(time.Second)
+	if r, ok := tt.Find("Unduh dari tautan"); !ok || r.Y < 0 {
+		t.Fatalf("the page stays scrolled past the field: %+v", r)
+	}
 	if a.page.Peek() != pageDownload {
 		t.Fatal("a shared link is looked up out of sight")
 	}

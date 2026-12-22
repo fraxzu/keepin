@@ -133,8 +133,8 @@ func (a *app) shell() {
 
 // scroll is a page that scrolls as a whole, its last item clear of the
 // navigation below it.
-func scroll(content func()) {
-	ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+func scroll(content func()) ui.Element {
+	return ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.MaxWidth(maxWidth), s.Padding(12, gutter, 24, gutter), s.Gap(16)).Children(content)
 		})
