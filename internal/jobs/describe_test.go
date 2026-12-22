@@ -43,3 +43,46 @@ func TestConversionShare(t *testing.T) {
 		t.Errorf("after it: %v", e.job.Converted)
 	}
 }
+
+// A transfer that stops getting bytes does not go on telling the speed and
+// time left of the bytes before, and measures anew once they come again.
+func TestSpeedOfAStoppedTransfer(t *testing.T) {
+	m := New(nil, 1)
+	m.Still = 20 * time.Millisecond
+	now := time.Unix(1000, 0)
+	m.Now = func() time.Time { return now }
+	told := make(chan struct{}, 1)
+	e := &entry{job: Job{ETA: -1}}
+	bytes := func(done int64) {
+		m.progress(e, 0, engine.Progress{Stage: engine.StageDownloading, Done: done, Total: 10_000})
+	}
+	bytes(0)
+	now = now.Add(time.Second)
+	m.OnChange(func([]Job) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if e.job.Speed == 0 && e.job.ETA == -1 {
+			select {
+			case told <- struct{}{}:
+			default:
+			}
+		}
+	})
+	bytes(1000)
+	select {
+	case <-told:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the speed stayed after the bytes stopped")
+	}
+	m.Still = time.Hour
+	now = now.Add(time.Minute)
+	bytes(1000) // the minute without bytes is not part of the new speed
+	now = now.Add(time.Second)
+	bytes(3000)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if e.job.State != Downloading || e.job.Done != 3000 || e.job.Speed != 2000 || e.job.ETA != 3500*time.Millisecond {
+		t.Errorf("once they came again: %+v", e.job)
+	}
+	e.still.Stop()
+}
