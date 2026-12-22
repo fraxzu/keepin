@@ -24,7 +24,7 @@ func main() {
 		if err != nil || root == "" {
 			log.Fatal("Keepin storage unavailable")
 		}
-		a := newApp(root, nativeEngine{engine.New(hostfs.Local{})}, realPhone{})
+		a := newApp(root, newEngine(), realPhone{})
 		w := mygo.NewWindow(mygo.WindowOptions{Title: "Keepin", Width: 392, Height: 820, Content: ui.View(a.view)})
 		w.OnClosed(func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
@@ -36,6 +36,17 @@ func main() {
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// maxChunk is the most a stopped download can lose: only whole ranges count
+// as saved. Phones lose their network often and may pay for the data, so
+// theirs are smaller than the desktop's 10 MB.
+const maxChunk = 2 << 20
+
+func newEngine() nativeEngine {
+	e := engine.New(hostfs.Local{})
+	e.MaxChunk = maxChunk
+	return nativeEngine{e}
 }
 
 // device is what the app asks of the phone; tests replace it.
