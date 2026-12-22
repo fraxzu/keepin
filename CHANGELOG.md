@@ -53,6 +53,8 @@ keeps every version there listed here.
 - A download whose network disappears without closing the connection stops
   as offline after 30 seconds without data, and goes on by itself when the
   connection is back. It used to stay at the same percentage.
+- The speed and time left disappear when a download has received nothing for
+  5 seconds. They used to stay as they were until the connection was given up.
 - A connection to YouTube that died unnoticed, as when a laptop or phone
   sleeps, no longer holds a lookup for 70 seconds and ends it as offline.
 - A video whose picture and sound both need a new address asks YouTube once
