@@ -56,7 +56,7 @@ func pictures(m *platform.Media) []platform.Thumbnail {
 		// lie on their side.
 		at := "https://i.ytimg.com/vi/" + url.PathEscape(m.ID) + "/"
 		if h > w {
-			list = append(list, platform.Thumbnail{URL: at + "oardefault.jpg", Width: 720, Height: 1280})
+			list = append(list, platform.Thumbnail{URL: at + "oar2.jpg", Width: 406, Height: 720})
 		}
 		list = append(list, platform.Thumbnail{URL: at + "hqdefault.jpg", Width: 1, Height: 1})
 	}

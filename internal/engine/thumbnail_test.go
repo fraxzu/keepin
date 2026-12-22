@@ -93,7 +93,7 @@ func TestPictureOrder(t *testing.T) {
 	}{
 		{"a video", "m l hqdefault.jpg s", platform.Media{Platform: "youtube", ID: "x", Thumbnails: lying, Streams: []platform.Stream{{Width: 1920, Height: 1080}}}},
 		// A Short's own picture before those that lie on their side.
-		{"a Short", "oardefault.jpg hqdefault.jpg l m s", platform.Media{Platform: "youtube", ID: "x", Thumbnails: lying, Streams: []platform.Stream{{Width: 608, Height: 1080}}}},
+		{"a Short", "oar2.jpg hqdefault.jpg l m s", platform.Media{Platform: "youtube", ID: "x", Thumbnails: lying, Streams: []platform.Stream{{Width: 608, Height: 1080}}}},
 		{"no sizes", "cover origin", platform.Media{Platform: "tiktok", Thumbnails: []platform.Thumbnail{{URL: "cover", Width: 9, Height: 16}, {URL: "origin", Width: 9, Height: 16}}}},
 	} {
 		if got := names(&c.m); got != c.want {
