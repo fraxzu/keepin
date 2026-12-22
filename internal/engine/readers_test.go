@@ -19,9 +19,10 @@ import (
 
 // reader hands out a new signed URL at every lookup, as TikTok's posts do.
 type reader struct {
-	base string
-	hc   *http.Client
-	n    atomic.Int32
+	base  string
+	hc    *http.Client
+	route string
+	n     atomic.Int32
 }
 
 func (r *reader) Fetch(ctx context.Context, l link.Link) (*platform.Media, error) {
@@ -29,7 +30,7 @@ func (r *reader) Fetch(ctx context.Context, l link.Link) (*platform.Media, error
 	if r.n.Add(1) > 1 {
 		sig = "new"
 	}
-	return ytdlp.FromPost(ctx, r.hc, l, ytdlp.Post{ID: l.ID, Title: "Klip", Files: []ytdlp.File{{ID: "hd", URL: r.base + "/av.mp4?sig=" + sig}}}, "test")
+	return ytdlp.FromPost(ctx, r.hc, l, ytdlp.Post{ID: l.ID, Title: "Klip", Files: []ytdlp.File{{ID: "hd", URL: r.base + "/av.mp4?sig=" + sig}}}, r.route)
 }
 
 // Where yt-dlp does not run, a platform's reader finds the media and renews
@@ -50,24 +51,31 @@ func TestReaderFindsAndRenews(t *testing.T) {
 		http.ServeFile(w, r, filepath.Join(dir, "av.mp4"))
 	}))
 	defer srv.Close()
-	r := &reader{base: srv.URL, hc: srv.Client()}
-	e := New(portableStorage{})
-	e.Downloader.HTTP = srv.Client()
-	e.Readers = map[link.Platform]Reader{link.TikTok: r}
+	// The yt-dlp an Android app carries is a reader like the others.
+	for route, page := range map[string]string{
+		"test":      "https://www.tiktok.com/@a/video/7311111111111111111",
+		ytdlp.Route: "https://www.instagram.com/reel/AbC12/",
+	} {
+		expired.Store(false)
+		r := &reader{base: srv.URL, hc: srv.Client(), route: route}
+		e := New(portableStorage{})
+		e.Downloader.HTTP = srv.Client()
+		e.Readers = map[link.Platform]Reader{link.TikTok: r, link.Instagram: r}
 
-	lk, err := e.Lookup(context.Background(), "https://www.tiktok.com/@a/video/7311111111111111111")
-	if err != nil {
-		t.Fatal(err)
-	}
-	expired.Store(true)
-	res, err := e.Run(context.Background(), Job{Media: lk.Media, Option: lk.Options[0], Dir: t.TempDir()}, func(Progress) {})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if st, err := os.Stat(res.Path); err != nil || st.Size() == 0 || r.n.Load() != 2 {
-		t.Errorf("file %v %v, %d lookups", st, err, r.n.Load())
-	}
-	if _, err := e.Lookup(context.Background(), "https://x.com/a/status/1"); !apperr.Is(err, apperr.ToolRequired) {
-		t.Errorf("X: %v", err)
+		lk, err := e.Lookup(context.Background(), page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expired.Store(true)
+		res, err := e.Run(context.Background(), Job{Media: lk.Media, Option: lk.Options[0], Dir: t.TempDir()}, func(Progress) {})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st, err := os.Stat(res.Path); err != nil || st.Size() == 0 || r.n.Load() != 2 {
+			t.Errorf("file %v %v, %d lookups", st, err, r.n.Load())
+		}
+		if _, err := e.Lookup(context.Background(), "https://x.com/a/status/1"); !apperr.Is(err, apperr.ToolRequired) {
+			t.Errorf("X: %v", err)
+		}
 	}
 }

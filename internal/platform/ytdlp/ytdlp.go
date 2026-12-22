@@ -80,6 +80,12 @@ func (c *Client) Fetch(ctx context.Context, l link.Link) (*platform.Media, error
 		return nil, err
 	}
 	defer yt.Release()
+	if l.Platform == link.Instagram && l.ID == "" {
+		// yt-dlp does not know Instagram's share links.
+		if l, err = c.shared(ctx, l); err != nil {
+			return nil, err
+		}
+	}
 	var deno *components.Lease
 	if l.Platform == link.YouTube {
 		// Deno is used when installed, never asked for ahead of need.
@@ -100,6 +106,45 @@ func (c *Client) Fetch(ctx context.Context, l link.Link) (*platform.Media, error
 		return nil, apperr.NeedTool(string(components.Deno), "the YouTube fallback needs a JavaScript runtime")
 	}
 	return m, nil
+}
+
+// shared follows a share link of Instagram to its post, never off Instagram.
+func (c *Client) shared(ctx context.Context, l link.Link) (link.Link, error) {
+	hc := *cmp.Or(c.HTTP, http.DefaultClient)
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	for range 5 {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, l.URL, nil)
+		if err != nil {
+			return l, apperr.Wrap(apperr.InvalidLink, err, "the share link")
+		}
+		resp, err := hc.Do(req)
+		if err != nil {
+			if ctx.Err() != nil {
+				return l, ctx.Err()
+			}
+			return l, apperr.New(apperr.Offline, "Instagram could not be reached")
+		}
+		resp.Body.Close()
+		to, err := resp.Location()
+		switch {
+		case resp.StatusCode == http.StatusTooManyRequests:
+			return l, apperr.New(apperr.RateLimited, "Instagram asks to wait")
+		case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
+			return l, apperr.New(apperr.SourceRefused, "Instagram refused the share link")
+		case err != nil:
+			return l, apperr.New(apperr.Unavailable, "the share link leads nowhere")
+		case strings.HasPrefix(to.Path, "/accounts/"):
+			return l, apperr.New(apperr.Restricted, "Instagram asks to sign in")
+		}
+		next, err := link.Parse(to.String())
+		if err != nil || next.Platform != l.Platform {
+			return l, apperr.New(apperr.Unsupported, "the share link does not lead to a post")
+		}
+		if l = next; l.ID != "" {
+			return l, nil
+		}
+	}
+	return l, apperr.New(apperr.Unavailable, "the share link goes in circles")
 }
 
 var jsNeed = regexp.MustCompile(`No supported JavaScript runtime|Signature solving failed|n challenge solving failed`)

@@ -2,6 +2,7 @@ package ytdlp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -248,6 +249,55 @@ func TestRedirectMustStayOnThePlatform(t *testing.T) {
 	r := &fakeRunner{json: map[string]string{page: away}}
 	if _, err := client(r, nil, components.YtDlp).Fetch(context.Background(), parse(t, page)); !apperr.Is(err, apperr.Unsupported) {
 		t.Fatalf("redirect away = %v", err)
+	}
+}
+
+type answers map[string]*http.Response
+
+func (a answers) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp := a[r.URL.String()]
+	if resp == nil {
+		return nil, errors.New("no answer")
+	}
+	resp.Request, resp.Body = r, http.NoBody
+	return resp, nil
+}
+
+// yt-dlp gets the post an Instagram share link leads to, never the link
+// itself, and nothing outside Instagram.
+func TestInstagramShareLink(t *testing.T) {
+	const share, post = "https://www.instagram.com/share/AbC12_-x", "https://www.instagram.com/reel/Chunk8-jurw/"
+	to := func(code int, loc string) *http.Response {
+		return &http.Response{StatusCode: code, Header: http.Header{"Location": {loc}}}
+	}
+	for name, c := range map[string]struct {
+		answer *http.Response
+		want   apperr.Code
+	}{
+		"post":     {to(302, post+"?igsh=abc"), ""},
+		"relative": {to(302, "/reel/Chunk8-jurw/"), ""},
+		"sign in":  {to(302, "/accounts/login/?next=x"), apperr.Restricted},
+		"away":     {to(302, "https://evil.example/reel/Chunk8-jurw/"), apperr.Unsupported},
+		"circle":   {to(302, share), apperr.Unavailable},
+		"page":     {&http.Response{StatusCode: 200, Header: http.Header{}}, apperr.Unavailable},
+		"refused":  {&http.Response{StatusCode: 403, Header: http.Header{}}, apperr.SourceRefused},
+		"wait":     {&http.Response{StatusCode: 429, Header: http.Header{}}, apperr.RateLimited},
+		"no net":   {nil, apperr.Offline},
+	} {
+		r := &fakeRunner{json: map[string]string{post: `{"_type":"video","id":"Chunk8-jurw","title":"Klip","webpage_url":"` + post + `","duration":6,
+"formats":[{"format_id":"1","url":"https://x.fbcdn.net/a.mp4","protocol":"https","ext":"mp4","vcodec":"avc1.64001f","acodec":"mp4a.40.2","width":720,"height":1280,"filesize":9}]}`}}
+		cl := client(r, nil, components.YtDlp)
+		cl.HTTP = &http.Client{Transport: answers{share: c.answer}}
+		m, err := cl.Fetch(context.Background(), parse(t, share))
+		if c.want != "" {
+			if apperr.CodeOf(err) != c.want || len(r.calls) != 0 {
+				t.Errorf("%s: %v, %d runs", name, err, len(r.calls))
+			}
+			continue
+		}
+		if err != nil || m.ID != "Chunk8-jurw" || m.PageURL != post || len(r.calls) != 1 {
+			t.Errorf("%s: %+v %v", name, m, err)
+		}
 	}
 }
 

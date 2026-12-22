@@ -102,8 +102,8 @@ type Engine struct {
 	// YtDlp reads TikTok, Instagram, Facebook and X, and YouTube when its
 	// native route cannot read an answer. Nil: those need yt-dlp.
 	YtDlp *ytdlp.Client
-	// Readers read the public posts of a platform where yt-dlp does not run
-	// (Android). A platform without one goes through yt-dlp.
+	// Readers read the public posts of a platform on a host without YtDlp
+	// (Android). A platform without one goes through YtDlp.
 	Readers map[link.Platform]Reader
 	// Tools leases installed components (FFmpeg for MP3); Runner runs
 	// them. Nil Tools: MP3 needs FFmpeg.
@@ -1061,9 +1061,7 @@ func (e *Engine) renewer(m *platform.Media, renewedTo func(*platform.Media)) fun
 // reader reads m again the way Keepin itself read it, nil when it did not.
 func (e *Engine) reader(m *platform.Media) func(context.Context) (*platform.Media, error) {
 	switch {
-	case m.Route == ytdlp.Route:
-		return nil
-	case m.Platform == string(link.YouTube):
+	case m.Platform == string(link.YouTube) && m.Route != ytdlp.Route:
 		return func(ctx context.Context) (*platform.Media, error) { return e.YouTube.Fetch(ctx, m.ID) }
 	}
 	r := e.Readers[link.Platform(m.Platform)]
