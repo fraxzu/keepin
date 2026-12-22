@@ -58,6 +58,8 @@ type app struct {
 
 	input, status *ui.Signal[string]
 	looking       *ui.Signal[bool]
+	connection    *ui.Signal[phone.Connection]
+	refused       *ui.Signal[string]
 	lookup        *ui.Signal[*engine.Lookup]
 	selected      *ui.Signal[int]
 	jobs          *ui.Signal[[]jobs.Job]
@@ -65,8 +67,11 @@ type app struct {
 
 	// cancel ends the lookup under way, whose number is turn: an answer of
 	// an earlier one is not shown.
-	cancel context.CancelFunc
-	turn   int
+	cancel       context.CancelFunc
+	turn         int
+	pendingID    string
+	checkedInput string
+	recent       lookupCache
 
 	// post runs fn on the window's thread, once there is one.
 	postMu sync.Mutex
@@ -78,8 +83,9 @@ func newApp(root string, eng jobs.Engine, ph device) *app {
 	a := &app{
 		dir: media, engine: eng, phone: ph,
 		input: ui.NewSignal(""), status: ui.NewSignal(""),
-		looking: ui.NewSignal(false),
-		lookup:  ui.NewSignal[*engine.Lookup](nil), selected: ui.NewSignal(0),
+		looking:    ui.NewSignal(false),
+		connection: ui.NewSignal(phone.Connection{}), refused: ui.NewSignal(""),
+		lookup: ui.NewSignal[*engine.Lookup](nil), selected: ui.NewSignal(0),
 		jobs:  ui.NewSignalFunc[[]jobs.Job](nil, func(_, _ []jobs.Job) bool { return false }),
 		files: ui.NewSignalFunc[[]os.FileInfo](nil, func(_, _ []os.FileInfo) bool { return false }),
 	}
@@ -207,6 +213,7 @@ func (a *app) stopLookup() {
 		a.cancel = nil
 	}
 	a.turn++
+	a.pendingID = ""
 	a.looking.Set(false)
 }
 
@@ -214,6 +221,9 @@ func (a *app) stopLookup() {
 // at once, and nothing is downloaded before the user chooses.
 func (a *app) share(text string) {
 	if l, err := link.ParseText(text); err == nil {
+		if l.Platform == link.YouTube && l.ID == a.pendingID {
+			return
+		}
 		text = l.URL
 	}
 	a.stopLookup()
@@ -269,12 +279,62 @@ func codeMessage(code apperr.Code) string {
 	return i18n.Error(i18n.ID, code)
 }
 
+// Only the last successful check is reusable. The result includes temporary
+// media URLs, so it stays in memory and never supplies a queue retry.
+type lookupCache struct {
+	id     string
+	until  time.Time
+	result *engine.Lookup
+}
+
+func (a *app) connectionChanged(state phone.Connection) {
+	before := a.connection.Peek()
+	a.connection.Set(state)
+	if before.Transport == "" && state.Transport != "offline" {
+		return
+	}
+	// The plugin also reports a different network of the same kind.
+	// Don't retry a refusal, or interfere with transfers and their checkpoints.
+	a.recent = lookupCache{}
+	if a.lookup.Peek() != nil || a.looking.Peek() {
+		a.stopLookup()
+		a.lookup.Set(nil)
+		a.status.Set("Koneksi berubah. Cek lagi tautan ini.")
+	}
+}
+
+func (a *app) inputChanged() {
+	if a.input.Get() == a.checkedInput {
+		return
+	}
+	if a.looking.Peek() {
+		a.stopLookup()
+	}
+	a.lookup.Set(nil)
+	a.refused.Set("")
+	if a.checkedInput != "" {
+		a.status.Set("")
+		a.checkedInput = ""
+	}
+}
+
 func (a *app) check() {
 	if a.looking.Peek() {
 		return
 	}
+	a.checkedInput = a.input.Peek()
+	a.refused.Set("")
+	l, err := link.ParseText(a.checkedInput)
+	if err == nil && l.Platform == link.YouTube && l.ID == a.recent.id && time.Now().Before(a.recent.until) {
+		if a.lookup.Peek() == nil {
+			a.selected.Set(firstChoice(a.recent.result.Options))
+			a.lookup.Set(a.recent.result)
+		}
+		a.status.Set("Menggunakan hasil cek sebelumnya.")
+		return
+	}
 	a.lookup.Set(nil)
-	l, err := link.ParseText(a.input.Peek())
+	a.recent = lookupCache{}
 	if err != nil {
 		a.status.Set(message(err))
 		return
@@ -283,8 +343,13 @@ func (a *app) check() {
 		a.status.Set("Versi Android ini baru mendukung YouTube.")
 		return
 	}
+	if a.connection.Peek().Transport == "offline" {
+		a.status.Set("Hubungkan HP ke internet, lalu cek lagi.")
+		return
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.stopLookup()
+	a.pendingID = l.ID
 	a.cancel = cancel
 	turn := a.turn
 	a.looking.Set(true)
@@ -298,7 +363,11 @@ func (a *app) check() {
 			}
 			a.stopLookup()
 			a.status.Set(message(err))
+			if apperr.Is(err, apperr.SourceRefused) {
+				a.refused.Set(l.URL)
+			}
 			if err == nil {
+				a.recent = lookupCache{l.ID, time.Now().Add(2 * time.Minute), result}
 				a.selected.Set(firstChoice(result.Options))
 				a.lookup.Set(result)
 			}
@@ -329,6 +398,12 @@ func (a *app) download() {
 	if r == nil || i < 0 || i >= len(r.Options) {
 		return
 	}
+	if !time.Now().Before(a.recent.until) {
+		a.lookup.Set(nil)
+		a.recent = lookupCache{}
+		a.status.Set("Hasil cek sudah kedaluwarsa. Cek lagi tautan ini.")
+		return
+	}
 	opt := r.Options[i]
 	j, err := a.queue.AddChosen(r.Media, opt, a.dir)
 	switch {
@@ -343,7 +418,9 @@ func (a *app) download() {
 		// The button said so: Unduh tanpa suara.
 		_ = a.queue.AllowNoAudio(j.ID)
 	}
+	a.recent = lookupCache{}
 	a.lookup.Set(nil)
+	a.checkedInput = ""
 	a.input.Set("")
 	a.status.Set("")
 	go func() { _ = a.phone.AskNotifications(context.Background()) }()

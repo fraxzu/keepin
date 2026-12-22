@@ -12,10 +12,15 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
@@ -28,6 +33,7 @@ class KeepinPlugin : MyGoPlugin {
     override fun call(method: String, args: JSONObject, reply: PluginReply) {
         when (method) {
             "ready" -> {
+                if (!ready) watchConnection()
                 ready = true
                 shared?.let { PluginHost.emit(ID, "shared", mapOf("text" to it)) }
                 shared = null
@@ -70,6 +76,45 @@ class KeepinPlugin : MyGoPlugin {
             "gallery" -> gallery(File(args.optString("path")), args.optString("name"), args.optString("mime"), reply)
             else -> reply.failure(PluginFailure("NoMethod", method))
         }
+    }
+
+    // One observer for the process, like the listener in Go. Keep the network
+    // identity here so a switch between two Wi-Fi networks also drops the cache.
+    private fun watchConnection() {
+        val cm = PluginHost.context.getSystemService(ConnectivityManager::class.java)
+        val observer = object : ConnectivityManager.NetworkCallback() {
+            private var current: Network? = null
+            private var last: Map<String, Any>? = null
+
+            fun report(network: Network?, caps: NetworkCapabilities?) {
+                val transport = when {
+                    network == null -> "offline"
+                    caps == null -> "other"
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "vpn"
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+                    else -> "other"
+                }
+                val data = mapOf(
+                    "transport" to transport,
+                    "validated" to (caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true),
+                    "portal" to (caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) == true),
+                )
+                if (network == current && data == last) return
+                current = network
+                last = data
+                PluginHost.emit(ID, "connection", data)
+            }
+
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = report(network, caps)
+            override fun onLost(network: Network) {
+                if (current == network) report(null, null)
+            }
+        }
+        cm.registerDefaultNetworkCallback(observer, Handler(Looper.getMainLooper()))
+        val initial = cm.activeNetwork
+        observer.report(initial, cm.getNetworkCapabilities(initial))
     }
 
     // MediaStore takes an app's own files without a permission since

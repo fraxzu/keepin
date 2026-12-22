@@ -77,11 +77,24 @@ func Gallery(ctx context.Context, path, name, mime string) (string, error) {
 	return folder, err
 }
 
+// Connection describes Android's default route, without network identifiers.
+type Connection struct {
+	Transport string `json:"transport"`
+	Validated bool   `json:"validated"`
+	Portal    bool   `json:"portal"`
+}
+
 // Listen calls shared with the text other apps share to Keepin, one that
 // opened it included, and pause when the user or Android asks the downloads
-// to pause. Both run on the main thread. Call it once the app is ready.
-func Listen(shared func(text string), pause func()) {
+// to pause. All callbacks run on the main thread. Call it once the app is ready.
+func Listen(shared func(text string), pause func(), connection func(Connection)) {
 	p := mygo.Native(id)
+	p.On("connection", func(data []byte) {
+		var state Connection
+		if json.Unmarshal(data, &state) == nil && state.Transport != "" {
+			connection(state)
+		}
+	})
 	p.On("shared", func(data []byte) {
 		var e struct {
 			Text string `json:"text"`

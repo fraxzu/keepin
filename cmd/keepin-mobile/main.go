@@ -31,7 +31,7 @@ func main() {
 			defer cancel()
 			a.close(ctx)
 		})
-		phone.Listen(a.share, a.pauseAll)
+		phone.Listen(a.share, a.pauseAll, a.connectionChanged)
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
@@ -59,6 +59,7 @@ type device interface {
 	SaveCopy(path, name string) (string, error)
 	Share(path string) error
 	Play(path, mime string) error
+	OpenExternal(url string) error
 }
 
 type realPhone struct{}
@@ -76,7 +77,8 @@ func (realPhone) SaveCopy(path, name string) (string, error) {
 func (realPhone) Share(path string) error {
 	return mygo.Share(mygo.ShareOptions{Files: []string{path}})
 }
-func (realPhone) Play(path, mime string) error { return phone.Play(path, mime) }
+func (realPhone) Play(path, mime string) error  { return phone.Play(path, mime) }
+func (realPhone) OpenExternal(url string) error { return mygo.Shell.OpenExternal(url) }
 
 // storage names the app's folders under its private data folder.
 func storage(root string) (media, queue string) {

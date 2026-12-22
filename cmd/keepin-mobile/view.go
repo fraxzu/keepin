@@ -10,10 +10,12 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"keepin.my.id/desktop/cmd/keepin-mobile/phone"
 	"keepin.my.id/desktop/internal/apperr"
 	"keepin.my.id/desktop/internal/engine"
 	"keepin.my.id/desktop/internal/i18n"
 	"keepin.my.id/desktop/internal/jobs"
+	"keepin.my.id/desktop/internal/link"
 	"keepin.my.id/desktop/internal/planner"
 	kui "keepin.my.id/desktop/internal/ui"
 )
@@ -38,7 +40,7 @@ func (a *app) view() {
 				ui.Text("Keepin").Style(s.FontSize(26), s.FontWeight(s.Semibold))
 			})
 			a.linkCard()
-			ui.Effect(func() { _ = a.input.Get(); a.lookup.Set(nil) })
+			ui.Effect(a.inputChanged)
 			ui.Dynamic(func() {
 				if r := a.lookup.Get(); r != nil {
 					a.options(r)
@@ -50,9 +52,37 @@ func (a *app) view() {
 	})
 }
 
+func connectionText(c phone.Connection) string {
+	name := "Jaringan"
+	switch c.Transport {
+	case "offline":
+		return "Tidak ada koneksi"
+	case "wifi":
+		name = "Wi-Fi"
+	case "cellular":
+		name = "Data seluler"
+	case "ethernet":
+		name = "Ethernet"
+	case "vpn":
+		name = "VPN"
+	}
+	if c.Portal {
+		return name + " · Masuk ke jaringan dulu"
+	}
+	if !c.Validated {
+		return name + " · Internet belum terdeteksi"
+	}
+	return name + " · Internet tersambung"
+}
+
 func (a *app) linkCard() {
 	ui.Column().Style(card).Children(func() {
 		ui.Text("Unduh dari YouTube").Style(heading)
+		ui.Dynamic(func() {
+			if c := a.connection.Get(); c.Transport != "" {
+				ui.Text(connectionText(c)).Style(muted)
+			}
+		})
 		ui.TextInput(a.input).Keyboard(ui.KeyboardURL).ReturnKey(ui.ReturnGo).Autocorrect(false).Capitalize(ui.CapitalizeNone).
 			Placeholder("Tempel tautan video atau Shorts").OnSubmit(a.check).Label("Tautan YouTube").
 			Style(s.Width(s.Fill), s.Height(50), s.Radius(12), s.PaddingX(12)).Disabled(a.looking.Get)
@@ -76,7 +106,25 @@ func (a *app) linkCard() {
 			})
 		})
 		ui.Show(func() bool { return a.status.Get() != "" }, func() { ui.Text(a.status.Get).Style(muted) })
+		ui.Dynamic(func() { a.youtubeButton(a.refused.Get()) })
 	})
+}
+
+// Queue entries survive restarts. Only ever open a normalized YouTube page,
+// never arbitrary stored text or a temporary download URL.
+func (a *app) youtubeButton(page string) {
+	if page == "" {
+		return
+	}
+	l, err := link.ParseText(page)
+	if err != nil || l.Platform != link.YouTube {
+		return
+	}
+	failed := ui.NewSignal(false)
+	ui.Button("Buka di YouTube").Style(pill, s.Width(s.Fill)).OnClick(func() {
+		failed.Set(a.phone.OpenExternal(l.URL) != nil)
+	})
+	ui.Show(failed.Get, func() { ui.Text("Tautan YouTube tidak bisa dibuka.").Style(muted) })
 }
 
 func (a *app) options(r *engine.Lookup) {
@@ -167,6 +215,9 @@ func (a *app) jobCard(id int) {
 
 func (a *app) jobActions(j jobs.Job) {
 	q, id := a.queue, j.ID
+	if j.State == jobs.Failed && j.Err == apperr.SourceRefused {
+		a.youtubeButton(j.PageURL)
+	}
 	if j.State == jobs.NeedsAction && len(j.Options) > 0 {
 		ui.Text("Pilih format lain").Style(muted)
 		for _, opt := range j.Options {

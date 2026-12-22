@@ -28,6 +28,7 @@ type fakePhone struct {
 	finished []string
 	gallery  func(name, mime string) (string, error)
 	copies   int
+	opened   []string
 }
 
 func (p *fakePhone) Show(w phone.Work) error {
@@ -55,6 +56,10 @@ func (p *fakePhone) SaveCopy(string, string) (string, error) {
 }
 func (p *fakePhone) Share(string) error        { return nil }
 func (p *fakePhone) Play(string, string) error { return errors.New("no player") }
+func (p *fakePhone) OpenExternal(url string) error {
+	p.opened = append(p.opened, url)
+	return nil
+}
 
 // fakeEngine answers lookups at once and runs jobs as run says.
 type fakeEngine struct {
@@ -333,6 +338,105 @@ func TestStaleLookup(t *testing.T) {
 	tt.Frame()
 	if tt.HasText("Pilih format") {
 		t.Fatal("choices of another link")
+	}
+}
+
+func TestCheckReuse(t *testing.T) {
+	var calls atomic.Int32
+	release := make(chan struct{})
+	e := &fakeEngine{look: func(ctx context.Context) (*engine.Lookup, error) {
+		calls.Add(1)
+		select {
+		case <-release:
+			return video(), nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}}
+	a, tt := start(t, t.TempDir(), e, &fakePhone{})
+	a.connectionChanged(phone.Connection{Transport: "wifi", Validated: true})
+	a.share(watch)
+	until(t, tt, "first check", func() bool { return calls.Load() == 1 })
+	a.share("https://youtu.be/aaaaaaaaaaa?si=test")
+	a.check()
+	close(release)
+	until(t, tt, "choices", func() bool { return tt.HasText("Pilih format") })
+	a.selected.Set(1)
+	click(t, tt, "Cek tautan")
+	if a.selected.Peek() != 1 || !tt.HasText("hasil cek sebelumnya") || calls.Load() != 1 {
+		t.Fatalf("repeated check: %d %q", calls.Load(), tt.Texts())
+	}
+	a.input.Set("")
+	tt.Frame()
+	a.share("https://youtu.be/aaaaaaaaaaa")
+	tt.Frame()
+	if !tt.HasText("Pilih format") || calls.Load() != 1 {
+		t.Fatal("cache lost after share")
+	}
+	a.recent.until = time.Now().Add(-time.Second)
+	a.check()
+	until(t, tt, "fresh check", func() bool { return calls.Load() == 2 && tt.HasText("Pilih format") })
+	a.connectionChanged(phone.Connection{Transport: "cellular", Validated: true})
+	tt.Frame()
+	if !tt.HasText("Data seluler") || tt.HasText("Pilih format") || a.recent.result != nil {
+		t.Fatalf("changed network: %q", tt.Texts())
+	}
+	a.connectionChanged(phone.Connection{Transport: "offline"})
+	click(t, tt, "Cek tautan")
+	if !tt.HasText("Hubungkan HP") || a.looking.Peek() || calls.Load() != 2 {
+		t.Fatal("offline lookup")
+	}
+}
+
+func TestVerificationActions(t *testing.T) {
+	var calls atomic.Int32
+	e := &fakeEngine{look: func(context.Context) (*engine.Lookup, error) {
+		calls.Add(1)
+		return nil, &apperr.Error{Code: apperr.SourceRefused, Refusal: apperr.VerifyHuman}
+	}}
+	p := &fakePhone{}
+	a, tt := start(t, t.TempDir(), e, p)
+	a.connectionChanged(phone.Connection{Transport: "wifi", Validated: true})
+	a.share("https://youtu.be/aaaaaaaaaaa?si=test")
+	until(t, tt, "verification", func() bool { return tt.HasText("Buka di YouTube") })
+	if !tt.HasText("bukan bot") || len(p.opened) != 0 || a.recent.result != nil {
+		t.Fatalf("unexpected verification: %q", tt.Texts())
+	}
+	click(t, tt, "Buka di YouTube")
+	a.connectionChanged(phone.Connection{Transport: "cellular", Validated: true})
+	tt.Frame()
+	if len(p.opened) != 1 || p.opened[0] != watch || a.looking.Peek() || calls.Load() != 1 {
+		t.Fatalf("open %v, checks %d", p.opened, calls.Load())
+	}
+	click(t, tt, "Cek tautan")
+	until(t, tt, "manual retry", func() bool { return calls.Load() == 2 && tt.HasText("Buka di YouTube") })
+	a.input.Set("https://youtu.be/bbbbbbbbbbb")
+	tt.Frame()
+	if tt.HasText("Buka di YouTube") || tt.HasText("bukan bot") {
+		t.Fatal("stale refusal")
+	}
+}
+
+func TestRefusedJobOpenKeepsCheckpoint(t *testing.T) {
+	root := t.TempDir()
+	media, path := storage(root)
+	opt := video().Options[0]
+	const saved = 58600000
+	entry := jobs.Record{ID: 1, Key: "aa0550", PageURL: watch, Dir: media, Option: &opt,
+		State: jobs.Failed, Err: apperr.SourceRefused, Refusal: apperr.VerifyHuman, Done: saved, Total: 170000000,
+		Resume: &engine.Checkpoint{OptionID: opt.ID, Tracks: []engine.Track{{File: "src0.mp4", Stored: saved, Size: 170000000}}}}
+	store := jobs.NewFileStore(path, nil)
+	if err := store.Save(jobs.Saved{SchemaVersion: jobs.QueueSchema, NextID: 2, Jobs: []jobs.Record{entry}}); err != nil {
+		t.Fatal(err)
+	}
+	p := &fakePhone{}
+	a, tt := start(t, root, &fakeEngine{}, p)
+	a.connectionChanged(phone.Connection{Transport: "offline"})
+	a.connectionChanged(phone.Connection{Transport: "wifi", Validated: true})
+	click(t, tt, "Buka di YouTube")
+	j := a.queue.Snapshot()
+	if len(j) != 1 || j[0].State != jobs.Failed || j[0].Done != saved || len(p.opened) != 1 || p.opened[0] != watch {
+		t.Fatalf("queue %v, opened %v", j, p.opened)
 	}
 }
 
