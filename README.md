@@ -99,13 +99,14 @@ plays everywhere. No account, no ads, no telemetry.
 
 **[Keepin Desktop 0.5.0-beta.1 for Windows x64](https://github.com/fraxzu/keepin/releases/tag/v0.5.0-beta.1)**
 
-Choose the installer for a per-user setup or the portable ZIP to run Keepin
-from a folder. Both packages contain the same app.
+We recommend the portable ZIP: extract it and run `Keepin.exe`, with nothing
+to install. The installer is there if you prefer a Start menu entry. Both
+packages contain the same app.
 
 | Package | Size | Use it for |
 | --- | ---: | --- |
-| [`Keepin-Setup-0.5.0-beta.1.exe`](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.1/Keepin-Setup-0.5.0-beta.1.exe) | 8.08 MB | Recommended. Installs for your Windows account without administrator rights. |
-| [`Keepin-0.5.0-beta.1-portable.zip`](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.1/Keepin-0.5.0-beta.1-portable.zip) | 8.24 MB | Extract to a folder of its own and run `Keepin.exe`. |
+| [`Keepin-0.5.0-beta.1-portable.zip`](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.1/Keepin-0.5.0-beta.1-portable.zip) | 8.24 MB | **Recommended.** Extract to a folder of its own and run `Keepin.exe`. |
+| [`Keepin-Setup-0.5.0-beta.1.exe`](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.1/Keepin-Setup-0.5.0-beta.1.exe) | 8.08 MB | Installs for your Windows account without administrator rights. |
 | [`SHA256SUMS`](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.1/SHA256SUMS) | — | Checksums of both packages. |
 
 [Installation guide](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.1/INSTALL.md) · [Known issues](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.1/KNOWN-ISSUES.md) · [All releases](https://github.com/fraxzu/keepin/releases)
@@ -120,13 +121,13 @@ Compare the SHA-256 of the file with `SHA256SUMS`. In PowerShell, in your
 downloads folder:
 
 ```powershell
-Get-FileHash -LiteralPath '.\Keepin-Setup-0.5.0-beta.1.exe' -Algorithm SHA256
+Get-FileHash -LiteralPath '.\Keepin-0.5.0-beta.1-portable.zip' -Algorithm SHA256
 ```
 
 | File | SHA-256 |
 | --- | --- |
-| `Keepin-Setup-0.5.0-beta.1.exe` | `3deffdaff98391a0c2ff8c07e2cbfa99521673583982ab330ac50ef6991cd25c` |
 | `Keepin-0.5.0-beta.1-portable.zip` | `7ffed93f5974236aa5068c3a03f44efa3c3b74f948c01d53652489e1766673ba` |
+| `Keepin-Setup-0.5.0-beta.1.exe` | `3deffdaff98391a0c2ff8c07e2cbfa99521673583982ab330ac50ef6991cd25c` |
 
 If the values differ, do not run the file.
 
@@ -143,10 +144,10 @@ unrecognized.
 
 ## Install
 
+- **Portable (recommended).** Extract the ZIP to a new folder and run `Keepin.exe`.
 - **Installer.** Run `Keepin-Setup-0.5.0-beta.1.exe`. Keepin is installed
   for your account in `%LOCALAPPDATA%\Programs\Keepin` and appears in the
   Start menu.
-- **Portable.** Extract the ZIP to a new folder and run `Keepin.exe`.
 - **First start.** *Siapkan Keepin untuk mengunduh* shows yt-dlp's
   publisher, version and size. *Pasang & Lanjutkan* downloads and verifies
   it. *Nanti* opens Keepin with downloads held until you install it from
