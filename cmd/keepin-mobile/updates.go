@@ -1,0 +1,305 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log"
+	"path/filepath"
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"keepin.my.id/desktop/internal/apperr"
+	"keepin.my.id/desktop/internal/diag"
+	"keepin.my.id/desktop/internal/hostfs"
+	"keepin.my.id/desktop/internal/settings"
+	"keepin.my.id/desktop/internal/update"
+)
+
+// The update channel, set at build time as in cmd/keepin: without keys the
+// build checks nothing. MYGO_LDFLAGS passes them to mygo build.
+var updateURL, updateKeys, updateThreshold string
+
+// updater is update.Checker; tests replace it.
+type updater interface {
+	On() bool
+	Channel() string
+	SetChannel(ch string) error
+	State() update.State
+	Due() bool
+	Check(ctx context.Context) (*update.Artifact, error)
+	Download(ctx context.Context, progress func(done, total int64)) (string, error)
+}
+
+func newUpdater(root, version, channel string) updater {
+	keys, err := update.ParseKeys(updateKeys, updateThreshold)
+	if err != nil && (updateKeys != "" || updateURL != "") {
+		log.Printf("keepin: updates off: %v", err) // a doubtful build checks nothing
+	}
+	url := updateURL
+	if url == "" {
+		url = update.Official
+	}
+	return update.New(update.Config{URL: url, Keys: keys, Product: update.Android, Channel: channel, Running: version,
+		Dir: filepath.Join(root, "updates"), Replace: hostfs.Replace})
+}
+
+// What the updater is doing.
+const (
+	updIdle = iota
+	updChecking
+	updDownloading
+	updInstalling
+)
+
+type updates struct {
+	updater
+	doing *ui.Signal[int]
+	state *ui.Signal[update.State]
+	done  *ui.Signal[float64] // of the download, -1 while unknown
+	// problem is what went wrong with the last action, for the user.
+	problem *ui.Signal[string]
+	cancel  context.CancelFunc
+	told    string // the version the user was told of
+}
+
+func newUpdates(u updater) *updates {
+	return &updates{updater: u, doing: ui.NewSignal(updIdle), state: ui.NewSignalFunc(u.State(), nil), done: ui.NewSignal(-1.0), problem: ui.NewSignal("")}
+}
+
+// The first check waits for the app to have opened; the next are looked for
+// every hour, and made once a day (update.Every).
+const updateFirst, updateEvery = 10 * time.Second, time.Hour
+
+// watchUpdates checks by itself while Keepin runs, if the user lets it.
+func (a *app) watchUpdates(stop <-chan struct{}) {
+	if !a.updates.On() {
+		return
+	}
+	next := time.NewTimer(updateFirst)
+	defer next.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-next.C:
+			a.onUI(a.autoCheck)
+			next.Reset(updateEvery)
+		}
+	}
+}
+
+func (a *app) autoCheck() {
+	if a.updates.On() && a.prefs.Peek().AutoUpdates() && a.connection.Peek().Transport != "offline" && a.updates.Due() {
+		a.checkUpdate(false)
+	}
+}
+
+// checkUpdate asks for a newer Keepin. One the user asked for opens what it
+// found; one Keepin made by itself says so once.
+func (a *app) checkUpdate(asked bool) {
+	u := a.updates
+	if !u.On() || u.doing.Peek() != updIdle {
+		return
+	}
+	u.doing.Set(updChecking)
+	u.problem.Set("")
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		found, err := u.Check(ctx)
+		a.onUI(func() {
+			u.doing.Set(updIdle)
+			u.state.Set(u.State())
+			switch {
+			case err != nil:
+				a.recordUpdate("check", err)
+			case found == nil:
+			case asked:
+				a.showUpdate()
+			case u.told != found.Version:
+				u.told = found.Version
+				a.toast(tr("Keepin ", "Keepin ")+found.Version+tr(" tersedia.", " is available."), tr("Lihat", "Show"), a.showUpdate)
+			}
+		})
+	}()
+}
+
+func (a *app) recordUpdate(stage string, err error) {
+	log.Printf("keepin: update %s: %v", stage, err)
+	_ = a.diag.Record(diag.Event{Kind: "update", Code: string(apperr.Internal), Stage: stage, Version: a.version})
+}
+
+func (a *app) followChannel(ch string) {
+	u := a.updates
+	if ch == u.Channel() || u.doing.Peek() != updIdle {
+		return
+	}
+	a.set(func(p *settings.Settings) { p.UpdateChannel = ch })
+	if a.prefs.Peek().UpdateChannel != ch {
+		return // not saved, and said so
+	}
+	if err := u.SetChannel(ch); err != nil {
+		a.recordUpdate("channel", err)
+	}
+	u.state.Set(u.State())
+	a.checkUpdate(false)
+}
+
+// installUpdate downloads the newer Keepin, unless it is here already, and
+// hands it to Android, which asks the user and checks its signature against
+// the app's.
+func (a *app) installUpdate() {
+	u := a.updates
+	if u.doing.Peek() != updIdle {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	u.cancel = cancel
+	u.problem.Set("")
+	u.done.Set(-1)
+	u.doing.Set(updDownloading)
+	go func() {
+		defer cancel()
+		var shown time.Time
+		path, err := u.Download(ctx, func(done, total int64) {
+			if now := time.Now(); total > 0 && (now.Sub(shown) > 200*time.Millisecond || done == total) {
+				shown = now
+				a.onUI(func() { u.done.Set(float64(done) / float64(total)) })
+			}
+		})
+		if err != nil {
+			a.onUI(func() {
+				u.doing.Set(updIdle)
+				u.state.Set(u.State())
+				if errors.Is(err, context.Canceled) {
+					return
+				}
+				a.recordUpdate("fetch", err)
+				u.problem.Set(tr("Pembaruan gagal diunduh atau tidak lolos pemeriksaan. Versi ini tetap dipakai.",
+					"The update could not be downloaded or did not pass its check. This version stays in use."))
+			})
+			return
+		}
+		a.onUI(func() {
+			u.state.Set(u.State())
+			u.doing.Set(updInstalling)
+		})
+		allowed, err := a.phone.Install(context.Background(), path)
+		a.onUI(func() {
+			u.doing.Set(updIdle)
+			switch {
+			case err != nil:
+				a.recordUpdate("apply", err)
+				u.problem.Set(tr("Pemasang Android tidak bisa dibuka.", "Android's installer could not be opened."))
+			case !allowed:
+				u.problem.Set(tr("Izinkan Keepin memasang aplikasi, lalu ketuk Pasang lagi.", "Allow Keepin to install apps, then tap Install again."))
+			}
+		})
+	}()
+}
+
+// updateText is the state of the updates in a line.
+func (a *app) updateText() string {
+	u := a.updates
+	const day = "2006-01-02 15:04"
+	switch u.doing.Get() {
+	case updChecking:
+		return tr("Memeriksa pembaruan…", "Checking for updates…")
+	case updDownloading:
+		return tr("Mengunduh pembaruan…", "Downloading the update…")
+	}
+	switch st := u.state.Get(); {
+	case st.Available != nil && st.Ready != "":
+		return tr("Versi ", "Version ") + st.Available.Version + tr(" sudah diunduh. Ketuk untuk memasang.", " is downloaded. Tap to install it.")
+	case st.Available != nil:
+		return tr("Versi ", "Version ") + st.Available.Version + tr(" tersedia · ", " is available · ") + size(st.Available.Size)
+	case st.Failure == "refused":
+		return tr("Pembaruan terakhir ditolak: tidak lolos verifikasi. Versi ini tetap dipakai.", "The last update was refused: it did not verify. This version stays in use.")
+	case st.Failure != "":
+		return tr("Pemeriksaan terakhir gagal: server pembaruan tidak terjangkau. Ketuk untuk mencoba lagi.", "The last check failed: the update server could not be reached. Tap to try again.")
+	case st.CheckedAt.IsZero():
+		return tr("Belum pernah diperiksa. Ketuk untuk memeriksa.", "Not checked yet. Tap to check.")
+	default:
+		return tr("Keepin sudah versi terbaru. Diperiksa ", "Keepin is up to date. Checked ") + st.CheckedAt.Local().Format(day) + "."
+	}
+}
+
+func (a *app) updateSettings() {
+	u := a.updates
+	group(tr("Pembaruan", "Updates"), func() {
+		if !u.On() {
+			press(tr("Pembaruan aplikasi", "App updates"), fixed(tr("Versi ini tidak memeriksa pembaruan. Versi baru dipasang dari berkas APK, dan data tetap ada. Ketuk untuk membuka halaman rilis.",
+				"This version does not check for updates. A new version is installed from its APK, and your data stays. Tap to open the releases page.")), false, a.open(releases))
+			return
+		}
+		press(tr("Pembaruan aplikasi", "App updates"), a.updateText, false, func() {
+			if u.state.Peek().Available != nil {
+				a.showUpdate()
+				return
+			}
+			a.checkUpdate(true)
+		})
+		rule()
+		a.toggle(tr("Periksa pembaruan otomatis", "Check for updates automatically"),
+			fixed(tr("Paling sering sekali sehari selama Keepin terbuka. Hanya rilis bertanda tangan yang diterima.", "At most once a day while Keepin is open. Only signed releases are taken.")),
+			func(p settings.Settings) bool { return p.AutoUpdates() }, func(p *settings.Settings, on bool) { p.AutoUpdate = &on })
+		rule()
+		choose(tr("Kanal pembaruan", "Update channel"), fixed(tr("Beta menerima versi lebih awal, yang mungkin masih memiliki masalah.", "Beta gets versions earlier, which may still have problems.")), func() {
+			segments(tr("Kanal pembaruan", "Update channel"), []string{update.ChannelStable, update.ChannelBeta}, func(ch string) string {
+				if ch == update.ChannelBeta {
+					return "Beta"
+				}
+				return tr("Stabil", "Stable")
+			}, func() string { u.state.Get(); return u.Channel() }, a.followChannel)
+		})
+	})
+}
+
+// showUpdate offers the newer Keepin.
+func (a *app) showUpdate() {
+	u := a.updates
+	st := u.state.Peek()
+	if st.Available == nil {
+		return
+	}
+	v := *st.Available
+	head := "Keepin " + v.Version
+	a.sheet.show(head, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(4, 4, 0, 4), s.Gap(10)).Children(func() {
+			section(head + tr(" tersedia", " is available"))
+			ui.Text(size(v.Size) + tr(" · Kamu memakai versi ", " · You use version ") + a.appVersion()).Style(mutedText())
+			ui.Text(tr("Keepin memeriksa tanda tangan dan isi berkasnya, lalu Android meminta persetujuanmu untuk memasang. Unduhan, riwayat dan pengaturan tetap ada.",
+				"Keepin checks the file's signature and contents, then Android asks you to confirm. Your downloads, history and settings stay.")).Style(mutedText())
+			ui.Text(tr("Pertama kali, Android meminta izin memasang aplikasi dari Keepin dan mungkin menutup Keepin. Buka lagi, lalu ketuk Pasang.",
+				"The first time, Android asks to allow installs from Keepin and may close Keepin. Open it again, then tap Install.")).Style(mutedText())
+			ui.Show(func() bool { return active(a.jobs.Get()) > 0 }, func() {
+				ui.Text(tr("Unduhan yang berjalan berhenti saat pemasangan dan bisa dilanjutkan sesudahnya.", "Downloads under way stop for the installation and can go on after it.")).Style(mutedText())
+			})
+			ui.Show(func() bool { return u.problem.Get() != "" }, func() {
+				ui.Text(u.problem.Get).Style(font(sizeMeta), s.LineHeight(1.4), s.TextColor(s.Palette.Danger))
+			})
+			ui.DynamicOn(u.doing.Get, func(doing int) {
+				if doing == updDownloading {
+					ui.ProgressBar(u.done.Get).Style(s.Width(s.Fill), s.Height(6)).Label(tr("Progres pembaruan", "Update progress"))
+				}
+				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(8), s.PaddingTop(6)).Children(func() {
+					switch doing {
+					case updDownloading:
+						button("secondary", nil, tr("Batal", "Cancel"), func() { u.cancel() }).Style(s.Grow(1))
+					case updIdle:
+						if v.Notes != "" {
+							button("secondary", nil, tr("Catatan rilis", "Release notes"), a.open(v.Notes)).Style(s.Grow(1))
+						}
+						button("primary", nil, func() string {
+							if u.state.Get().Ready != "" {
+								return tr("Pasang", "Install")
+							}
+							return tr("Unduh dan pasang", "Download and install")
+						}, a.installUpdate).Style(s.Grow(1))
+					}
+				})
+			})
+		})
+	})
+}

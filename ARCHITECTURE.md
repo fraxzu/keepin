@@ -176,10 +176,10 @@ hashes at start off the window's thread, running no process.
 | Storage of results | `engine.Storage`, `hostfs.Local` on the desktop and, in the app's private folder, on Android; `phone.Gallery` copies a result to MediaStore | — | 1 / 6 |
 | HTTP and DNS | `*http.Client` fields on `engine.Engine` and `youtube.Client` | host may pass its own dialer (Android DNS, proxies) | 1 / 6 |
 | Atomic JSON state | `settings.Store` with `Replace` from `hostfs` (Phase 2) | same pattern for queue and history | 2 / 4 |
-| External tools (yt-dlp, FFmpeg, Deno) | `tool.Runner`, desktop `hostexec.Runner` (Job Objects); `components.Manager` approves, installs and leases them | Android has none (see below) | 3 |
+| External tools (yt-dlp, FFmpeg, Deno) | `tool.Runner`, desktop `hostexec.Runner` (Job Objects); `components.Manager` approves, installs and leases them | Android carries yt-dlp and converts MP3 itself (see below) | 3 |
 | Clipboard, Explorer, folder dialog | MyGo clipboard (`OnPaste`), `hostfs.Reveal`, `mygo.Dialog.Open` in `cmd/keepin` | — | 2 |
 | Notifications | — | UI host | later |
-| Self-update | `update.Checker` (core) and `selfupdate.Updater` (host, file renames) | Android updates by APK | 5 / 6 |
+| Self-update | `update.Checker` (core) and `selfupdate.Updater` (host, file renames) | Android: `update.Checker` too, then the system's installer (`phone.Install`) | 5 / 6 |
 | Uninstall data removal | `dataclean.Remove` (host) via `Keepin.exe -keepin-remove-data` | — | 5 |
 | Background work | Android: `KeepinDownloadService`, a dataSync foreground service in the host (`cmd/keepin-mobile/phone`) | — | 6 |
 | Components | `components.Manager` with the manifest embedded in Keepin.exe; `Verify` at start | component updates ship with Keepin's own | 3 / 5 |
@@ -198,11 +198,20 @@ hashes at start off the window's thread, running no process.
 core, built into an APK by the MyGo CLI with the Android SDK, the NDK and
 JDK 17 (`mygo.json`, [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)).
 
-- **No external tools.** Android does not let an app run binaries it
-  downloads (W^X for app data since Android 10), so yt-dlp, FFmpeg and
-  Deno are not available as on Windows. `nativeEngine` offers only what the
-  native YouTube route saves by itself; TikTok, Instagram, Facebook, X and
-  MP3 need another approach there.
+- **No downloaded tools.** Android does not let an app run binaries it
+  downloads (W^X for app data since Android 10), so there is no component
+  manager. TikTok and Facebook have readers in Go (`Engine.Readers`);
+  Instagram and X go through a Python and yt-dlp inside the APK.
+- **MP3.** `Engine.MP3` is the host's own converter.
+  `cmd/keepin-mobile/mp3` decodes with Android's codecs (NdkMedia) and
+  encodes with LAME, linked into the app. The engine checks the result as it
+  checks FFmpeg's. A build without LAME does not offer MP3.
+- **Updates.** `update.Checker` with `Product: update.Android` follows
+  `updates/android-stable.json` or `android-beta.json`. The channel's name is
+  inside the signed bytes, so neither product takes the other's release
+  although one set of keys signs both. The APK's size and SHA-256 are
+  checked, then Android's installer checks its signature against the
+  installed app's and asks the user. A build without keys checks nothing.
 - **Queue.** `jobs.Manager` runs the downloads as on Windows, one transfer
   at a time, with `queue.json` in the app's private folder. A job that
   Android cut off by ending the process comes back paused, with what it

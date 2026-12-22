@@ -76,6 +76,8 @@ func stateBadge(j jobs.Job) (text, kind string) {
 		return tr("Menyiapkan", "Preparing"), "info"
 	case jobs.Downloading:
 		return tr("Mengunduh", "Downloading"), "info"
+	case jobs.Converting:
+		return tr("Mengonversi", "Converting"), "info"
 	case jobs.Muxing, jobs.Verifying, jobs.Finalizing:
 		return tr("Memproses", "Processing"), "info"
 	case jobs.Paused:
@@ -107,6 +109,9 @@ func about(j jobs.Job) string {
 // figures are the numbers of a transfer: bytes on the left, and the speed
 // and time left on the right.
 func figures(j jobs.Job) (bytes, pace string) {
+	if j.State == jobs.Converting {
+		return "", "" // the bytes are all here
+	}
 	bytes = size(j.Done)
 	if j.Total > 0 {
 		bytes += " / " + size(j.Total)
@@ -141,8 +146,8 @@ func jobIcon(j jobs.Job) *ui.SVG {
 func (a *app) progress(id int) {
 	ui.ProgressBar(func() float64 {
 		switch j := a.job(id); {
-		case j.State == jobs.Downloading, !j.State.Busy():
-			return j.Fraction()
+		case j.State == jobs.Downloading, j.State == jobs.Converting, !j.State.Busy():
+			return share(j)
 		}
 		return -1
 	}).Style(s.Width(s.Fill), s.Height(6)).Label(tr("Progres unduhan", "Download progress"))
@@ -153,8 +158,16 @@ func moved(j jobs.Job) bool {
 	return j.State.Busy() || j.Total > 0 && j.Done > 0 && !j.State.Finished()
 }
 
+// share is what is done of the step a job is at, or -1 while unknown.
+func share(j jobs.Job) float64 {
+	if j.State == jobs.Converting {
+		return j.Converted
+	}
+	return j.Fraction()
+}
+
 func percent(j jobs.Job) string {
-	if f := j.Fraction(); f >= 0 && j.Total > 0 {
+	if f := share(j); f >= 0 {
 		return number(int(100*f)) + "%"
 	}
 	return ""

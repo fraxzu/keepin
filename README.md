@@ -222,7 +222,7 @@ stay on your computer. They record error codes, platforms, stages and
 versions, never links, titles or paths. You can view and export them in
 Settings before you share anything.
 
-The Android preview finds TikTok videos through tikwm.com, so that service
+The Android preview converts MP3 on the phone. It finds TikTok videos through tikwm.com, so that service
 receives the TikTok links you look up there. The Windows app does not use it.
 
 ## Build from source

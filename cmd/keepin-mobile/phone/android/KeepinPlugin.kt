@@ -25,6 +25,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.provider.Settings
 import androidx.core.content.FileProvider
 import java.io.File
 import java.io.IOException
@@ -103,6 +104,7 @@ class KeepinPlugin : MyGoPlugin {
             "copyTo" -> away(reply, "Copy") {
                 copyTo(Uri.parse(args.getString("folder")), File(args.getString("path")), args.getString("name"), args.getString("mime"))
             }
+            "install" -> install(File(args.getString("path")), reply)
             "gallery" -> gallery(File(args.optString("path")), args.optString("name"), args.optString("mime"), reply)
             else -> reply.failure(PluginFailure("NoMethod", method))
         }
@@ -116,6 +118,37 @@ class KeepinPlugin : MyGoPlugin {
                 reply.failure(PluginFailure(code, e.toString()))
             }
         }.start()
+    }
+
+    // Android checks that the APK carries the app's own signature and is not
+    // older, and asks the user. The name is checked here: another app's APK
+    // would install beside Keepin.
+    private fun install(apk: File, reply: PluginReply) {
+        val context = PluginHost.context
+        val packages = context.packageManager
+        if (packages.getPackageArchiveInfo(apk.path, 0)?.packageName != context.packageName) {
+            reply.failure(PluginFailure("Package", "not this app"))
+            return
+        }
+        fun open() {
+            val uri = FileProvider.getUriForFile(context, context.packageName + ".mygo.files", apk)
+            val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            try {
+                (PluginHost.activity ?: throw IOException("no activity")).startActivity(intent)
+                reply.success(true)
+            } catch (e: Exception) {
+                reply.failure(PluginFailure("Install", e.toString()))
+            }
+        }
+        if (packages.canRequestPackageInstalls()) {
+            open()
+            return
+        }
+        val ask = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + context.packageName))
+        PluginHost.startForResult(ask) { _, _ ->
+            if (packages.canRequestPackageInstalls()) open() else reply.success(false)
+        }
     }
 
     // The folder stays Keepin's to write to after a restart.

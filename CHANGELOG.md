@@ -31,6 +31,10 @@ keeps every version there listed here.
   (Indonesian and English), first quality and format, downloads at once, a
   copy to the gallery or to a folder of your choice; and a button that clears
   the link.
+- Android preview 0.4.0: MP3, converted on the phone after the download; and
+  a check for updates in Settings, with the Stable and Beta channels, that
+  downloads a signed release and hands it to Android's installer. As on
+  Windows, a build without update keys checks nothing.
 - Project documentation for contributors: development setup, architecture,
   licensing, security policy, and issue and pull request templates.
 

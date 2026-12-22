@@ -4,7 +4,7 @@
     "android": {
       "sources": ["android/*.kt"],
       "class": "KeepinPlugin",
-      "permissions": ["FOREGROUND_SERVICE_DATA_SYNC", "WAKE_LOCK", "ACCESS_NETWORK_STATE"],
+      "permissions": ["FOREGROUND_SERVICE_DATA_SYNC", "WAKE_LOCK", "ACCESS_NETWORK_STATE", "REQUEST_INSTALL_PACKAGES"],
       "application": [
         "        <service android:name=\"dev.mygo.KeepinDownloadService\" android:exported=\"false\" android:foregroundServiceType=\"dataSync\" />",
         "        <activity android:name=\"dev.mygo.KeepinShareActivity\" android:exported=\"true\" android:excludeFromRecents=\"true\" android:noHistory=\"true\" android:taskAffinity=\"\" android:theme=\"@android:style/Theme.NoDisplay\"><intent-filter><action android:name=\"android.intent.action.SEND\" /><category android:name=\"android.intent.category.DEFAULT\" /><data android:mimeType=\"text/plain\" /></intent-filter></activity>"

@@ -27,10 +27,12 @@ import (
 	"keepin.my.id/desktop/internal/platform"
 	"keepin.my.id/desktop/internal/platform/youtube"
 	"keepin.my.id/desktop/internal/settings"
+	"keepin.my.id/desktop/internal/update"
 )
 
 // nativeEngine offers only what Keepin saves by itself: Android has no
-// FFmpeg. A job read again after a restart sees the same choices.
+// FFmpeg, and MP3 where the build has its own converter. A job read again
+// after a restart sees the same choices.
 type nativeEngine struct {
 	*engine.Engine
 	tool *ytdlpTool // nil in a build without yt-dlp
@@ -45,7 +47,7 @@ func (e nativeEngine) Lookup(ctx context.Context, text string) (*engine.Lookup, 
 	if err != nil {
 		return nil, err
 	}
-	if r.Options = available(r.Options); len(r.Options) == 0 {
+	if r.Options = available(r.Options, e.SavesMP3()); len(r.Options) == 0 {
 		return nil, apperr.New(apperr.NoFormat, "no native formats")
 	}
 	return r, nil
@@ -56,9 +58,15 @@ func (e nativeEngine) Reads(p link.Platform) bool {
 	return p == link.YouTube || e.Readers[p] != nil
 }
 
-func available(opts []planner.Option) []planner.Option {
+// SavesMP3 reports whether this build converts to MP3.
+func (e nativeEngine) SavesMP3() bool { return e.MP3 != nil }
+
+func available(opts []planner.Option, mp3 bool) []planner.Option {
 	var out []planner.Option
 	for _, opt := range opts {
+		if opt.Container == planner.MP3 && mp3 {
+			opt.Tool = "" // converted here, without FFmpeg
+		}
 		if opt.Tool == "" && len(opt.Streams) > 0 {
 			out = append(out, opt)
 		}
@@ -85,6 +93,7 @@ type app struct {
 	settings  *settings.Store
 	pictures  *pictures
 	diag      *diag.Log
+	updates   *updates
 
 	// page is the one shown; prefs are the settings as last saved.
 	page  *ui.Signal[int]
@@ -148,6 +157,7 @@ func newApp(root string, eng jobs.Engine, ph device) *app {
 		listed: ui.NewSignalFunc[[]row](nil, nil), files: ui.NewSignalFunc[[]row](nil, nil),
 	}
 	a.loadSettings()
+	a.updates = newUpdates(update.New(update.Config{Product: update.Android}))
 	a.loadHistory()
 	a.service = newService(ph)
 	a.queue = jobs.New(eng, a.prefs.Peek().MaxActive)
@@ -740,6 +750,8 @@ func jobText(j jobs.Job) string {
 		return tr("Mencari video…", "Finding the video…")
 	case jobs.Downloading:
 		return progressText(j)
+	case jobs.Converting:
+		return tr("Mengonversi ke MP3", "Converting to MP3") + " " + percent(j)
 	case jobs.Muxing:
 		return tr("Menggabungkan video dan audio…", "Joining video and audio…")
 	case jobs.Verifying:
@@ -803,6 +815,8 @@ func mimeOf(name string) string {
 		return "video/mp4"
 	case ".m4a":
 		return "audio/mp4"
+	case ".mp3":
+		return "audio/mpeg"
 	case ".webm":
 		return "audio/webm" // Keepin saves WebM for audio only
 	}
@@ -911,7 +925,7 @@ func workOf(js []jobs.Job) *phone.Work {
 		return nil
 	}
 	w := &phone.Work{Title: cur.Title, Text: jobText(*cur), Percent: -1, Pausable: true}
-	if f := cur.Fraction(); cur.State == jobs.Downloading && f >= 0 {
+	if f := share(*cur); (cur.State == jobs.Downloading || cur.State == jobs.Converting) && f >= 0 {
 		w.Percent = int(100 * f)
 	}
 	if cur.State.Busy() && cur.State != jobs.Downloading && cur.State != jobs.Looking {

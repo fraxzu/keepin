@@ -23,6 +23,7 @@ import (
 	"keepin.my.id/desktop/internal/platform"
 	"keepin.my.id/desktop/internal/settings"
 	kui "keepin.my.id/desktop/internal/ui"
+	"keepin.my.id/desktop/internal/update"
 )
 
 func photo(w, h int, hue uint8) []byte {
@@ -125,7 +126,9 @@ func shoot(t *testing.T, out, name string, w, h, scale float32, dark bool, lang 
 				}
 				r.Options = append(r.Options, o)
 			}
-			r.Options = append(r.Options, video().Options[1])
+			mp3 := video().Options[1]
+			mp3.ID, mp3.Container, mp3.AudioCodec = "a-mp3", planner.MP3, "mp3"
+			r.Options = append(r.Options, video().Options[1], mp3)
 			r.Media.Streams = []platform.Stream{{Width: 1920, Height: 1080}}
 			if short {
 				r.Media.Streams = []platform.Stream{{Width: 1080, Height: 1920}}
@@ -143,7 +146,8 @@ func shoot(t *testing.T, out, name string, w, h, scale float32, dark bool, lang 
 		},
 	}}
 	a := newApp(root, e, &fakePhone{})
-	a.version = "0.3.0"
+	a.version = "0.4.0"
+	a.updates = newUpdates(&fakeUpdater{channel: "stable", st: update.State{CheckedAt: time.Now(), Available: offer()}})
 	tt := ui.NewTesterWith(a.view, w, h, ui.TesterOptions{})
 	tt.SetScale(2)
 	tt.SetInsets(28, 0, 48, 0)
@@ -176,6 +180,9 @@ func shoot(t *testing.T, out, name string, w, h, scale float32, dark bool, lang 
 	a.check()
 	until(t, tt, "formats", func() bool { return a.lookup.Peek() != nil })
 	save("2-pratinjau")
+	a.selected.Set(len(a.lookup.Peek().Options) - 1)
+	save("2-mp3")
+	a.selected.Set(0)
 	for i := range 3 {
 		a.input.Set(watch)
 		a.check()
@@ -211,4 +218,6 @@ func shoot(t *testing.T, out, name string, w, h, scale float32, dark bool, lang 
 		tt.Frame()
 	}
 	save("8-pengaturan-akhir")
+	a.showUpdate()
+	save("9-pembaruan")
 }

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"runtime"
+	"slices"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -109,6 +110,7 @@ func (a *app) settingsPage() {
 		a.lookSettings()
 		a.privacySettings(shown)
 		a.partSettings(shown)
+		a.updateSettings()
 		a.aboutKeepin()
 	})
 }
@@ -117,10 +119,14 @@ func (a *app) downloadSettings() {
 	quality := func() planner.Preference { return planner.Preference(a.prefs.Get().Quality) }
 	kind := func() string {
 		switch quality() {
-		case planner.PrefM4A, planner.PrefOpus:
+		case planner.PrefM4A, planner.PrefMP3, planner.PrefOpus:
 			return string(quality())
 		}
 		return "mp4"
+	}
+	kinds := []string{"mp4", string(planner.PrefM4A), string(planner.PrefMP3), string(planner.PrefOpus)}
+	if e, ok := a.engine.(interface{ SavesMP3() bool }); ok && !e.SavesMP3() {
+		kinds = slices.Delete(kinds, 2, 3)
 	}
 	setQuality := func(q planner.Preference) { a.set(func(p *settings.Settings) { p.Quality = string(q) }) }
 	group(tr("Unduhan", "Downloads"), func() {
@@ -139,10 +145,12 @@ func (a *app) downloadSettings() {
 		}, func(p settings.Settings) bool { return p.Gallery }, func(p *settings.Settings, on bool) { p.Gallery = on })
 		rule()
 		choose(tr("Format bawaan", "Default format"), fixed(tr("Dipilih lebih dulu saat video ditemukan", "Chosen first when a video is found")), func() {
-			segments(tr("Format bawaan", "Default format"), []string{"mp4", string(planner.PrefM4A), string(planner.PrefOpus)}, func(k string) string {
+			segments(tr("Format bawaan", "Default format"), kinds, func(k string) string {
 				switch planner.Preference(k) {
 				case planner.PrefM4A:
 					return "Audio M4A"
+				case planner.PrefMP3:
+					return "Audio MP3"
 				case planner.PrefOpus:
 					return "Audio WebM"
 				}
@@ -370,14 +378,11 @@ func (a *app) partSettings(shown func() bool) {
 			a.onUI(func() { ytdlp.Set(v) })
 		}()
 	})
-	group(tr("Komponen dan pembaruan", "Components and updates"), func() {
+	group(tr("Komponen", "Components"), func() {
 		fact(tr("Mesin Keepin", "Keepin engine"), fixed(a.appVersion()+" · "+strings.Replace(runtime.Version(), "go", "Go ", 1)))
 		rule()
 		fact("yt-dlp", ytdlp.Get)
 		ui.Text(tr("Dipakai untuk Instagram dan X. Versinya ikut diperbarui bersama aplikasi.", "Used for Instagram and X. It is updated together with the app.")).Style(mutedText(), s.PaddingBottom(12))
-		rule()
-		press(tr("Pembaruan aplikasi", "App updates"), fixed(tr("Belum ada pemeriksaan otomatis di Android. Versi baru dipasang manual dari berkas APK; data tetap ada. Ketuk untuk membuka halaman rilis.",
-			"Android has no automatic check yet. A new version is installed by hand from its APK, and your data stays. Tap to open the releases page.")), false, a.open(releases))
 	})
 }
 
@@ -399,7 +404,7 @@ func (a *app) aboutKeepin() {
 					section(tr("Lisensi", "License"))
 					ui.Text(tr("Keepin gratis dan sumbernya terbuka, di bawah Lisensi MIT atau GNU GPL 3.0, sesuai pilihanmu. Aplikasi ini memakai:",
 						"Keepin is free and open source, under the MIT License or the GNU GPL 3.0, at your option. This app uses:")).Style(mutedText())
-					ui.Text("MyGo (MIT)\nmp4ff (MIT)\nGo dan golang.org/x (BSD-3-Clause)\nFigtree (SIL OFL 1.1)\nyt-dlp (Unlicense)\nCPython (PSF-2.0)\nOpenSSL (Apache-2.0)\ncertifi (MPL-2.0)").Style(font(14), s.LineHeight(1.5))
+					ui.Text("MyGo (MIT)\nmp4ff (MIT)\nGo dan golang.org/x (BSD-3-Clause)\nFigtree (SIL OFL 1.1)\nLAME (LGPL-2.0-or-later) · lame.sourceforge.io\nyt-dlp (Unlicense)\nCPython (PSF-2.0)\nOpenSSL (Apache-2.0)\ncertifi (MPL-2.0)").Style(font(14), s.LineHeight(1.5))
 					button("secondary", nil, tr("Buka kode sumber", "Open the source code"), a.open(source)).Style(s.Width(s.Fill))
 				})
 			})

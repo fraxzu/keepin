@@ -40,6 +40,7 @@ type fakePhone struct {
 	folder   phone.Folder
 	copied   []string // "folder name"
 	draw     func(from, to string) (phone.Picture, error)
+	install  func(path string) (bool, error)
 }
 
 func (p *fakePhone) Dress(theme string, t phone.Texts) {
@@ -84,6 +85,9 @@ func (p *fakePhone) SaveCopy(string, string) (string, error) {
 }
 func (p *fakePhone) Share(string) error        { return nil }
 func (p *fakePhone) Play(string, string) error { return errors.New("no player") }
+func (p *fakePhone) Install(_ context.Context, path string) (bool, error) {
+	return p.install(path)
+}
 func (p *fakePhone) OpenExternal(url string) error {
 	p.opened = append(p.opened, url)
 	return nil
@@ -171,9 +175,12 @@ func settled(t *testing.T, tt *ui.Tester, label string) {
 
 func TestNativeOptions(t *testing.T) {
 	stream := []platform.Stream{{}}
-	got := available([]planner.Option{{Tool: "ffmpeg", Streams: stream}, {}, {Streams: stream, Class: 720}})
-	if len(got) != 1 || got[0].Class != 720 {
+	all := []planner.Option{{Container: planner.MP3, Tool: "ffmpeg", Streams: stream}, {}, {Streams: stream, Class: 720}}
+	if got := available(all, false); len(got) != 1 || got[0].Class != 720 {
 		t.Fatalf("options = %+v", got)
+	}
+	if got := available(all, true); len(got) != 2 || got[0].Container != planner.MP3 || got[0].Tool != "" {
+		t.Fatalf("with a converter = %+v", got)
 	}
 }
 
@@ -897,7 +904,7 @@ func TestTexts(t *testing.T) {
 	if w == nil || w.Title != "A" || w.Percent != 25 || !strings.Contains(w.Text, "1 lagi") {
 		t.Fatalf("work %+v", w)
 	}
-	for name, want := range map[string]string{"a.MP4": "video/mp4", "a.m4a": "audio/mp4", "a.webm": "audio/webm", "a": "application/octet-stream"} {
+	for name, want := range map[string]string{"a.MP4": "video/mp4", "a.m4a": "audio/mp4", "a.mp3": "audio/mpeg", "a.webm": "audio/webm", "a": "application/octet-stream"} {
 		if got := mimeOf(name); got != want {
 			t.Errorf("%s: %s", name, got)
 		}

@@ -47,8 +47,8 @@ this file beside `Keepin.exe`. `keepin-release.exe`, the owner's release
 tool, uses only the Go standard library and is not distributed.
 
 The Android preview's APK does carry these, unmodified, fetched at build time
-by `cmd/keepin-mobile/python/fetch`. License texts for Python, yt-dlp and
-certifi are inside its `assets/keepinpy.zip`:
+by `cmd/keepin-mobile/fetch`. License texts for Python, yt-dlp and certifi
+are inside its `assets/keepinpy.zip`, and LAME's is `assets/LAME-COPYING.txt`:
 
 | Component | Build | Publisher | License |
 | --- | --- | --- | --- |
@@ -56,6 +56,7 @@ certifi are inside its `assets/keepinpy.zip`:
 | [OpenSSL](https://www.openssl.org/) | 3.5.10, from the CPython build | OpenSSL | Apache-2.0 |
 | [yt-dlp](https://github.com/yt-dlp/yt-dlp) | 2026.12.12, Python wheel | yt-dlp/yt-dlp | Unlicense |
 | [certifi](https://github.com/certifi/python-certifi) | 2026.11.20 | certifi | MPL-2.0 |
+| [LAME](https://lame.sourceforge.io/) | 4.1, compiled from [its source](https://downloads.sourceforge.net/project/lame/lame/4.1/lame-4.1.tar.gz) | The LAME Project | LGPL-2.0-or-later |
 
 The public key of yt-dlp's release signatures, `internal/components/keys/yt-dlp.asc`,
 is the yt-dlp project's own (`public.key` in its repository).

@@ -345,6 +345,9 @@ func optionSize(opt planner.Option) string {
 // the choices.
 func optionLabel(opt planner.Option) string {
 	label := opt.Label()
+	if opt.Container == planner.MP3 {
+		label = "MP3" // its codec has the same name
+	}
 	if english.Load() {
 		label = strings.ReplaceAll(label, "Tanpa audio", "No sound")
 	}
@@ -387,6 +390,10 @@ func (a *app) formats(r *engine.Lookup) {
 			choices(r.Options, k, func(i int) bool { return a.selected.Get() == i }, a.selected.Set)
 		})
 		ui.Text(func() string { return optionLabel(r.Options[a.selected.Get()]) }).Style(mutedText())
+		ui.Show(func() bool { return r.Options[a.selected.Get()].Container == planner.MP3 }, func() {
+			ui.Text(tr("Dikonversi di HP ini setelah diunduh. Itu memakai prosesor dan perlu waktu untuk rekaman panjang. Ukuran di atas adalah ukuran unduhannya.",
+				"Converted on this phone after the download. It uses the processor and takes a while for long recordings. The size above is the download's.")).Style(mutedText())
+		})
 	})
 }
 

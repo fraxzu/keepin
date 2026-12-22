@@ -114,6 +114,16 @@ func Draw(ctx context.Context, from, to string, side int) (Picture, error) {
 	return p, err
 }
 
+// Install hands the APK at path, a newer Keepin, to Android's installer,
+// which asks the user. Android first wants the user to allow Keepin to
+// install apps: Install returns false when they do not. Android may end the
+// app when they do.
+func Install(ctx context.Context, path string) (bool, error) {
+	var allowed bool
+	err := mygo.Native(id).Call(ctx, "install", map[string]string{"path": path}, &allowed)
+	return allowed, err
+}
+
 // Texts are the words Android shows by itself, in the app's language.
 type Texts struct {
 	Hint  string `json:"hint"`

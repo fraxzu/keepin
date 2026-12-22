@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"keepin.my.id/desktop/cmd/keepin-mobile/mp3"
 	"keepin.my.id/desktop/cmd/keepin-mobile/phone"
 	"keepin.my.id/desktop/internal/diag"
 	"keepin.my.id/desktop/internal/engine"
@@ -32,6 +33,9 @@ func main() {
 		}
 		a := newApp(root, newEngine(), realPhone{})
 		a.version = mygo.App.Version()
+		a.updates = newUpdates(newUpdater(root, a.version, a.prefs.Peek().UpdateChannel))
+		closed := make(chan struct{})
+		go a.watchUpdates(closed)
 		_ = a.diag.Record(diag.Event{Kind: "start", Version: a.version})
 		a.dress()
 		w := mygo.NewWindow(mygo.WindowOptions{Title: "Keepin", Width: 392, Height: 820, Content: ui.View(a.view)})
@@ -47,6 +51,7 @@ func main() {
 			log.Print("Native link field unavailable, using MyGo text input")
 		}
 		w.OnClosed(func() {
+			close(closed)
 			if field != nil {
 				a.field.Set(nil)
 				field.Close()
@@ -88,6 +93,9 @@ func newEngine() nativeEngine {
 	tk, fb := tikwm.New(), facebook.New()
 	tk.HTTP.Transport, fb.HTTP.Transport = e.YouTube.HTTP.Transport, e.YouTube.HTTP.Transport
 	e.Readers = map[link.Platform]engine.Reader{link.TikTok: tk, link.Facebook: fb}
+	if mp3.Available() {
+		e.MP3 = mp3.Convert
+	}
 	t := newYtDlp()
 	if t != nil {
 		c := &ytdlp.Client{Runner: t, Tools: t, HTTP: e.HTTP}
@@ -112,6 +120,9 @@ type device interface {
 	Share(path string) error
 	Play(path, mime string) error
 	OpenExternal(url string) error
+	// Install hands an APK of Keepin to Android's installer. It returns
+	// false when the user did not allow Keepin to install apps.
+	Install(ctx context.Context, path string) (bool, error)
 }
 
 type realPhone struct{}
@@ -142,6 +153,9 @@ func (realPhone) Share(path string) error {
 }
 func (realPhone) Play(path, mime string) error  { return phone.Play(path, mime) }
 func (realPhone) OpenExternal(url string) error { return mygo.Shell.OpenExternal(url) }
+func (realPhone) Install(ctx context.Context, path string) (bool, error) {
+	return phone.Install(ctx, path)
+}
 
 // storage names the app's folders under its private data folder.
 func storage(root string) (media, queue string) {

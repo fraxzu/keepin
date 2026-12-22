@@ -34,7 +34,7 @@ type row struct {
 	Listed bool
 }
 
-func (r row) audio() bool { return r.Ext == ".m4a" || r.Ext == ".webm" }
+func (r row) audio() bool { return r.Ext == ".m4a" || r.Ext == ".mp3" || r.Ext == ".webm" }
 
 func (a *app) path(r row) string { return filepath.Join(a.dir, r.Name) }
 

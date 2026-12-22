@@ -180,19 +180,36 @@ fails while progress is moving, so read progress from
 `internal/platform/tikwm` sends the TikTok link to tikwm.com, the service
 Keepin Web uses, and `internal/platform/facebook` reads the post's public
 page. Instagram and X go through yt-dlp. Android runs only programs that
-came with the app, so the APK carries Python, yt-dlp and certifi, which are
-not in this repository. Fetch them before building; each is of a fixed
-version and checked against its SHA-256:
+came with the app, so the APK carries Python, yt-dlp and certifi, and LAME
+for MP3, which are not in this repository. Fetch them before building; each
+is of a fixed version and checked against its SHA-256, and LAME is compiled
+from its source with the NDK:
 
 ```powershell
-go run ./cmd/keepin-mobile/python/fetch
+go run ./cmd/keepin-mobile/fetch
 ```
 
-A build without them, or for an x86_64 emulator, leaves Instagram and X out:
+A build without them leaves out MP3, and Instagram and X. An x86_64 emulator
+has MP3 but no Python, which leaves Instagram and X out:
 the app only shows platforms that have a reader. YouTube never goes through
 yt-dlp on Android. Windows sets no readers and keeps using the yt-dlp
 component. To move to another yt-dlp, change its URL and SHA-256 in
-`cmd/keepin-mobile/python/fetch/main.go`.
+`cmd/keepin-mobile/fetch/main.go`.
+
+`cmd/keepin-mobile/mp3` has a test that converts real recordings on a device,
+from a shell and without the app. Build it with the NDK's compiler and give it
+a folder of M4A and WebM files; one named `*.bad` must be refused:
+
+```powershell
+$env:GOOS = "android"; $env:GOARCH = "arm64"; $env:CGO_ENABLED = "1"
+$env:CC = "$env:LOCALAPPDATA\Android\Sdk\ndk\28.2.13676358\toolchains\llvm\prebuilt\windows-x86_64\bin\aarch64-linux-android26-clang.cmd"
+go test -c -o mp3.test ./cmd/keepin-mobile/mp3
+adb push mp3.test /data/local/tmp/keepin-mp3/t; adb push samples /data/local/tmp/keepin-mp3/in
+adb shell "cd /data/local/tmp/keepin-mp3 && chmod 755 t && mkdir -p tmp && TMPDIR=`$PWD/tmp KEEPIN_MP3_IN=`$PWD/in ./t -test.v"
+```
+
+The app checks for updates only when built with update keys, which `mygo
+build` takes from `MYGO_LDFLAGS`; see [RELEASING.md](RELEASING.md).
 
 ### The Android app's data and pages
 
@@ -226,7 +243,8 @@ code lives in adapters.
 cmd/keepin/               Keepin.exe, the Windows app (a host)
 cmd/keepin-engine/        command-line test tool (a host)
 cmd/keepin-mobile/        the Android app (a host); phone/ is its Kotlin side,
-                          python/ the Python that runs yt-dlp there
+                          python/ the Python that runs yt-dlp there, mp3/ the
+                          MP3 converter, fetch/ gets what the APK carries
 cmd/keepin-release/       the owner's offline release tool: keys, signing (host)
 internal/ui/              MyGo screens, theme, Figtree font, icons (UI)
 internal/jobs/            the download queue (core)
