@@ -68,9 +68,10 @@ type Client struct {
 	// Sleep waits, or returns early with ctx's error; tests replace it.
 	Sleep func(ctx context.Context, d time.Duration) error
 
-	mu        sync.Mutex
-	visitor   string
-	visitorAt time.Time
+	mu             sync.Mutex
+	visitor        string
+	visitorAt      time.Time
+	pendingVisitor *visitorRequest
 }
 
 // New returns a client with sensible timeouts.
@@ -122,7 +123,6 @@ func (c *Client) Fetch(ctx context.Context, videoID string) (*platform.Media, er
 	if err := playability(ans); err != nil {
 		return nil, err
 	}
-	c.keepVisitor(visitor)
 	if ans.VideoDetails.VideoID != videoID {
 		return nil, apperr.New(apperr.Internal, "player API answered for another video").WithFallback()
 	}
@@ -512,17 +512,60 @@ func firstPositive(a, b number) number {
 	return b
 }
 
+type visitorRequest struct {
+	done chan struct{}
+	id   string
+	err  error
+}
+
 // visitorID returns the client's visitor ID, asking YouTube for one when
 // it has none or an old one. The ID lives in memory only.
 func (c *Client) visitorID(ctx context.Context) (string, error) {
-	c.mu.Lock()
-	if c.visitor != "" && c.now().Sub(c.visitorAt) < visitorTTL {
-		v := c.visitor
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		c.mu.Lock()
+		if c.visitor != "" && c.now().Sub(c.visitorAt) < visitorTTL {
+			v := c.visitor
+			c.mu.Unlock()
+			diagnostics(ctx).visitor(true)
+			return v, nil
+		}
+		// The queue and a link check (or both tracks renewing) can start
+		// together. Only one caller should establish the visitor session.
+		if active := c.pendingVisitor; active != nil {
+			c.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-active.done:
+				// A cancelled owner must not cancel another user's lookup.
+				if active.err == context.Canceled || active.err == context.DeadlineExceeded {
+					continue
+				}
+				if active.err == nil {
+					diagnostics(ctx).visitor(true)
+				}
+				return active.id, active.err
+			}
+		}
+		active := &visitorRequest{done: make(chan struct{})}
+		c.pendingVisitor = active
 		c.mu.Unlock()
-		diagnostics(ctx).visitor(true)
-		return v, nil
+		active.id, active.err = c.newVisitor(ctx)
+		c.mu.Lock()
+		if active.err == nil {
+			c.visitor, c.visitorAt = active.id, c.now()
+		}
+		c.pendingVisitor = nil
+		close(active.done)
+		c.mu.Unlock()
+		return active.id, active.err
 	}
-	c.mu.Unlock()
+}
+
+func (c *Client) newVisitor(ctx context.Context) (string, error) {
 	var ans struct {
 		ResponseContext struct {
 			VisitorData string `json:"visitorData"`
@@ -534,20 +577,8 @@ func (c *Client) visitorID(ctx context.Context) (string, error) {
 	if ans.ResponseContext.VisitorData == "" {
 		return "", apperr.New(apperr.Internal, "player API gave no visitor ID").WithFallback()
 	}
-	c.keepVisitor(ans.ResponseContext.VisitorData)
 	diagnostics(ctx).visitor(false)
 	return ans.ResponseContext.VisitorData, nil
-}
-
-func (c *Client) keepVisitor(id string) {
-	if id == "" {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.visitor != id {
-		c.visitor, c.visitorAt = id, c.now()
-	}
 }
 
 func (c *Client) player(ctx context.Context, videoID, visitor string) (*playerAnswer, error) {
