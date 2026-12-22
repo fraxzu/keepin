@@ -93,6 +93,7 @@ type Job struct {
 	// Err is the failure's code, ErrDetail its diagnostic, RetryAfter a
 	// wait the platform asked for, in seconds.
 	Err        apperr.Code
+	Refusal    apperr.Refusal
 	ErrDetail  string
 	RetryAfter int
 	// Path and Size describe the finished file.
@@ -564,6 +565,7 @@ func (m *Manager) Confirm(id int) {
 // else its turn. Consent to save without audio holds only for the option
 // the user agreed to (quietOK); any other silent option is asked again.
 func (m *Manager) resumeLocked(e *entry) {
+	e.job.Refusal = 0
 	e.job.Silent, e.job.Tool = false, ""
 	switch {
 	case e.job.Duplicate:
@@ -977,6 +979,11 @@ func (m *Manager) failLocked(e *entry, err error) {
 		return
 	case apperr.RateLimited:
 		// Kept to go on once the wait is over.
+	case apperr.SourceRefused:
+		// A fresh lookup after a restart can be refused before Run even
+		// sees the saved tracks. Keep the checkpoint for a manual retry.
+		e.job.Refusal = apperr.RefusalOf(err)
+		e.job.Done = stored(e.cp)
 	default:
 		e.cp = nil // the run removed its files
 	}
@@ -1119,6 +1126,9 @@ func pausable(opt planner.Option) bool {
 
 // stored counts the bytes a resume point holds on disk.
 func stored(cp *engine.Checkpoint) int64 {
+	if cp == nil {
+		return 0
+	}
 	var n int64
 	for _, t := range cp.Tracks {
 		n += t.Stored

@@ -12,6 +12,16 @@ import (
 // Code is a stable, machine-readable error code.
 type Code string
 
+// Refusal identifies the kind of access denial without recording server
+// responses. The numbers are part of queue.json. Zero is unspecified.
+type Refusal uint8
+
+const (
+	VerifyHuman  Refusal = 1
+	Unauthorized Refusal = 2
+	Forbidden    Refusal = 3
+)
+
 const (
 	InvalidLink Code = "invalid_link"
 	Unsupported Code = "unsupported"
@@ -75,8 +85,9 @@ func Message(code Code, lang string) string {
 // Error is an error with a stable code. Detail is a diagnostic description
 // that must never contain signed media URLs, tokens or cookies.
 type Error struct {
-	Code   Code
-	Detail string
+	Code    Code
+	Detail  string
+	Refusal Refusal
 	// RetryAfter is the wait the platform asked for, in seconds, when known.
 	RetryAfter int
 	// Fallback tells that the yt-dlp fallback route (Phase 3) may handle
@@ -131,6 +142,14 @@ func CodeOf(err error) Code {
 
 // Is reports whether err carries code.
 func Is(err error, code Code) bool { return CodeOf(err) == code }
+
+func RefusalOf(err error) Refusal {
+	var e *Error
+	if errors.As(err, &e) && e.Code == SourceRefused {
+		return e.Refusal
+	}
+	return 0
+}
 
 // WithFallback marks e as a failure the yt-dlp fallback could handle.
 func (e *Error) WithFallback() *Error {

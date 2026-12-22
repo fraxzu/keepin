@@ -43,6 +43,7 @@ type Record struct {
 	State     State           `json:"state"`
 	Attempt   int             `json:"attempt"`
 	Err       apperr.Code     `json:"err,omitempty"`
+	Refusal   apperr.Refusal  `json:"refusal,omitempty"`
 	Duplicate bool            `json:"duplicate,omitempty"`
 	// Interrupted marks a job that stopped because Keepin closed, not
 	// because the user paused it.
@@ -98,7 +99,7 @@ func (m *Manager) recordLocked(e *entry) (Record, bool) {
 	}
 	r := Record{ID: j.ID, Key: j.Key, Group: j.Group, Line: j.Line, Title: j.Title, Platform: j.Platform,
 		PageURL: j.PageURL, MediaID: j.MediaID, Pref: string(e.pref), Dir: j.Dir, State: j.State,
-		Attempt: j.Attempt, Err: j.Err, Duplicate: j.Duplicate, QuietOK: e.quietOK, Done: j.Done, Total: j.Total,
+		Attempt: j.Attempt, Err: j.Err, Refusal: j.Refusal, Duplicate: j.Duplicate, QuietOK: e.quietOK, Done: j.Done, Total: j.Total,
 		Interrupted: j.State != Paused || j.Interrupted}
 	if j.HasOption {
 		opt := stripped(j.Option)
@@ -171,6 +172,11 @@ func (m *Manager) Restore(q Saved) {
 			e.job.State, e.job.Err = NeedsAction, apperr.RestartNeeded
 		case r.State == Failed:
 			e.job.State, e.job.Err = Failed, r.Err
+			if r.Err == apperr.SourceRefused {
+				// Older versions could retain a progress counter but lose
+				// the checkpoint. Never offer that counter as a resume point.
+				e.job.Refusal, e.job.Done = r.Refusal, stored(e.cp)
+			}
 		case r.State == NeedsAction && r.Duplicate:
 			e.job.State = NeedsAction
 		case r.State == NeedsAction && (r.Err == apperr.RestartNeeded || r.Err == apperr.DiskFull):

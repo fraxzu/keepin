@@ -139,6 +139,65 @@ func TestPauseKeepsTheResumePoint(t *testing.T) {
 	}
 }
 
+// After Android kills the process, resuming starts with a fresh lookup.
+// A refused lookup must not forget the saved tracks, even across another exit.
+func TestRefusedLookupPreservesResumeAfterRestart(t *testing.T) {
+	const url = "https://www.youtube.com/watch?v=restoredone"
+	c := newCP()
+	c.fail["lookup:"+url] = &apperr.Error{Code: apperr.SourceRefused, Refusal: apperr.VerifyHuman, Detail: "private diagnostic"}
+	opt := stripped(c.options[0])
+	cp := &engine.Checkpoint{OptionID: opt.ID, Tracks: []engine.Track{
+		{File: "src0.mp4", Stored: 500, Size: 1000, ETag: "same"},
+	}}
+	st := new(memStore)
+	m := New(c, 1)
+	m.Store = st
+	m.Restore(Saved{SchemaVersion: QueueSchema, NextID: 2, Jobs: []Record{{
+		ID: 1, Key: "aa1234", Dir: t.TempDir(), PageURL: url, Option: &opt,
+		State: Downloading, Done: 650, Total: 1000, Resume: cp,
+	}}})
+	m.Resume(1)
+	js := waitFor(t, m, "refused", func(js []Job) bool { return js[0].State == Failed })
+	if js[0].Err != apperr.SourceRefused || js[0].Done != 500 {
+		t.Fatalf("refusal should show the last saved range, got %+v", js[0])
+	}
+	q := waitSaved(t, st, func(q Saved) bool { return len(q.Jobs) == 1 && q.Jobs[0].State == Failed })
+	if q.Jobs[0].Resume == nil || strings.Contains(st.raw(), "private diagnostic") {
+		t.Fatal("lost checkpoint or leaked diagnostic")
+	}
+	if len(c.looked) != 1 {
+		t.Fatalf("unexpected automatic retry: %v", c.looked)
+	}
+	next := newCP()
+	restored := New(next, 1)
+	restored.Restore(q)
+	if j := restored.Snapshot()[0]; j.Refusal != apperr.VerifyHuman || j.Done != 500 {
+		t.Fatalf("restored failure: %+v", j)
+	}
+	restored.Retry(1)
+	next.inRun(t, 1)
+	if restored.Snapshot()[0].Refusal != 0 {
+		t.Error("stale refusal on retry")
+	}
+	got := next.lastResume()
+	if got == nil || got.Tracks[0].Stored != 500 || got.Tracks[0].ETag != "same" {
+		t.Fatalf("resume = %+v", got)
+	}
+	next.release <- struct{}{}
+	waitFor(t, restored, "done", func(js []Job) bool { return js[0].State == Done })
+}
+
+func TestOldRefusalCounterIsNotACheckpoint(t *testing.T) {
+	m := New(newCP(), 1)
+	m.Restore(Saved{SchemaVersion: QueueSchema, NextID: 2, Jobs: []Record{{
+		ID: 1, Key: "aa12", Dir: t.TempDir(), PageURL: "https://youtu.be/restoredone",
+		State: Failed, Err: apperr.SourceRefused, Done: 58600000, Total: 170000000,
+	}}})
+	if j := m.Snapshot()[0]; j.State != Failed || j.Done != 0 {
+		t.Fatalf("stale progress: %+v", j)
+	}
+}
+
 func TestYtDlpTransfersAreNotPausable(t *testing.T) {
 	c := newCP()
 	m := New(c, 2)

@@ -148,7 +148,7 @@ func playability(ans *playerAnswer) error {
 		return nil
 	case "LOGIN_REQUIRED":
 		if botCheck(reason) {
-			return &apperr.Error{Code: apperr.SourceRefused, Detail: "YouTube asks to verify that this is not a bot"}
+			return &apperr.Error{Code: apperr.SourceRefused, Refusal: apperr.VerifyHuman, Detail: "YouTube asks to verify that this is not a bot"}
 		}
 		return &apperr.Error{Code: apperr.Restricted, Detail: "YouTube requires sign-in: " + reason}
 	case "AGE_CHECK_REQUIRED", "AGE_VERIFICATION_REQUIRED", "CONTENT_CHECK_REQUIRED":
@@ -628,7 +628,11 @@ func (c *Client) call(ctx context.Context, endpoint string, body map[string]any,
 	case res.StatusCode == http.StatusTooManyRequests:
 		return &apperr.Error{Code: apperr.RateLimited, Detail: "player API answered 429", RetryAfter: retryAfter(res.Header)}
 	case res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden:
-		return &apperr.Error{Code: apperr.SourceRefused, Detail: fmt.Sprintf("player API answered HTTP %d", res.StatusCode)}
+		why := apperr.Forbidden
+		if res.StatusCode == http.StatusUnauthorized {
+			why = apperr.Unauthorized
+		}
+		return &apperr.Error{Code: apperr.SourceRefused, Refusal: why, Detail: fmt.Sprintf("player API answered HTTP %d", res.StatusCode)}
 	case res.StatusCode >= 500:
 		return &apperr.Error{Code: apperr.Offline, Detail: fmt.Sprintf("player API answered HTTP %d", res.StatusCode), RetryAfter: retryAfter(res.Header)}
 	case res.StatusCode != http.StatusOK:

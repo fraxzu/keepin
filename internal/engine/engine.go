@@ -398,7 +398,7 @@ type Track struct {
 var ErrStopped = errors.New("engine: stopped to continue later")
 
 // keeps reports whether a failed run's saved bytes stay for a later run:
-// stopped to go on later, cut off, out of space, rate limited, or a
+// stopped to go on later, cut off, out of space, rate limited, refused, or a
 // source that changed, which the user decides on before anything goes
 // (PRD 8.2.4).
 func keeps(ctx context.Context, err error) bool {
@@ -406,7 +406,7 @@ func keeps(ctx context.Context, err error) bool {
 		return true
 	}
 	switch apperr.CodeOf(err) {
-	case apperr.Offline, apperr.DiskFull, apperr.RateLimited, apperr.RestartNeeded:
+	case apperr.Offline, apperr.DiskFull, apperr.RateLimited, apperr.RestartNeeded, apperr.SourceRefused:
 		return true
 	}
 	return false
@@ -458,8 +458,8 @@ func newID() string {
 }
 
 // Run runs a job. progress, when set, receives throttled progress and
-// every stage change. On any failure or cancellation, the job's temporary
-// folder is removed and no result file exists.
+// every stage change. A failed keyed job retains its temporary folder
+// only for the resumable conditions in keeps. No partial result is published.
 func (e *Engine) Run(ctx context.Context, job Job, progress func(Progress)) (res *Result, err error) {
 	opt := job.Option
 	if len(opt.Streams) == 0 {
