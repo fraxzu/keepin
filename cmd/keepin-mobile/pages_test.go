@@ -293,6 +293,18 @@ func TestHistoryAndFiles(t *testing.T) {
 	}
 }
 
+// Every file an earlier Keepin left joins the history, whatever its name.
+func TestEarlierFilesJoinHistory(t *testing.T) {
+	names := []string{"Introducing OpenAI Voyager.mp4", "Introducing OpenAI Voyager (2).mp4", "Sintel - Open Movie by Blender Foundation.mp4",
+		"Lebih penting \U0001F639 #masukberanda #foryou #meme.mp4", "Video by some_one_.98.mp4", "Claude - Two much more inte.mp4"}
+	root := t.TempDir()
+	files(t, root, names...)
+	a, _ := start(t, root, &fakeEngine{}, &fakePhone{})
+	if len(a.listed.Peek()) != len(names) || len(a.files.Peek()) != len(names) {
+		t.Fatalf("%d entries, %d files", len(a.listed.Peek()), len(a.files.Peek()))
+	}
+}
+
 // A picture fetched for the preview is kept for the queue and the history,
 // and is there offline after a restart.
 func TestPictureStays(t *testing.T) {
@@ -300,7 +312,7 @@ func TestPictureStays(t *testing.T) {
 	e := &picEngine{pics: make(chan []byte, 1), fakeEngine: fakeEngine{
 		look: func(context.Context) (*engine.Lookup, error) {
 			r := video()
-			r.Media.Platform, r.Media.Author, r.Media.Duration = "tiktok", "Dapur Kita", 15*time.Second
+			r.Media.Platform, r.Media.Author, r.Media.Duration = "tiktok", "Dapur Kita", 14700*time.Millisecond
 			return r, nil
 		},
 		run: func(_ context.Context, job engine.Job, _ func(engine.Progress)) (*engine.Result, error) {

@@ -56,6 +56,9 @@ keeps every version there listed here.
 - Instagram's share links (`instagram.com/share/…`) are accepted.
 - A video's picture is taken from another of the platform's addresses when
   the first one fails. On Android, TikTok's WebP pictures are read at all.
+- Android preview 0.3.1: no thin line in the link field on screens where its
+  edge falls between two pixels, and the history shows the same length as the
+  preview.
 - The Windows icon's rounded corners are transparent instead of white.
 
 ## [0.5.0-beta.1] - 2026-12-21

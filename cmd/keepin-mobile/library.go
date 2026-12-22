@@ -218,7 +218,7 @@ func (a *app) finished(j jobs.Job) {
 	if prefs.KeepHistory() {
 		err := a.history.Add(history.Entry{Key: j.Key, Title: j.Title, Platform: j.Platform, Format: formatName(j),
 			Ext: strings.ToLower(filepath.Ext(name)), Size: j.Size, Path: j.Path, At: time.Now().UTC(),
-			Author: j.Author, Seconds: int(j.Duration.Seconds())})
+			Author: j.Author, Seconds: int(j.Duration.Round(time.Second).Seconds())})
 		if err != nil {
 			log.Printf("keepin: history: %v", err)
 		}

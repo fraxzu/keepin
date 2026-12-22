@@ -51,7 +51,14 @@ func (a *app) linkField() {
 		glyph(kui.IconLink, 20).Style(s.TextColor(s.Palette.TextMuted))
 		ui.Dynamic(func() {
 			if field := a.field.Get(); field != nil {
-				ui.WebView(field.View).Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Height(44))
+				ui.Box().Style(s.Grow(1), s.Shrink(1), s.MinWidth(0), s.Height(44)).Children(func() {
+					ui.WebView(field.View).Style(s.Width(s.Fill), s.Height(44))
+					// MyGo rounds the hole for Android's view up to whole
+					// pixels and the view down: without these the page
+					// shows through as a line at the edge.
+					ui.Box().Style(s.Position(s.Absolute), s.Right(0), s.Top(0), s.Bottom(0), s.Width(1), s.Background(s.Palette.Surface))
+					ui.Box().Style(s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(1), s.Background(s.Palette.Surface))
+				})
 				return
 			}
 			ui.TextInputBase(a.input).Keyboard(ui.KeyboardURL).ReturnKey(ui.ReturnGo).Autocorrect(false).Capitalize(ui.CapitalizeNone).
