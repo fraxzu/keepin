@@ -22,7 +22,7 @@ func main() {
 		}
 		root, err := mygo.App.Path(mygo.PathUserData)
 		if err != nil || root == "" {
-			log.Fatal("Keepin storage unavailable")
+			log.Fatalf("Keepin storage unavailable: %v", err)
 		}
 		a := newApp(root, newEngine(), realPhone{})
 		w := mygo.NewWindow(mygo.WindowOptions{Title: "Keepin", Width: 392, Height: 820, Content: ui.View(a.view)})
