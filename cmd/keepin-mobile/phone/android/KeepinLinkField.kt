@@ -3,7 +3,7 @@ package dev.mygo
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
+import android.graphics.Typeface
 import android.text.InputType
 import android.view.Gravity
 import android.view.KeyEvent
@@ -15,22 +15,22 @@ import org.json.JSONObject
 
 // MIUI's floating selection toolbar expects its source to be a TextView.
 // Let Android own the text, cursor, selection handles and clipboard menu.
-internal class KeepinLinkField(context: Context, private val viewId: Long) : EditText(context) {
+internal class KeepinLinkField(context: Context, private val viewId: Long, font: String) : EditText(context) {
     private var revision = 0L
     private var updating = false
 
     init {
-        hint = "Tempel link di sini"
-        contentDescription = "Link video"
+        texts()
         setSingleLine(true)
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO
         isSaveEnabled = false
         textSize = 15f
+        // Without its own typeface the field keeps Android's.
+        if (font.isNotEmpty()) runCatching { typeface = Typeface.createFromFile(font) }
         gravity = Gravity.CENTER_VERTICAL or Gravity.START
-        val pad = (12 * resources.displayMetrics.density).toInt()
-        setPadding(pad, 0, pad, 0)
+        setPadding(0, 0, 0, 0)
         colors(resources.configuration)
         doAfterTextChanged { if (!updating) send(false) }
         setOnEditorActionListener { _, action, event ->
@@ -42,21 +42,25 @@ internal class KeepinLinkField(context: Context, private val viewId: Long) : Edi
         }
     }
 
+    fun texts() {
+        hint = KeepinTexts.hint
+        contentDescription = KeepinTexts.field
+    }
+
     override fun onConfigurationChanged(config: Configuration) {
         super.onConfigurationChanged(config)
+        // Again, as a size is fixed in pixels at the text size it was set at.
+        textSize = 15f
         colors(config)
     }
 
     private fun colors(config: Configuration) {
         val dark = (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        val density = resources.displayMetrics.density
-        setTextColor(Color.parseColor(if (dark) "#E6E2DD" else "#231F1B"))
-        setHintTextColor(Color.parseColor(if (dark) "#B2ABA5" else "#685F59"))
-        background = GradientDrawable().apply {
-            cornerRadius = density * 12
-            setColor(Color.parseColor(if (dark) "#24211F" else "#F5F4F2"))
-            setStroke(density.toInt().coerceAtLeast(1), Color.parseColor(if (dark) "#373431" else "#DCD8D4"))
-        }
+        setTextColor(Color.parseColor(if (dark) "#EDE8DF" else "#15110C"))
+        setHintTextColor(Color.parseColor(if (dark) "#A8A29A" else "#5F5A53"))
+        // The fill of the box MyGo draws around the field, with its icon and
+        // buttons (linkField in view.go).
+        setBackgroundColor(Color.parseColor(if (dark) "#222120" else "#FFFFFF"))
     }
 
     private fun send(submit: Boolean) {
@@ -79,9 +83,12 @@ internal class KeepinLinkField(context: Context, private val viewId: Long) : Edi
                 updating = false
             }
         }
-        isEnabled = !args.getBoolean("busy")
-        if (!isEnabled || value.isEmpty()) {
-            context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(windowToken, 0)
+        val keyboard = context.getSystemService(InputMethodManager::class.java)
+        if (args.optBoolean("focus")) {
+            requestFocus()
+            keyboard.showSoftInput(this, 0)
+        } else if (args.getBoolean("busy") || value.isEmpty()) {
+            keyboard.hideSoftInputFromWindow(windowToken, 0)
             clearFocus()
         }
     }

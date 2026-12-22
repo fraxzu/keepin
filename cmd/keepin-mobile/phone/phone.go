@@ -77,6 +77,56 @@ func Gallery(ctx context.Context, path, name, mime string) (string, error) {
 	return folder, err
 }
 
+// Folder is one the user picked: how Android names it and how it reads.
+type Folder struct {
+	URI  string `json:"uri"`
+	Name string `json:"name"`
+}
+
+// PickFolder asks the user for a folder, which Keepin may write to from then
+// on. It returns the zero Folder when the user goes back.
+func PickFolder(ctx context.Context) (Folder, error) {
+	var f Folder
+	err := mygo.Native(id).Call(ctx, "folder", nil, &f)
+	return f, err
+}
+
+// CopyTo copies the file at path into a folder of PickFolder's under name,
+// or a name like it when that is taken.
+func CopyTo(ctx context.Context, folder, path, name, mime string) error {
+	return mygo.Native(id).Call(ctx, "copyTo", map[string]string{"folder": folder, "path": path, "name": name, "mime": mime}, nil)
+}
+
+// Picture is what Android read of a media file or an image.
+type Picture struct {
+	// Made tells that a picture was written.
+	Made          bool
+	Width, Height int
+	Millis        int64
+}
+
+// Draw writes a JPEG of the file at from to the file at to, no longer than
+// side: a frame of a video, the cover of a recording, or an image of a
+// format Android reads. It also returns the media's size and length.
+func Draw(ctx context.Context, from, to string, side int) (Picture, error) {
+	var p Picture
+	err := mygo.Native(id).Call(ctx, "picture", map[string]any{"from": from, "to": to, "side": side}, &p)
+	return p, err
+}
+
+// Texts are the words Android shows by itself, in the app's language.
+type Texts struct {
+	Hint  string `json:"hint"`
+	Field string `json:"field"`
+	Pause string `json:"pause"`
+	// Working and Done name the channels of the notifications.
+	Working string `json:"working"`
+	Done    string `json:"done"`
+}
+
+// SetTexts changes them.
+func SetTexts(t Texts) error { return call("texts", t) }
+
 // Connection describes Android's default route, without network identifiers.
 type Connection struct {
 	// Network numbers the default networks of this run: another number is

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
 
 	"keepin.my.id/desktop/cmd/keepin-mobile/python"
 	"keepin.my.id/desktop/internal/apperr"
@@ -18,22 +19,41 @@ type ytdlpTool struct {
 	libs   string
 }
 
-// newYtDlp reports false when this build carries no yt-dlp.
-func newYtDlp() (*ytdlpTool, bool) {
+// newYtDlp returns nil when this build carries no yt-dlp.
+func newYtDlp() *ytdlpTool {
 	rt, err := python.NewRuntime()
 	if err != nil {
-		return nil, false
+		return nil
 	}
 	libs, err := rt.Libraries()
 	if err != nil {
-		return nil, false
+		return nil
 	}
 	t := &ytdlpTool{rt.Unpack, libs}
-	_, err = os.Stat(t.exe())
-	return t, err == nil
+	if _, err = os.Stat(t.exe()); err != nil {
+		return nil
+	}
+	return t
 }
 
 func (t *ytdlpTool) exe() string { return filepath.Join(t.libs, "libkeepinpy.so") }
+
+var versionLine = regexp.MustCompile(`(?m)^__version__ = ['"]([0-9.]+)['"]`)
+
+func (t *ytdlpTool) version() string {
+	if t == nil {
+		return ""
+	}
+	code, err := t.unpack()
+	if err != nil {
+		return ""
+	}
+	b, _ := os.ReadFile(filepath.Join(code, "yt_dlp", "version.py"))
+	if m := versionLine.FindSubmatch(b); m != nil {
+		return string(m[1])
+	}
+	return ""
+}
 
 func (t *ytdlpTool) Acquire(name components.Name) (*components.Lease, error) {
 	if name != components.YtDlp {

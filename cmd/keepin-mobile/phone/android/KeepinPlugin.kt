@@ -15,6 +15,7 @@ import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
@@ -22,6 +23,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import java.io.File
@@ -33,8 +35,8 @@ class KeepinPlugin : MyGoPlugin {
     private var field: KeepinLinkField? = null
 
     init {
-        PluginHost.registerView("keepin.link") { context, id, _ ->
-            KeepinLinkField(context, id).also { field = it }
+        PluginHost.registerView("keepin.link") { context, id, args ->
+            KeepinLinkField(context, id, args.optString("font")).also { field = it }
         }
     }
 
@@ -85,8 +87,70 @@ class KeepinPlugin : MyGoPlugin {
                     reply.failure(PluginFailure("NoPlayer", e.toString()))
                 }
             }
+            "texts" -> {
+                KeepinTexts.hint = args.getString("hint")
+                KeepinTexts.field = args.getString("field")
+                KeepinTexts.pause = args.getString("pause")
+                KeepinTexts.working = args.getString("working")
+                KeepinTexts.done = args.getString("done")
+                field?.texts()
+                reply.success(null)
+            }
+            "picture" -> away(reply, "Picture") {
+                KeepinPictures.draw(File(args.getString("from")), File(args.getString("to")), args.getInt("side"))
+            }
+            "folder" -> pickFolder(reply)
+            "copyTo" -> away(reply, "Copy") {
+                copyTo(Uri.parse(args.getString("folder")), File(args.getString("path")), args.getString("name"), args.getString("mime"))
+            }
             "gallery" -> gallery(File(args.optString("path")), args.optString("name"), args.optString("mime"), reply)
             else -> reply.failure(PluginFailure("NoMethod", method))
+        }
+    }
+
+    private fun away(reply: PluginReply, code: String, work: () -> Any?) {
+        Thread {
+            try {
+                reply.success(work())
+            } catch (e: Throwable) { // a damaged file may also exhaust the memory
+                reply.failure(PluginFailure(code, e.toString()))
+            }
+        }.start()
+    }
+
+    // The folder stays Keepin's to write to after a restart.
+    private fun pickFolder(reply: PluginReply) {
+        PluginHost.startForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)) { result, data ->
+            val tree = data?.data
+            if (result != Activity.RESULT_OK || tree == null) {
+                reply.success(mapOf("uri" to "", "name" to ""))
+                return@startForResult
+            }
+            away(reply, "Folder") {
+                val resolver = PluginHost.context.contentResolver
+                resolver.takePersistableUriPermission(
+                    tree, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+                val doc = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+                val name = resolver.query(doc, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)
+                    ?.use { if (it.moveToFirst()) it.getString(0) else null }
+                mapOf("uri" to tree.toString(), "name" to (name ?: tree.lastPathSegment ?: ""))
+            }
+        }
+    }
+
+    private fun copyTo(tree: Uri, file: File, name: String, mime: String) {
+        val resolver = PluginHost.context.contentResolver
+        val dir = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        val made = DocumentsContract.createDocument(resolver, dir, mime, name) ?: throw IOException("no document")
+        try {
+            val copied = file.inputStream().use { from ->
+                (resolver.openOutputStream(made, "w") ?: throw IOException("no stream")).use { from.copyTo(it, 1 shl 18) }
+            }
+            if (copied != file.length()) throw IOException("copied $copied of ${file.length()} bytes")
+        } catch (e: Exception) {
+            runCatching { DocumentsContract.deleteDocument(resolver, made) }
+            throw e
         }
     }
 
@@ -188,6 +252,15 @@ class KeepinPlugin : MyGoPlugin {
 
 internal class KeepinWork(val title: String, val text: String, val percent: Int, val pausable: Boolean)
 
+/** What Android shows by itself, until Go gives the words of the app's language. */
+internal object KeepinTexts {
+    @Volatile var hint = "Tempel tautan di sini"
+    @Volatile var field = "Tautan video"
+    @Volatile var pause = "Jeda"
+    @Volatile var working = "Unduhan berjalan"
+    @Volatile var done = "Unduhan selesai"
+}
+
 /** The notifications, on channels the user can turn off one by one. */
 internal object KeepinNotices {
     const val WORK = 1
@@ -205,7 +278,7 @@ internal object KeepinNotices {
     )
 
     fun working(c: Context, w: KeepinWork): Notification {
-        manager(c).createNotificationChannel(NotificationChannel(WORK_CHANNEL, "Unduhan berjalan", NotificationManager.IMPORTANCE_LOW))
+        manager(c).createNotificationChannel(NotificationChannel(WORK_CHANNEL, KeepinTexts.working, NotificationManager.IMPORTANCE_LOW))
         val b = Notification.Builder(c, WORK_CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(w.title)
@@ -218,7 +291,7 @@ internal object KeepinNotices {
             val pause = PendingIntent.getService(
                 c, 1, Intent(c, KeepinDownloadService::class.java).setAction(KeepinDownloadService.PAUSE), PendingIntent.FLAG_IMMUTABLE,
             )
-            b.addAction(Notification.Action.Builder(null, "Jeda", pause).build())
+            b.addAction(Notification.Action.Builder(null, KeepinTexts.pause, pause).build())
         }
         if (Build.VERSION.SDK_INT >= 31) b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         return b.build()
@@ -227,7 +300,7 @@ internal object KeepinNotices {
     fun update(c: Context, w: KeepinWork) = manager(c).notify(WORK, working(c, w))
 
     fun finished(c: Context, title: String, text: String) {
-        manager(c).createNotificationChannel(NotificationChannel(DONE_CHANNEL, "Unduhan selesai", NotificationManager.IMPORTANCE_DEFAULT))
+        manager(c).createNotificationChannel(NotificationChannel(DONE_CHANNEL, KeepinTexts.done, NotificationManager.IMPORTANCE_DEFAULT))
         manager(c).notify(
             next++,
             Notification.Builder(c, DONE_CHANNEL)

@@ -14,8 +14,9 @@ type LinkField struct {
 	off      func()
 }
 
-func NewLinkField(w *mygo.Window, edit func(string, bool)) (*LinkField, error) {
-	v, err := mygo.NewPluginView(w, "keepin.link", nil)
+// NewLinkField makes the field, its text in the font of the file named.
+func NewLinkField(w *mygo.Window, font string, edit func(string, bool)) (*LinkField, error) {
+	v, err := mygo.NewPluginView(w, "keepin.link", map[string]any{"font": font})
 	if err != nil {
 		return nil, err
 	}
@@ -38,9 +39,11 @@ func (f *LinkField) receive(data []byte, edit func(string, bool)) {
 	}
 }
 
-func (f *LinkField) Update(text string, busy bool) {
+// Update shows text in the field. Once a search starts, busy, the keyboard
+// goes; focus brings it back for another link.
+func (f *LinkField) Update(text string, busy, focus bool) {
 	f.revision++
-	args := map[string]any{"id": f.View.ID, "revision": f.revision, "text": text, "busy": busy}
+	args := map[string]any{"id": f.View.ID, "revision": f.revision, "text": text, "busy": busy, "focus": focus}
 	go func() { _ = call("link", args) }()
 }
 

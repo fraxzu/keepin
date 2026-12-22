@@ -25,6 +25,12 @@ keeps every version there listed here.
   formats Keepin saves by itself, with the video's picture, a queue with
   pause, resume and recovery, downloads that go on in the background, links
   from the Share sheet, and saving to the gallery.
+- Android preview 0.3.0: a navigation with Download, Queue, History and
+  Settings; a history with pictures, search and a platform filter that stays
+  on the phone, apart from the files themselves; settings for theme, language
+  (Indonesian and English), first quality and format, downloads at once, a
+  copy to the gallery or to a folder of your choice; and a button that clears
+  the link.
 - Project documentation for contributors: development setup, architecture,
   licensing, security policy, and issue and pull request templates.
 
@@ -48,6 +54,8 @@ keeps every version there listed here.
 - A video whose picture and sound both need a new address asks YouTube once
   instead of twice.
 - Instagram's share links (`instagram.com/share/…`) are accepted.
+- A video's picture is taken from another of the platform's addresses when
+  the first one fails. On Android, TikTok's WebP pictures are read at all.
 - The Windows icon's rounded corners are transparent instead of white.
 
 ## [0.5.0-beta.1] - 2026-12-21

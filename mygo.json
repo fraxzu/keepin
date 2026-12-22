@@ -1,7 +1,7 @@
 {
   "name": "Keepin",
   "identifier": "id.my.keepin.android",
-  "version": "0.2.8",
+  "version": "0.3.0",
   "main": "./cmd/keepin-mobile",
   "android": {
     "minSdk": 26,

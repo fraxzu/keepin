@@ -35,6 +35,28 @@ type fakePhone struct {
 	gallery  func(name, mime string) (string, error)
 	copies   int
 	opened   []string
+	themes   []string
+	texts    phone.Texts
+	folder   phone.Folder
+	copied   []string // "folder name"
+	draw     func(from, to string) (phone.Picture, error)
+}
+
+func (p *fakePhone) Dress(theme string, t phone.Texts) {
+	p.themes, p.texts = append(p.themes, theme), t
+}
+func (p *fakePhone) Draw(_ context.Context, from, to string, _ int) (phone.Picture, error) {
+	if p.draw == nil {
+		return phone.Picture{}, errors.New("no decoder")
+	}
+	return p.draw(from, to)
+}
+func (p *fakePhone) PickFolder(context.Context) (phone.Folder, error) { return p.folder, nil }
+func (p *fakePhone) CopyTo(_ context.Context, folder, _, name, _ string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.copied = append(p.copied, folder+" "+name)
+	return nil
 }
 
 func (p *fakePhone) Show(w phone.Work) error {
@@ -131,6 +153,22 @@ func click(t *testing.T, tt *ui.Tester, label string) {
 	tt.Frame()
 }
 
+// act opens the actions of a download and clicks one.
+func act(t *testing.T, tt *ui.Tester, title, action string) {
+	t.Helper()
+	click(t, tt, "Tindakan untuk "+title)
+	settled(t, tt, action)
+	click(t, tt, action)
+	tt.Advance(time.Second)
+}
+
+// settled waits for a sheet to have come up.
+func settled(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	until(t, tt, label, func() bool { tt.Advance(100 * time.Millisecond); return tt.HasText(label) })
+	tt.Advance(time.Second)
+}
+
 func TestNativeOptions(t *testing.T) {
 	stream := []platform.Stream{{}}
 	got := available([]planner.Option{{Tool: "ffmpeg", Streams: stream}, {}, {Streams: stream, Class: 720}})
@@ -143,17 +181,22 @@ func TestFirstChoice(t *testing.T) {
 	v := func(id string, class int) planner.Option {
 		return planner.Option{ID: id, Kind: planner.Video, Class: class}
 	}
-	audio := planner.Option{ID: "m4a", Kind: planner.Audio}
-	for want, opts := range map[int][]planner.Option{
-		2: {v("2160", 2160), v("1440", 1440), v("1080", 1080), v("720", 720), audio},
-		0: {v("2160", 2160), audio}, // nothing lower: the user sees its size
+	audio := planner.Option{ID: "m4a", Kind: planner.Audio, Container: planner.M4A}
+	all := []planner.Option{v("2160", 2160), v("1440", 1440), v("1080", 1080), v("720", 720), audio}
+	for _, c := range []struct {
+		pref planner.Preference
+		opts []planner.Option
+		want int
+	}{
+		{planner.Up1080, all, 2}, {planner.Auto, all, 0}, {planner.Up720, all, 3}, {planner.PrefM4A, all, 4},
+		{planner.Up480, all, 2},                                       // none as low: the usual choice
+		{planner.PrefOpus, all, 2},                                    // not offered
+		{planner.Up1080, []planner.Option{v("2160", 2160), audio}, 0}, // nothing lower: the user sees its size
+		{planner.Up1080, []planner.Option{audio}, 0},
 	} {
-		if got := firstChoice(opts); got != want {
-			t.Errorf("choice %d, want %d", got, want)
+		if got := firstChoice(c.opts, c.pref); got != c.want {
+			t.Errorf("%s: choice %d, want %d", c.pref, got, c.want)
 		}
-	}
-	if firstChoice([]planner.Option{audio}) != 0 {
-		t.Error("audio only")
 	}
 }
 
@@ -170,7 +213,7 @@ func TestLibrary(t *testing.T) {
 	}
 	a, _ := start(t, root, &fakeEngine{}, &fakePhone{})
 	files := a.files.Peek()
-	if len(files) != 1 || files[0].Name() != "video.mp4" {
+	if len(files) != 1 || files[0].Name != "video.mp4" {
 		t.Fatalf("files = %v", files)
 	}
 }
@@ -203,8 +246,12 @@ func TestSweep(t *testing.T) {
 func TestPhoneInput(t *testing.T) {
 	// The phone's own engine tells which platforms it reads; no lookup starts.
 	a, tt := startEngine(t, t.TempDir(), newEngine(), &fakePhone{})
-	click(t, tt, "Cari")
-	if a.looking.Peek() || !tt.HasText("Tempel link videonya dulu") {
+	if tt.Click("Cari") == nil && a.status.Peek() != "" {
+		t.Fatal("searching is offered without a link")
+	}
+	a.check() // the keyboard's key
+	tt.Frame()
+	if a.looking.Peek() || !tt.HasText("Tempel tautan videonya dulu") {
 		t.Fatalf("empty field: %q", tt.Texts())
 	}
 	for _, name := range []string{"TikTok", "Facebook", "YouTube"} {
@@ -256,9 +303,6 @@ func TestPasteTikTok(t *testing.T) {
 	}
 	a.paste("Lihat ini " + short)
 	until(t, tt, "choices", func() bool { return tt.HasText("Tarian uji") })
-	if tt.HasText("dari link") {
-		t.Fatal("the title stands above the formats")
-	}
 	a.paste(short)
 	a.check()
 	tt.Frame()
@@ -308,6 +352,7 @@ func TestDownload(t *testing.T) {
 	a.input.Set(watch)
 	click(t, tt, "Cari")
 	until(t, tt, "options", func() bool { return tt.HasText("Pilih format") })
+	click(t, tt, "Audio")
 	click(t, tt, a.lookup.Peek().Options[1].Label()+" · 400 KB")
 	click(t, tt, "Unduh audio")
 	until(t, tt, "progress", func() bool { return tt.HasText("Mengunduh 25%") })
@@ -317,18 +362,25 @@ func TestDownload(t *testing.T) {
 		return len(p.shows) > 0 && p.shows[len(p.shows)-1].Percent == 25
 	})
 	close(step)
-	until(t, tt, "file", func() bool { return tt.HasText("Video uji.m4a") && !tt.HasText("Antrean") })
+	until(t, tt, "file", func() bool { return tt.HasText("Terakhir diunduh") && !tt.HasText("Sedang berjalan") })
 	until(t, tt, "service end", func() bool { p.mu.Lock(); defer p.mu.Unlock(); return p.idles == 1 && len(p.finished) == 1 })
-	click(t, tt, "Simpan ke galeri")
+	click(t, tt, "Riwayat")
+	act(t, tt, "Video uji", "Simpan ke galeri")
 	until(t, tt, "gallery", func() bool { return tt.HasText("Tersimpan di Music/Keepin.") })
-	click(t, tt, "Putar")
+	act(t, tt, "Video uji", "Putar")
 	until(t, tt, "no player", func() bool { return tt.HasText("Tidak ada aplikasi") })
-	click(t, tt, "Lainnya")
-	click(t, tt, "Hapus dari Keepin")
+	act(t, tt, "Video uji", "Hapus file")
+	settled(t, tt, "Ya, hapus")
 	if _, err := os.Stat(filepath.Join(dir, "Video uji.m4a")); err != nil {
 		t.Fatal("deleted before the user confirmed")
 	}
 	click(t, tt, "Ya, hapus")
+	until(t, tt, "the entry of a file that is gone", func() bool { return tt.HasText("File sudah dihapus") })
+	if _, err := os.Stat(filepath.Join(dir, "Video uji.m4a")); err == nil {
+		t.Fatal("the file is still there")
+	}
+	tt.Advance(time.Second)
+	act(t, tt, "Video uji", "Hapus dari riwayat")
 	until(t, tt, "empty list", func() bool { return tt.HasText("Belum ada unduhan") })
 }
 
@@ -349,6 +401,7 @@ func TestPauseResumeCancel(t *testing.T) {
 	until(t, tt, "options", func() bool { return tt.HasText("Pilih format") })
 	click(t, tt, "Unduh video")
 	<-runs
+	a.page.Set(pageQueue)
 	until(t, tt, "pause", func() bool { return tt.HasExactText("Jeda") })
 	a.pauseAll() // the notification's button
 	until(t, tt, "paused", func() bool { return tt.HasText("Dijeda") })
@@ -359,7 +412,7 @@ func TestPauseResumeCancel(t *testing.T) {
 	<-runs
 	until(t, tt, "running", func() bool { return tt.HasExactText("Jeda") })
 	click(t, tt, "Batalkan")
-	until(t, tt, "canceled", func() bool { return tt.HasText("Unduhan dibatalkan.") && !tt.HasText("Antrean") })
+	until(t, tt, "canceled", func() bool { return tt.HasText("Unduhan dibatalkan.") && tt.HasText("Antrean kosong") })
 }
 
 // A download cut off as the process ended waits for the user at the next
@@ -383,7 +436,8 @@ func TestRestored(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	first.close(ctx)
-	_, tt := start(t, root, e, &fakePhone{})
+	b, tt := start(t, root, e, &fakePhone{})
+	b.page.Set(pageQueue)
 	until(t, tt, "restored job", func() bool { return tt.HasText("Terhenti saat Keepin ditutup") && tt.HasText("Lanjutkan") })
 	click(t, tt, "Lanjutkan")
 	<-run
@@ -460,9 +514,16 @@ func TestCheckReuse(t *testing.T) {
 	a.connectionChanged(phone.Connection{Transport: "cellular", Validated: true})
 	tt.Frame()
 	// The engine renews what the new network cannot use: nothing to ask again.
-	if !tt.HasText("Data seluler") || !tt.HasText("Pilih format") {
+	if !tt.HasText("Pilih format") {
 		t.Fatalf("changed network: %q", tt.Texts())
 	}
+	a.page.Set(pageSettings)
+	tt.Frame()
+	if !tt.HasText("Data seluler · Internet tersambung") {
+		t.Fatalf("network not named: %q", tt.Texts())
+	}
+	a.page.Set(pageDownload)
+	tt.Frame()
 	a.connectionChanged(phone.Connection{Transport: "offline"})
 	a.input.Set("https://youtu.be/bbbbbbbbbbb")
 	tt.Frame()
@@ -674,14 +735,14 @@ type picEngine struct {
 	calls atomic.Int32
 }
 
-func (e *picEngine) Thumbnail(ctx context.Context, _ *platform.Media) ([]byte, error) {
+func (e *picEngine) Picture(ctx context.Context, _ *platform.Media, accept func([]byte) error) ([]byte, error) {
 	e.calls.Add(1)
 	select {
 	case b := <-e.pics:
 		if b == nil {
 			return nil, errors.New("no picture")
 		}
-		return b, nil
+		return b, accept(b)
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -769,6 +830,8 @@ func TestRefusedJobOpenKeepsCheckpoint(t *testing.T) {
 	a, tt := start(t, root, &fakeEngine{}, p)
 	a.connectionChanged(phone.Connection{Transport: "offline"})
 	a.connectionChanged(phone.Connection{Transport: "wifi", Validated: true})
+	a.page.Set(pageQueue)
+	tt.Frame()
 	click(t, tt, "Buka di YouTube")
 	j := a.queue.Snapshot()
 	if len(j) != 1 || j[0].State != jobs.Failed || j[0].Done != saved || len(p.opened) != 1 || p.opened[0] != watch {
@@ -786,8 +849,10 @@ func TestGalleryFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := &fakePhone{gallery: func(string, string) (string, error) { return "", errors.ErrUnsupported }}
-	_, tt := start(t, root, &fakeEngine{}, p)
-	click(t, tt, "Simpan ke galeri")
+	a, tt := start(t, root, &fakeEngine{}, p)
+	a.page.Set(pageHistory)
+	tt.Frame()
+	act(t, tt, "a", "Simpan ke galeri")
 	until(t, tt, "copy", func() bool { return tt.HasText("Salinan tersimpan.") })
 }
 

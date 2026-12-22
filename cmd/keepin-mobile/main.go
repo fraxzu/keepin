@@ -4,12 +4,14 @@ package main
 import (
 	"context"
 	"log"
+	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"keepin.my.id/desktop/cmd/keepin-mobile/phone"
+	"keepin.my.id/desktop/internal/diag"
 	"keepin.my.id/desktop/internal/engine"
 	"keepin.my.id/desktop/internal/hostfs"
 	"keepin.my.id/desktop/internal/link"
@@ -29,11 +31,11 @@ func main() {
 			log.Fatalf("Keepin storage unavailable: %v", err)
 		}
 		a := newApp(root, newEngine(), realPhone{})
+		a.version = mygo.App.Version()
+		_ = a.diag.Record(diag.Event{Kind: "start", Version: a.version})
+		a.dress()
 		w := mygo.NewWindow(mygo.WindowOptions{Title: "Keepin", Width: 392, Height: 820, Content: ui.View(a.view)})
-		field, err := phone.NewLinkField(w, func(text string, submit bool) {
-			if a.looking.Peek() {
-				return
-			}
+		field, err := phone.NewLinkField(w, fontFile(root), func(text string, submit bool) {
 			a.input.Set(text)
 			if submit {
 				a.check()
@@ -60,6 +62,18 @@ func main() {
 	}
 }
 
+// fontFile keeps Keepin's typeface where Android's own field can read it.
+func fontFile(root string) string {
+	path, font := filepath.Join(root, "Figtree-Regular.ttf"), kui.FontRegular()
+	if st, err := os.Stat(path); err == nil && st.Size() == int64(len(font)) {
+		return path
+	}
+	if err := os.WriteFile(path, font, 0o600); err != nil {
+		return ""
+	}
+	return path
+}
+
 // maxChunk is the most a stopped download can lose: only whole ranges count
 // as saved. Phones lose their network often and may pay for the data, so
 // theirs are smaller than the desktop's 10 MB.
@@ -74,15 +88,21 @@ func newEngine() nativeEngine {
 	tk, fb := tikwm.New(), facebook.New()
 	tk.HTTP.Transport, fb.HTTP.Transport = e.YouTube.HTTP.Transport, e.YouTube.HTTP.Transport
 	e.Readers = map[link.Platform]engine.Reader{link.TikTok: tk, link.Facebook: fb}
-	if t, ok := newYtDlp(); ok {
+	t := newYtDlp()
+	if t != nil {
 		c := &ytdlp.Client{Runner: t, Tools: t, HTTP: e.HTTP}
 		e.Readers[link.Instagram], e.Readers[link.X] = c, c
 	}
-	return nativeEngine{e}
+	return nativeEngine{e, t}
 }
 
 // device is what the app asks of the phone; tests replace it.
 type device interface {
+	// Dress gives Android's own part the theme and its texts.
+	Dress(theme string, t phone.Texts)
+	Draw(ctx context.Context, from, to string, side int) (phone.Picture, error)
+	PickFolder(context.Context) (phone.Folder, error)
+	CopyTo(ctx context.Context, folder, path, name, mime string) error
 	Show(phone.Work) error
 	Idle() error
 	Finished(title, text string) error
@@ -96,6 +116,17 @@ type device interface {
 
 type realPhone struct{}
 
+func (realPhone) Dress(theme string, t phone.Texts) {
+	mygo.Theme.SetSource(mygo.ThemeSource(theme))
+	go func() { _ = phone.SetTexts(t) }()
+}
+func (realPhone) Draw(ctx context.Context, from, to string, side int) (phone.Picture, error) {
+	return phone.Draw(ctx, from, to, side)
+}
+func (realPhone) PickFolder(ctx context.Context) (phone.Folder, error) { return phone.PickFolder(ctx) }
+func (realPhone) CopyTo(ctx context.Context, folder, path, name, mime string) error {
+	return phone.CopyTo(ctx, folder, path, name, mime)
+}
 func (realPhone) Show(w phone.Work) error                    { return phone.Show(w) }
 func (realPhone) Idle() error                                { return phone.Idle() }
 func (realPhone) Finished(title, text string) error          { return phone.Finished(title, text) }

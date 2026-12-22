@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
+	"image"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -16,7 +16,9 @@ import (
 	"github.com/egoist/mygo/ui"
 	"keepin.my.id/desktop/cmd/keepin-mobile/phone"
 	"keepin.my.id/desktop/internal/apperr"
+	"keepin.my.id/desktop/internal/diag"
 	"keepin.my.id/desktop/internal/engine"
+	"keepin.my.id/desktop/internal/history"
 	"keepin.my.id/desktop/internal/hostfs"
 	"keepin.my.id/desktop/internal/i18n"
 	"keepin.my.id/desktop/internal/jobs"
@@ -24,11 +26,19 @@ import (
 	"keepin.my.id/desktop/internal/planner"
 	"keepin.my.id/desktop/internal/platform"
 	"keepin.my.id/desktop/internal/platform/youtube"
+	"keepin.my.id/desktop/internal/settings"
 )
 
 // nativeEngine offers only what Keepin saves by itself: Android has no
 // FFmpeg. A job read again after a restart sees the same choices.
-type nativeEngine struct{ *engine.Engine }
+type nativeEngine struct {
+	*engine.Engine
+	tool *ytdlpTool // nil in a build without yt-dlp
+}
+
+// YtDlpVersion is the version of the yt-dlp in the app, "" without one. The
+// first call after an update unpacks it, which takes a moment.
+func (e nativeEngine) YtDlpVersion() string { return e.tool.version() }
 
 func (e nativeEngine) Lookup(ctx context.Context, text string) (*engine.Lookup, error) {
 	r, err := e.Engine.Lookup(ctx, text)
@@ -56,14 +66,36 @@ func available(opts []planner.Option) []planner.Option {
 	return out
 }
 
-type app struct {
-	dir     string
-	engine  jobs.Engine
-	queue   *jobs.Manager
-	phone   device
-	service *service
+// The pages of the navigation, in its order.
+const (
+	pageDownload = iota
+	pageQueue
+	pageHistory
+	pageSettings
+)
 
+type app struct {
+	dir, root string
+	version   string
+	engine    jobs.Engine
+	queue     *jobs.Manager
+	phone     device
+	service   *service
+	history   *history.Store
+	settings  *settings.Store
+	pictures  *pictures
+	diag      *diag.Log
+
+	// page is the one shown; prefs are the settings as last saved.
+	page  *ui.Signal[int]
+	prefs *ui.Signal[settings.Settings]
+	sheet sheet
+	ctx   *ui.Context
+
+	// status is what the last search says under the field, wrong whether it
+	// tells of a failure.
 	input, status *ui.Signal[string]
+	wrong         *ui.Signal[bool]
 	field         *ui.Signal[*phone.LinkField]
 	looking       *ui.Signal[bool]
 	connection    *ui.Signal[phone.Connection]
@@ -75,7 +107,10 @@ type app struct {
 	thumb         *ui.Signal[*ui.Bitmap]
 	thumbErr      *ui.Signal[bool]
 	jobs          *ui.Signal[[]jobs.Job]
-	files         *ui.Signal[[]os.FileInfo]
+	// listed is the history, files what Keepin's folder holds.
+	listed, files *ui.Signal[[]row]
+	ended         map[int]bool // the finished jobs the user was told of
+	states        map[int]jobs.State
 
 	// cancel ends the lookup under way, whose number is turn: an answer of
 	// an earlier one is not shown.
@@ -84,7 +119,7 @@ type app struct {
 	pending      string // the key of the link being looked up
 	checkedInput string
 	recent       lookupCache
-	pictured     *platform.Media // whose picture thumb is, or will be
+	shot         *shot // the picture of the result shown
 	// Only an explicit check can retry the last verification. Android can
 	// deliver the same shared link again when returning from YouTube.
 	verification string // its key
@@ -97,35 +132,50 @@ type app struct {
 func newApp(root string, eng jobs.Engine, ph device) *app {
 	media, queueFile := storage(root)
 	a := &app{
-		dir: media, engine: eng, phone: ph,
-		input: ui.NewSignal(""), status: ui.NewSignal(""),
+		dir: media, root: root, engine: eng, phone: ph, ended: map[int]bool{}, states: map[int]jobs.State{},
+		page: ui.NewSignal(pageDownload), sheet: newSheet(),
+		prefs: ui.NewSignalFunc(settings.Defaults(), nil),
+		input: ui.NewSignal(""), status: ui.NewSignal(""), wrong: ui.NewSignal(false),
 		field:      ui.NewSignal[*phone.LinkField](nil),
 		looking:    ui.NewSignal(false),
 		diagnostic: ui.NewSignal(""), details: ui.NewSignal(false),
 		connection: ui.NewSignal(phone.Connection{}), refused: ui.NewSignal(""),
 		lookup: ui.NewSignal[*engine.Lookup](nil), selected: ui.NewSignal(0),
 		thumb: ui.NewSignal[*ui.Bitmap](nil), thumbErr: ui.NewSignal(false),
-		jobs:  ui.NewSignalFunc[[]jobs.Job](nil, func(_, _ []jobs.Job) bool { return false }),
-		files: ui.NewSignalFunc[[]os.FileInfo](nil, func(_, _ []os.FileInfo) bool { return false }),
+		jobs:   ui.NewSignalFunc[[]jobs.Job](nil, nil),
+		listed: ui.NewSignalFunc[[]row](nil, nil), files: ui.NewSignalFunc[[]row](nil, nil),
 	}
+	a.loadSettings()
+	a.loadHistory()
 	a.service = newService(ph)
-	// One transfer at a time: phones have less memory and bandwidth, and
-	// the notification follows one.
-	a.queue = jobs.New(eng, 1)
-	a.queue.OnDone = func(j jobs.Job) { _ = ph.Finished("Unduhan selesai", j.Title) }
+	a.queue = jobs.New(eng, a.prefs.Peek().MaxActive)
+	a.queue.OnDone = a.finished
 	store := jobs.NewFileStore(queueFile, hostfs.Replace)
 	saved, err := store.Load()
 	if err == nil {
 		sweep(media, saved)
 	} else {
-		a.status.Set("Antrean sebelumnya tidak bisa dibaca.")
+		a.fail(tr("Antrean sebelumnya tidak bisa dibaca.", "The earlier queue could not be read."))
 	}
 	a.queue.Store = store
 	a.queue.Restore(saved)
 	a.jobs.Set(a.queue.Snapshot())
 	a.queue.OnChange(a.changed)
+	a.importFiles()
 	a.refresh()
 	a.settle(a.queue.Snapshot())
+	keep := map[string]bool{}
+	for _, r := range saved.Jobs {
+		keep[r.Key] = true
+	}
+	for _, rows := range [][]row{a.listed.Peek(), a.files.Peek()} {
+		for _, r := range rows {
+			keep[r.Key] = true
+		}
+	}
+	if err == nil {
+		a.pictures.prune(keep)
+	}
 	return a
 }
 
@@ -184,40 +234,50 @@ func (a *app) changed(js []jobs.Job) {
 	})
 }
 
-// settle takes the jobs that ended off the queue: a finished file is in
-// the list below it.
+// settle tells of the jobs that ended. A finished one stays in the queue
+// until the user takes it off or Keepin closes.
 func (a *app) settle(js []jobs.Job) {
 	for _, j := range js {
+		if was := a.states[j.ID]; was != j.State {
+			a.states[j.ID] = j.State
+			if j.State == jobs.Failed || j.State == jobs.NeedsAction || j.State == jobs.WaitingNetwork {
+				a.record(j.Err, j.Platform, string(was))
+			}
+		}
 		switch j.State {
 		case jobs.Done:
-			a.status.Set("Unduhan selesai. File tersimpan di Keepin.")
+			if a.ended[j.ID] {
+				continue
+			}
+			a.ended[j.ID] = true
 			a.refresh()
-			a.queue.Remove(j.ID)
+			a.toast(tr("Unduhan selesai: ", "Downloaded: ")+j.Title, tr("Lihat", "Show"), func() { a.page.Set(pageHistory) })
 		case jobs.Canceled:
-			a.status.Set("Unduhan dibatalkan.")
+			a.pictures.remove(j.Key)
+			a.toast(tr("Unduhan dibatalkan.", "Download canceled."), "", nil)
 			a.queue.Remove(j.ID)
 		}
 	}
 }
 
-// Work directories, symlinks and empty reservations are not completed files.
-func (a *app) refresh() {
-	entries, err := os.ReadDir(a.dir)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		a.status.Set("Penyimpanan Keepin tidak bisa dibuka.")
-		return
+const toastID = "keepin"
+
+// toast says msg over any page for a moment, with an action if named.
+func (a *app) toast(msg, action string, do func()) {
+	if a.ctx != nil {
+		a.ctx.AddToast(ui.Toast{ID: toastID, Title: msg, Action: action, OnAction: do})
 	}
-	var files []os.FileInfo
-	for _, e := range entries {
-		if !e.Type().IsRegular() || strings.HasPrefix(e.Name(), ".") {
-			continue
-		}
-		if f, err := e.Info(); err == nil && f.Size() > 0 {
-			files = append(files, f)
-		}
-	}
-	sort.SliceStable(files, func(i, j int) bool { return files[i].ModTime().After(files[j].ModTime()) })
-	a.files.Set(files)
+}
+
+// say and fail put a message under the field.
+func (a *app) say(msg string) {
+	a.wrong.Set(false)
+	a.status.Set(msg)
+}
+
+func (a *app) fail(msg string) {
+	a.status.Set(msg)
+	a.wrong.Set(msg != "")
 }
 
 func (a *app) close(ctx context.Context) {
@@ -241,7 +301,26 @@ func (a *app) stopLookup() {
 
 func (a *app) syncField() {
 	if field := a.field.Peek(); field != nil {
-		field.Update(a.input.Peek(), a.looking.Peek())
+		field.Update(a.input.Peek(), a.looking.Peek(), false)
+	}
+}
+
+// clear empties the field and all that came of its link: a search under
+// way, whose answer is then not shown, the preview, the choices and the
+// messages. The queue and the history are not touched.
+func (a *app) clear() {
+	a.stopLookup()
+	a.checkedInput = ""
+	a.input.Set("")
+	a.lookup.Set(nil)
+	a.selected.Set(0)
+	a.dropPicture()
+	a.diagnostic.Set("")
+	a.details.Set(false)
+	a.refused.Set("")
+	a.say("")
+	if field := a.field.Peek(); field != nil {
+		field.Update("", false, true)
 	}
 }
 
@@ -272,7 +351,7 @@ func keyOf(l link.Link) string {
 func (a *app) paste(text string) {
 	text = strings.TrimSpace(text)
 	if text == "" {
-		a.status.Set("Clipboard kosong.")
+		a.fail(tr("Papan klip kosong.", "The clipboard is empty."))
 		return
 	}
 	if text == a.input.Peek() {
@@ -283,11 +362,14 @@ func (a *app) paste(text string) {
 		return
 	}
 	a.replaceInput(text)
-	a.status.Set("")
+	a.say("")
 }
 
 // share checks a shared link once. A previous verification needs a manual retry.
 func (a *app) share(text string) {
+	// The link shows where it is looked up, whatever was open.
+	a.sheet.close()
+	a.page.Set(pageDownload)
 	if l, err := link.ParseText(text); err == nil {
 		if keyOf(l) == a.pending {
 			return
@@ -302,7 +384,8 @@ func (a *app) share(text string) {
 			a.lookup.Set(nil)
 			a.diagnostic.Set("")
 			a.refused.Set(l.URL)
-			a.status.Set("YouTube meminta verifikasi pada cek terakhir. Tekan Cari untuk mencoba lagi.")
+			a.fail(tr("YouTube meminta verifikasi pada cek terakhir. Tekan Cari untuk mencoba lagi.",
+				"YouTube asked for a verification last time. Press Search to try again."))
 			return
 		}
 		text = l.URL
@@ -329,7 +412,7 @@ func message(err error) string {
 	case err == nil:
 		return ""
 	case errors.Is(err, context.Canceled) || apperr.CodeOf(err) == apperr.Canceled:
-		return "Dibatalkan."
+		return tr("Dibatalkan.", "Canceled.")
 	case apperr.Is(err, apperr.SourceRefused):
 		return refusalMessage("", apperr.RefusalOf(err))
 	default:
@@ -340,32 +423,34 @@ func message(err error) string {
 // refusalMessage tells why the source, named when known, refused.
 func refusalMessage(source string, why apperr.Refusal) string {
 	if source == "" {
-		source = "Sumber"
+		source = tr("Sumber", "The source")
 	}
 	switch why {
 	case apperr.VerifyHuman:
-		return "YouTube meminta verifikasi bahwa kamu bukan bot, jadi Keepin berhenti di sini. Coba lagi nanti, atau tonton videonya di YouTube. Login di YouTube tidak memengaruhi Keepin."
+		return tr("YouTube meminta verifikasi bahwa kamu bukan bot, jadi Keepin berhenti di sini. Coba lagi nanti, atau tonton videonya di YouTube. Login di YouTube tidak memengaruhi Keepin.",
+			"YouTube asks to verify that you are not a bot, so Keepin stops here. Try again later, or watch the video on YouTube. Signing in to YouTube changes nothing for Keepin.")
 	case apperr.Unauthorized:
-		return source + " meminta autentikasi (HTTP 401)."
+		return source + tr(" meminta autentikasi (HTTP 401).", " asks for authentication (HTTP 401).")
 	case apperr.Forbidden:
-		return source + " menolak akses (HTTP 403)."
+		return source + tr(" menolak akses (HTTP 403).", " refused access (HTTP 403).")
 	default:
-		return source + " menolak akses ke media ini."
+		return source + tr(" menolak akses ke media ini.", " refused access to this media.")
 	}
 }
 
 func codeMessage(code apperr.Code) string {
 	switch code {
 	case apperr.InvalidLink:
-		return "Link tidak valid."
+		return tr("Tautan tidak valid.", "The link is not valid.")
 	case apperr.Unsupported:
-		return "Link ini belum didukung. Keepin membuka satu video per link, bukan daftar putar atau siaran langsung."
+		return tr("Tautan ini belum didukung. Keepin membuka satu video per tautan, bukan daftar putar atau siaran langsung.",
+			"This link is not supported yet. Keepin opens one video per link, not playlists or live streams.")
 	case apperr.ToolRequired:
-		return "Video ini perlu komponen tambahan yang belum tersedia di Android."
+		return tr("Video ini perlu komponen tambahan yang belum tersedia di Android.", "This video needs a component that Android does not have yet.")
 	case apperr.DiskFull:
-		return "Ruang kosong di HP tidak cukup. Kosongkan sebagian, lalu coba lagi."
+		return tr("Ruang kosong di HP tidak cukup. Kosongkan sebagian, lalu coba lagi.", "The phone has too little free space. Free some, then try again.")
 	}
-	return i18n.Error(i18n.ID, code)
+	return i18n.Error(lang(), code)
 }
 
 // Only the last successful check is reusable. The result includes temporary
@@ -411,7 +496,7 @@ func (a *app) connectionChanged(state phone.Connection) {
 		a.diagnostic.Set("")
 		if a.looking.Peek() {
 			a.stopLookup()
-			a.status.Set("Koneksi terputus. Cari lagi setelah tersambung.")
+			a.fail(tr("Koneksi terputus. Cari lagi setelah tersambung.", "The connection dropped. Search again once connected."))
 		}
 		return
 	}
@@ -439,10 +524,11 @@ func (a *app) inputChanged() {
 		a.stopLookup()
 	}
 	a.lookup.Set(nil)
+	a.dropPicture()
 	a.diagnostic.Set("")
 	a.refused.Set("")
 	if a.checkedInput != "" {
-		a.status.Set("")
+		a.say("")
 		a.checkedInput = ""
 	}
 }
@@ -459,24 +545,24 @@ func (a *app) check() {
 		if a.lookup.Peek() == nil {
 			a.show(a.recent.result)
 		}
-		a.status.Set("Menggunakan hasil sebelumnya.")
+		a.say(tr("Menggunakan hasil sebelumnya.", "Using the earlier result."))
 		return
 	}
 	a.lookup.Set(nil)
 	if err != nil {
 		if strings.TrimSpace(a.checkedInput) == "" {
-			a.status.Set("Tempel link videonya dulu.")
+			a.fail(tr("Tempel tautan videonya dulu.", "Paste the video's link first."))
 			return
 		}
-		a.status.Set(message(err))
+		a.fail(message(err))
 		return
 	}
 	if !a.reads(l.Platform) {
-		a.status.Set(l.Platform.Name() + " belum didukung di versi Android ini.")
+		a.fail(l.Platform.Name() + tr(" belum didukung di versi Android ini.", " is not supported by this Android version yet."))
 		return
 	}
 	if a.connection.Peek().Transport == "offline" {
-		a.status.Set("Hubungkan HP ke internet, lalu cari lagi.")
+		a.fail(tr("Hubungkan HP ke internet, lalu cari lagi.", "Connect the phone to the internet, then search again."))
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -486,7 +572,7 @@ func (a *app) check() {
 	turn := a.turn
 	a.looking.Set(true)
 	a.syncField()
-	a.status.Set("Mencari video…")
+	a.say("")
 	go func() {
 		defer cancel()
 		ctx, d := youtube.WithDiagnostics(ctx)
@@ -499,14 +585,17 @@ func (a *app) check() {
 			a.stopLookup()
 			a.diagnostic.Set(detail)
 			a.details.Set(err != nil)
-			a.status.Set(message(err))
+			a.fail(message(err))
+			if err != nil {
+				a.record(apperr.CodeOf(err), string(l.Platform), "looking")
+			}
 			if apperr.RefusalOf(err) == apperr.VerifyHuman {
 				a.verification = keyOf(l)
 			} else if err == nil && a.verification == keyOf(l) {
 				a.verification = ""
 			}
 			if apperr.Is(err, apperr.SourceRefused) {
-				a.status.Set(refusalMessage(l.Platform.Name(), apperr.RefusalOf(err)))
+				a.fail(refusalMessage(l.Platform.Name(), apperr.RefusalOf(err)))
 				a.refused.Set(l.URL)
 			}
 			if err == nil {
@@ -518,37 +607,62 @@ func (a *app) check() {
 }
 
 func (a *app) show(r *engine.Lookup) {
-	a.selected.Set(firstChoice(r.Options))
+	a.selected.Set(firstChoice(r.Options, planner.Preference(a.prefs.Peek().Quality)))
 	a.loadThumb(r.Media)
 	a.lookup.Set(r)
 }
 
+// shot is the picture of one result: small is its JPEG for the lists, there
+// once done is closed.
+type shot struct {
+	media *platform.Media
+	done  chan struct{}
+	small []byte
+}
+
+func (a *app) dropPicture() {
+	a.shot = nil
+	a.thumb.Set(nil)
+	a.thumbErr.Set(false)
+}
+
 // loadThumb fetches the video's picture. It comes from the platform's
 // image server, and a failure never holds the formats back. The
-// same result shown again keeps its picture.
+// same result shown again keeps its picture; one that failed is asked for
+// again.
 func (a *app) loadThumb(m *platform.Media) {
 	e, ok := a.engine.(interface {
-		Thumbnail(context.Context, *platform.Media) ([]byte, error)
+		Picture(ctx context.Context, m *platform.Media, accept func([]byte) error) ([]byte, error)
 	})
-	if a.pictured == m && !a.thumbErr.Peek() {
+	if a.shot != nil && a.shot.media == m && !a.thumbErr.Peek() {
 		return
 	}
-	a.pictured = m
-	a.thumb.Set(nil)
+	a.dropPicture()
 	a.thumbErr.Set(!ok)
 	if !ok {
 		return
 	}
+	now := &shot{media: m, done: make(chan struct{})}
+	a.shot = now
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer close(now.done)
+		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 		defer cancel()
+		var img image.Image
+		_, err := e.Picture(ctx, m, func(b []byte) (err error) {
+			img, err = a.pictures.decode(ctx, b)
+			return err
+		})
 		var bm *ui.Bitmap
-		data, err := e.Thumbnail(ctx, m)
 		if err == nil {
-			bm, err = ui.DecodeBitmapScaled(data, 480)
+			img = fit(img, previewSide)
+			bm = ui.NewBitmap(img)
+			now.small = encode(fit(img, keptSide))
+		} else {
+			log.Printf("keepin: picture of a %s post: %v", m.Platform, err)
 		}
 		a.onUI(func() {
-			if a.pictured != m {
+			if a.shot != now {
 				return
 			}
 			a.thumbErr.Set(err != nil)
@@ -557,13 +671,16 @@ func (a *app) loadThumb(m *platform.Media) {
 	}()
 }
 
-// firstChoice is the format chosen until the user picks one: the best up to
-// 1080p, which phones play and have room for, or else the first.
-func firstChoice(opts []planner.Option) int {
-	if best, err := planner.Choose(opts, planner.Up1080); err == nil {
-		for i, o := range opts {
-			if o.ID == best.ID {
-				return i
+// firstChoice is the format chosen until the user picks one: the settings'
+// own, or else the best up to 1080p, which phones play and have room for,
+// or else the first.
+func firstChoice(opts []planner.Option, want planner.Preference) int {
+	for _, p := range []planner.Preference{want, planner.Up1080} {
+		if best, err := planner.Choose(opts, p); err == nil {
+			for i, o := range opts {
+				if o.ID == best.ID {
+					return i
+				}
 			}
 		}
 	}
@@ -572,7 +689,7 @@ func firstChoice(opts []planner.Option) int {
 
 func (a *app) cancelLookup() {
 	a.stopLookup()
-	a.status.Set("Dibatalkan.")
+	a.say(tr("Pencarian dibatalkan.", "Search canceled."))
 }
 
 func (a *app) download() {
@@ -584,11 +701,17 @@ func (a *app) download() {
 	j, err := a.queue.AddChosen(r.Media, opt, a.dir)
 	switch {
 	case errors.Is(err, jobs.ErrDuplicate):
-		a.status.Set("Unduhan ini sudah ada di antrean.")
+		a.fail(tr("Unduhan ini sudah ada di antrean.", "This download is already in the queue."))
 		return
 	case err != nil:
-		a.status.Set(message(err))
+		a.fail(message(err))
 		return
+	}
+	if shot := a.shot; shot != nil && shot.media == r.Media {
+		go func() {
+			<-shot.done
+			a.pictures.put(j.Key, shot.small)
+		}()
 	}
 	if opt.NoAudio {
 		// The button said so: Unduh tanpa suara.
@@ -598,7 +721,8 @@ func (a *app) download() {
 	a.diagnostic.Set("")
 	a.checkedInput = ""
 	a.replaceInput("")
-	a.status.Set("")
+	a.say("")
+	a.toast(tr("Ditambahkan ke antrean.", "Added to the queue."), tr("Lihat", "Show"), func() { a.page.Set(pageQueue) })
 	go func() { _ = a.phone.AskNotifications(context.Background()) }()
 }
 
@@ -606,42 +730,45 @@ func (a *app) download() {
 func jobText(j jobs.Job) string {
 	switch j.State {
 	case jobs.Waiting:
-		return "Menunggu giliran"
+		return tr("Menunggu giliran", "Waiting its turn")
 	case jobs.Looking:
-		return "Mencari video…"
+		return tr("Mencari video…", "Finding the video…")
 	case jobs.Downloading:
 		return progressText(j)
 	case jobs.Muxing:
-		return "Menggabungkan video dan audio…"
+		return tr("Menggabungkan video dan audio…", "Joining video and audio…")
 	case jobs.Verifying:
-		return "Memeriksa file…"
+		return tr("Memeriksa file…", "Checking the file…")
 	case jobs.Finalizing:
-		return "Menyimpan file…"
+		return tr("Menyimpan file…", "Saving the file…")
 	case jobs.Paused:
-		s := "Dijeda"
+		s := tr("Dijeda", "Paused")
 		if j.Interrupted {
-			s = "Terhenti saat Keepin ditutup"
+			s = tr("Terhenti saat Keepin ditutup", "Stopped when Keepin closed")
 		}
 		if j.Done > 0 {
-			s += " · " + i18n.Size(i18n.ID, j.Done) + " tersimpan"
+			s += " · " + size(j.Done) + tr(" tersimpan", " saved")
 		}
 		return s
 	case jobs.WaitingNetwork:
-		return "Koneksi terputus. Dilanjutkan otomatis saat tersambung."
+		return tr("Koneksi terputus. Dilanjutkan otomatis saat tersambung.", "The connection dropped. It goes on by itself once connected.")
+	case jobs.Done:
+		return size(j.Size)
 	case jobs.Failed:
 		if j.Err == apperr.SourceRefused {
 			s := refusalMessage(link.Platform(j.Platform).Name(), j.Refusal)
 			if j.Done > 0 {
-				return s + "\nTitik lanjut tercatat di " + i18n.Size(i18n.ID, j.Done) + ". Saat dicoba lagi, Keepin akan memeriksa apakah unduhan bisa dilanjutkan."
+				return s + "\n" + tr("Titik lanjut tercatat di ", "The download can go on from ") + size(j.Done) +
+					tr(". Saat dicoba lagi, Keepin akan memeriksa apakah unduhan bisa dilanjutkan.", ". When tried again, Keepin checks whether it still can.")
 			}
-			return s + "\nTidak ada titik lanjut. Jika dicoba lagi, unduhan akan dimulai dari awal."
+			return s + "\n" + tr("Tidak ada titik lanjut. Jika dicoba lagi, unduhan akan dimulai dari awal.", "Nothing was kept: trying again starts from the beginning.")
 		}
 	case jobs.NeedsAction:
 		if j.Silent {
-			return "Video ini tidak memiliki suara."
+			return tr("Video ini tidak memiliki suara.", "This video has no sound.")
 		}
 		if j.Duplicate {
-			return "Link ini sudah ada di antrean."
+			return tr("Tautan ini sudah ada di antrean.", "This link is already in the queue.")
 		}
 	}
 	if j.Err != "" {
@@ -651,15 +778,15 @@ func jobText(j jobs.Job) string {
 }
 
 func progressText(j jobs.Job) string {
-	s := "Mengunduh · " + i18n.Size(i18n.ID, j.Done)
+	s := tr("Mengunduh", "Downloading") + " · " + size(j.Done)
 	if j.Total > 0 {
-		s = fmt.Sprintf("Mengunduh %.0f%% · %s / %s", 100*j.Fraction(), i18n.Size(i18n.ID, j.Done), i18n.Size(i18n.ID, j.Total))
+		s = fmt.Sprintf("%s %d%% · %s / %s", tr("Mengunduh", "Downloading"), int(100*j.Fraction()), size(j.Done), size(j.Total))
 	}
 	if j.Speed > 0 {
-		s += " · " + i18n.Speed(i18n.ID, j.Speed)
+		s += " · " + i18n.Speed(lang(), j.Speed)
 	}
 	if j.ETA > 0 {
-		s += " · " + i18n.F(i18n.ID, "state.remaining", i18n.Clock(j.ETA))
+		s += " · " + i18n.F(lang(), "state.remaining", i18n.Clock(j.ETA))
 	}
 	return s
 }
@@ -687,6 +814,8 @@ type service struct {
 
 	mu   sync.Mutex
 	want *phone.Work
+	// copies are the files being copied out of Keepin's folder.
+	copies int
 }
 
 // serviceEvery keeps under Android's limit of notification updates.
@@ -703,10 +832,22 @@ func (s *service) follow(js []jobs.Job) {
 	s.mu.Lock()
 	s.want = w
 	s.mu.Unlock()
+	s.tell()
+}
+
+func (s *service) tell() {
 	select {
 	case s.wake <- struct{}{}:
 	default:
 	}
+}
+
+// copying keeps the app running for one copy more, or less.
+func (s *service) copying(n int) {
+	s.mu.Lock()
+	s.copies += n
+	s.mu.Unlock()
+	s.tell()
 }
 
 func (s *service) close() { s.once.Do(func() { close(s.done) }) }
@@ -724,6 +865,9 @@ func (s *service) run() {
 		}
 		s.mu.Lock()
 		w := s.want
+		if w == nil && s.copies > 0 {
+			w = &phone.Work{Title: "Keepin", Text: tr("Menyalin file yang selesai…", "Copying the finished file…"), Percent: -1}
+		}
 		s.mu.Unlock()
 		switch {
 		case w == nil && shown == nil, w != nil && shown != nil && *w == *shown:
@@ -769,7 +913,7 @@ func workOf(js []jobs.Job) *phone.Work {
 		w.Pausable = n > 1
 	}
 	if n > 1 {
-		w.Text += fmt.Sprintf(" · %d lagi", n-1)
+		w.Text += fmt.Sprintf(tr(" · %d lagi", " · %d more"), n-1)
 	}
 	return w
 }

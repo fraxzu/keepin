@@ -194,6 +194,29 @@ yt-dlp on Android. Windows sets no readers and keeps using the yt-dlp
 component. To move to another yt-dlp, change its URL and SHA-256 in
 `cmd/keepin-mobile/python/fetch/main.go`.
 
+### The Android app's data and pages
+
+`cmd/keepin-mobile` has one file per page (`page_*.go`) in the shell of
+`view.go`. The pages stay built and hidden, so each keeps its place. Words
+stand side by side in both languages, through `tr`. Colors, type scale and
+icons are `internal/ui`'s, shared with Windows.
+
+In the app's private folder: `media/` holds the finished files,
+`history.json`, `queue.json` and `settings.json` are the formats Windows
+uses, and `pictures/` keeps a small JPEG per video, by the key of its history
+entry, or by a hash of the file name for a file without one. A picture comes
+from the platform at the first search, or from a frame of the file
+(`KeepinPictures.kt`). `history-imported` tells that the files of a Keepin
+older than 0.3.0 joined the history; they do so once. The chosen folder gets
+copies: Keepin's own file is what the history plays.
+
+To look at every page in five sizes, themes and languages without a phone:
+
+```powershell
+$env:KEEPIN_SHOTS = "C:\path\to\an\empty\folder"
+go test -count=1 -run TestShots ./cmd/keepin-mobile
+```
+
 ## Package layout
 
 The shared core is pure Go and builds for Windows and Android alike. OS
