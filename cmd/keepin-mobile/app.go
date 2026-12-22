@@ -22,6 +22,7 @@ import (
 	"keepin.my.id/desktop/internal/jobs"
 	"keepin.my.id/desktop/internal/link"
 	"keepin.my.id/desktop/internal/planner"
+	"keepin.my.id/desktop/internal/platform"
 	"keepin.my.id/desktop/internal/platform/youtube"
 )
 
@@ -38,6 +39,11 @@ func (e nativeEngine) Lookup(ctx context.Context, text string) (*engine.Lookup, 
 		return nil, apperr.New(apperr.NoFormat, "no native formats")
 	}
 	return r, nil
+}
+
+// Reads reports whether links of p can be read on this phone.
+func (e nativeEngine) Reads(p link.Platform) bool {
+	return p == link.YouTube || e.Readers[p] != nil
 }
 
 func available(opts []planner.Option) []planner.Option {
@@ -66,6 +72,8 @@ type app struct {
 	refused       *ui.Signal[string]
 	lookup        *ui.Signal[*engine.Lookup]
 	selected      *ui.Signal[int]
+	thumb         *ui.Signal[*ui.Bitmap]
+	thumbErr      *ui.Signal[bool]
 	jobs          *ui.Signal[[]jobs.Job]
 	files         *ui.Signal[[]os.FileInfo]
 
@@ -73,12 +81,13 @@ type app struct {
 	// an earlier one is not shown.
 	cancel       context.CancelFunc
 	turn         int
-	pendingID    string
+	pending      string // the key of the link being looked up
 	checkedInput string
 	recent       lookupCache
+	pictured     *platform.Media // whose picture thumb is, or will be
 	// Only an explicit check can retry the last verification. Android can
 	// deliver the same shared link again when returning from YouTube.
-	verificationID string
+	verification string // its key
 
 	// post runs fn on the window's thread, once there is one.
 	postMu sync.Mutex
@@ -95,6 +104,7 @@ func newApp(root string, eng jobs.Engine, ph device) *app {
 		diagnostic: ui.NewSignal(""), details: ui.NewSignal(false),
 		connection: ui.NewSignal(phone.Connection{}), refused: ui.NewSignal(""),
 		lookup: ui.NewSignal[*engine.Lookup](nil), selected: ui.NewSignal(0),
+		thumb: ui.NewSignal[*ui.Bitmap](nil), thumbErr: ui.NewSignal(false),
 		jobs:  ui.NewSignalFunc[[]jobs.Job](nil, func(_, _ []jobs.Job) bool { return false }),
 		files: ui.NewSignalFunc[[]os.FileInfo](nil, func(_, _ []os.FileInfo) bool { return false }),
 	}
@@ -222,7 +232,7 @@ func (a *app) stopLookup() {
 		a.cancel = nil
 	}
 	a.turn++
-	a.pendingID = ""
+	a.pending = ""
 	if a.looking.Peek() {
 		a.looking.Set(false)
 		a.syncField()
@@ -240,13 +250,49 @@ func (a *app) replaceInput(text string) {
 	a.syncField()
 }
 
+// platforms are those shown as supported, in the web app's order.
+var platforms = []link.Platform{link.TikTok, link.Instagram, link.X, link.Facebook, link.YouTube}
+
+func (a *app) reads(p link.Platform) bool {
+	e, ok := a.engine.(interface{ Reads(link.Platform) bool })
+	return !ok || e.Reads(p)
+}
+
+// keyOf names what a link leads to. A YouTube ID joins the forms one video's
+// link takes; a short link of another platform has no ID to go by.
+func keyOf(l link.Link) string {
+	if l.Platform == link.YouTube {
+		return l.ID
+	}
+	return l.URL
+}
+
+// paste searches at once, as the web app does. A link already looked up, or
+// refused, waits for the button.
+func (a *app) paste(text string) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		a.status.Set("Clipboard kosong.")
+		return
+	}
+	if text == a.input.Peek() {
+		return
+	}
+	if l, err := link.ParseText(text); err == nil && a.reads(l.Platform) {
+		a.share(text)
+		return
+	}
+	a.replaceInput(text)
+	a.status.Set("")
+}
+
 // share checks a shared link once. A previous verification needs a manual retry.
 func (a *app) share(text string) {
 	if l, err := link.ParseText(text); err == nil {
-		if l.Platform == link.YouTube && l.ID == a.pendingID {
+		if keyOf(l) == a.pending {
 			return
 		}
-		if l.Platform == link.YouTube && l.ID == a.verificationID {
+		if keyOf(l) == a.verification {
 			if a.refused.Peek() == l.URL && a.input.Peek() == a.checkedInput {
 				return
 			}
@@ -256,7 +302,7 @@ func (a *app) share(text string) {
 			a.lookup.Set(nil)
 			a.diagnostic.Set("")
 			a.refused.Set(l.URL)
-			a.status.Set("YouTube meminta verifikasi pada cek terakhir. Tekan Cek tautan untuk mencoba lagi.")
+			a.status.Set("YouTube meminta verifikasi pada cek terakhir. Tekan Cari untuk mencoba lagi.")
 			return
 		}
 		text = l.URL
@@ -285,27 +331,35 @@ func message(err error) string {
 	case errors.Is(err, context.Canceled) || apperr.CodeOf(err) == apperr.Canceled:
 		return "Dibatalkan."
 	case apperr.Is(err, apperr.SourceRefused):
-		return refusalMessage(apperr.RefusalOf(err))
+		return refusalMessage("", apperr.RefusalOf(err))
 	default:
 		return codeMessage(apperr.CodeOf(err))
 	}
 }
 
-func refusalMessage(why apperr.Refusal) string {
+// refusalMessage tells why the source, named when known, refused.
+func refusalMessage(source string, why apperr.Refusal) string {
+	if source == "" {
+		source = "Sumber"
+	}
 	switch why {
 	case apperr.VerifyHuman:
 		return "YouTube meminta verifikasi bahwa kamu bukan bot, jadi Keepin berhenti di sini. Coba lagi nanti, atau tonton videonya di YouTube. Login di YouTube tidak memengaruhi Keepin."
 	case apperr.Unauthorized:
-		return "YouTube meminta autentikasi (HTTP 401)."
+		return source + " meminta autentikasi (HTTP 401)."
 	case apperr.Forbidden:
-		return "YouTube menolak akses (HTTP 403)."
+		return source + " menolak akses (HTTP 403)."
 	default:
-		return "Sumber menolak akses ke media ini."
+		return source + " menolak akses ke media ini."
 	}
 }
 
 func codeMessage(code apperr.Code) string {
 	switch code {
+	case apperr.InvalidLink:
+		return "Link tidak valid."
+	case apperr.Unsupported:
+		return "Link ini belum didukung. Keepin membuka satu video per link, bukan daftar putar atau siaran langsung."
 	case apperr.ToolRequired:
 		return "Video ini perlu komponen tambahan yang belum tersedia di Android."
 	case apperr.DiskFull:
@@ -317,7 +371,7 @@ func codeMessage(code apperr.Code) string {
 // Only the last successful check is reusable. The result includes temporary
 // media URLs, so it stays in memory and never supplies a queue retry.
 type lookupCache struct {
-	id     string
+	key    string
 	until  time.Time
 	result *engine.Lookup
 }
@@ -329,7 +383,7 @@ const maxReuse = time.Hour
 // remember keeps a result while its URLs are served, so that saving the
 // same video in a second format asks YouTube nothing more. The wall clock
 // counts a phone's sleep.
-func remember(id string, r *engine.Lookup) lookupCache {
+func remember(key string, r *engine.Lookup) lookupCache {
 	now := time.Now().Round(0)
 	until := now.Add(2 * time.Minute)
 	if r.Media != nil {
@@ -340,11 +394,11 @@ func remember(id string, r *engine.Lookup) lookupCache {
 	if last := now.Add(maxReuse); until.After(last) {
 		until = last
 	}
-	return lookupCache{id, until, r}
+	return lookupCache{key, until, r}
 }
 
-func (c lookupCache) holds(id string) bool {
-	return c.result != nil && c.id == id && time.Now().Round(0).Before(c.until)
+func (c lookupCache) holds(key string) bool {
+	return c.result != nil && c.key == key && time.Now().Round(0).Before(c.until)
 }
 
 // connectionChanged follows the phone's default network. A result stays:
@@ -357,7 +411,7 @@ func (a *app) connectionChanged(state phone.Connection) {
 		a.diagnostic.Set("")
 		if a.looking.Peek() {
 			a.stopLookup()
-			a.status.Set("Koneksi terputus. Cek lagi setelah tersambung.")
+			a.status.Set("Koneksi terputus. Cari lagi setelah tersambung.")
 		}
 		return
 	}
@@ -401,35 +455,38 @@ func (a *app) check() {
 	a.diagnostic.Set("")
 	a.refused.Set("")
 	l, err := link.ParseText(a.checkedInput)
-	if err == nil && l.Platform == link.YouTube && a.recent.holds(l.ID) {
+	if err == nil && a.recent.holds(keyOf(l)) {
 		if a.lookup.Peek() == nil {
-			a.selected.Set(firstChoice(a.recent.result.Options))
-			a.lookup.Set(a.recent.result)
+			a.show(a.recent.result)
 		}
-		a.status.Set("Menggunakan hasil cek sebelumnya.")
+		a.status.Set("Menggunakan hasil sebelumnya.")
 		return
 	}
 	a.lookup.Set(nil)
 	if err != nil {
+		if strings.TrimSpace(a.checkedInput) == "" {
+			a.status.Set("Tempel link videonya dulu.")
+			return
+		}
 		a.status.Set(message(err))
 		return
 	}
-	if l.Platform != link.YouTube {
-		a.status.Set("Versi Android ini baru mendukung YouTube.")
+	if !a.reads(l.Platform) {
+		a.status.Set(l.Platform.Name() + " belum didukung di versi Android ini.")
 		return
 	}
 	if a.connection.Peek().Transport == "offline" {
-		a.status.Set("Hubungkan HP ke internet, lalu cek lagi.")
+		a.status.Set("Hubungkan HP ke internet, lalu cari lagi.")
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.stopLookup()
-	a.pendingID = l.ID
+	a.pending = keyOf(l)
 	a.cancel = cancel
 	turn := a.turn
 	a.looking.Set(true)
 	a.syncField()
-	a.status.Set("Memeriksa tautan…")
+	a.status.Set("Mencari video…")
 	go func() {
 		defer cancel()
 		ctx, d := youtube.WithDiagnostics(ctx)
@@ -444,18 +501,58 @@ func (a *app) check() {
 			a.details.Set(err != nil)
 			a.status.Set(message(err))
 			if apperr.RefusalOf(err) == apperr.VerifyHuman {
-				a.verificationID = l.ID
-			} else if err == nil && a.verificationID == l.ID {
-				a.verificationID = ""
+				a.verification = keyOf(l)
+			} else if err == nil && a.verification == keyOf(l) {
+				a.verification = ""
 			}
 			if apperr.Is(err, apperr.SourceRefused) {
+				a.status.Set(refusalMessage(l.Platform.Name(), apperr.RefusalOf(err)))
 				a.refused.Set(l.URL)
 			}
 			if err == nil {
-				a.recent = remember(l.ID, result)
-				a.selected.Set(firstChoice(result.Options))
-				a.lookup.Set(result)
+				a.recent = remember(keyOf(l), result)
+				a.show(result)
 			}
+		})
+	}()
+}
+
+func (a *app) show(r *engine.Lookup) {
+	a.selected.Set(firstChoice(r.Options))
+	a.loadThumb(r.Media)
+	a.lookup.Set(r)
+}
+
+// loadThumb fetches the video's picture. It comes from the platform's
+// image server, and a failure never holds the formats back. The
+// same result shown again keeps its picture.
+func (a *app) loadThumb(m *platform.Media) {
+	e, ok := a.engine.(interface {
+		Thumbnail(context.Context, *platform.Media) ([]byte, error)
+	})
+	if a.pictured == m && !a.thumbErr.Peek() {
+		return
+	}
+	a.pictured = m
+	a.thumb.Set(nil)
+	a.thumbErr.Set(!ok)
+	if !ok {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		var bm *ui.Bitmap
+		data, err := e.Thumbnail(ctx, m)
+		if err == nil {
+			bm, err = ui.DecodeBitmapScaled(data, 480)
+		}
+		a.onUI(func() {
+			if a.pictured != m {
+				return
+			}
+			a.thumbErr.Set(err != nil)
+			a.thumb.Set(bm)
 		})
 	}()
 }
@@ -511,7 +608,7 @@ func jobText(j jobs.Job) string {
 	case jobs.Waiting:
 		return "Menunggu giliran"
 	case jobs.Looking:
-		return "Memeriksa tautan…"
+		return "Mencari video…"
 	case jobs.Downloading:
 		return progressText(j)
 	case jobs.Muxing:
@@ -533,7 +630,7 @@ func jobText(j jobs.Job) string {
 		return "Koneksi terputus. Dilanjutkan otomatis saat tersambung."
 	case jobs.Failed:
 		if j.Err == apperr.SourceRefused {
-			s := refusalMessage(j.Refusal)
+			s := refusalMessage(link.Platform(j.Platform).Name(), j.Refusal)
 			if j.Done > 0 {
 				return s + "\nTitik lanjut tercatat di " + i18n.Size(i18n.ID, j.Done) + ". Saat dicoba lagi, Keepin akan memeriksa apakah unduhan bisa dilanjutkan."
 			}
@@ -544,7 +641,7 @@ func jobText(j jobs.Job) string {
 			return "Video ini tidak memiliki suara."
 		}
 		if j.Duplicate {
-			return "Tautan ini sudah ada di antrean."
+			return "Link ini sudah ada di antrean."
 		}
 	}
 	if j.Err != "" {

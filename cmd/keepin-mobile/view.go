@@ -17,6 +17,7 @@ import (
 	"keepin.my.id/desktop/internal/jobs"
 	"keepin.my.id/desktop/internal/link"
 	"keepin.my.id/desktop/internal/planner"
+	"keepin.my.id/desktop/internal/platform"
 	kui "keepin.my.id/desktop/internal/ui"
 )
 
@@ -39,6 +40,8 @@ func (a *app) view() {
 				kui.LogoMark(s.Palette.Text, 32)
 				ui.Text("Keepin").Style(s.FontSize(26), s.FontWeight(s.Semibold))
 			})
+			// The formats take its place once found.
+			ui.Show(func() bool { return a.lookup.Get() == nil }, hero)
 			a.linkCard()
 			ui.Effect(a.inputChanged)
 			ui.Dynamic(func() {
@@ -49,6 +52,52 @@ func (a *app) view() {
 			ui.Show(func() bool { return len(a.jobs.Get()) > 0 }, a.queueSection)
 			a.library()
 		})
+	})
+}
+
+// hero says what the web app's first screen says.
+func hero() {
+	ui.Column().Style(s.Width(s.Fill), s.Padding(12, 0, 4, 0), s.Gap(12), s.Align(s.Center)).Children(func() {
+		ui.Column().Style(s.Align(s.Center)).Role(ui.RoleHeading).Level(1).Label("Unduh video dari link").Children(func() {
+			big := s.Of(s.FontSize(38), s.LineHeight(1.1), s.TextAlign(s.Center))
+			ui.Text("Unduh video").Style(big)
+			ui.Text("dari link").Style(big, s.FontWeight(s.Semibold))
+		})
+		ui.Text("Tempel link, pilih kualitas, simpan. Gratis, tanpa iklan, tanpa akun.").
+			Style(s.FontSize(16), s.TextColor(s.Palette.TextMuted), s.TextAlign(s.Center))
+	})
+}
+
+// platformOf is the platform of the link in text, "" without one Keepin
+// reads on this phone.
+func (a *app) platformOf(text string) link.Platform {
+	if l, err := link.ParseText(text); err == nil && a.reads(l.Platform) {
+		return l.Platform
+	}
+	return ""
+}
+
+// chips name the platforms; the one of the link in the field lights up.
+func (a *app) chips() {
+	var here []link.Platform
+	for _, p := range platforms {
+		if a.reads(p) {
+			here = append(here, p)
+		}
+	}
+	ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true), s.Align(s.Center), s.Justify(s.Center)).
+		Group().Label("Platform yang didukung").Children(func() {
+		for _, p := range here {
+			on := func() bool { return a.platformOf(a.input.Get()) == p }
+			ui.Row().Style(s.Height(30), s.PaddingX(12), s.Radius(15), s.Align(s.Center), s.BorderWidth(1),
+				s.BorderColor(s.Palette.Border), s.When(on, s.Of(s.Background(s.Palette.Accent), s.BorderColor(s.Palette.Accent)))).Children(func() {
+				ui.Text(p.Name()).Style(s.FontSize(13), s.When(on, s.Of(s.TextColor(s.Palette.AccentText))))
+			})
+		}
+	})
+	// Another party sees the link: said where it is about to be sent.
+	ui.Show(func() bool { return a.platformOf(a.input.Get()) == link.TikTok }, func() {
+		ui.Text("Link TikTok dikirim ke tikwm.com untuk mencari videonya.").Style(muted, s.TextAlign(s.Center), s.Width(s.Fill))
 	})
 }
 
@@ -77,19 +126,13 @@ func connectionText(c phone.Connection) string {
 
 func (a *app) linkCard() {
 	ui.Column().Style(card).Children(func() {
-		ui.Text("Unduh dari YouTube").Style(heading)
-		ui.Dynamic(func() {
-			if c := a.connection.Get(); c.Transport != "" {
-				ui.Text(connectionText(c)).Style(muted)
-			}
-		})
 		ui.Dynamic(func() {
 			if field := a.field.Get(); field != nil {
 				ui.WebView(field.View).Style(s.Width(s.Fill), s.Height(50), s.Radius(12))
 				return
 			}
 			ui.TextInput(a.input).Keyboard(ui.KeyboardURL).ReturnKey(ui.ReturnGo).Autocorrect(false).Capitalize(ui.CapitalizeNone).
-				Placeholder("Tempel tautan video atau Shorts").OnSubmit(a.check).Label("Tautan YouTube").
+				Placeholder("Tempel link di sini").OnSubmit(a.check).Label("Link video").
 				Style(s.Width(s.Fill), s.Height(50), s.Radius(12), s.PaddingX(12)).Disabled(a.looking.Get)
 		})
 		ui.Dynamic(func() {
@@ -99,19 +142,15 @@ func (a *app) linkCard() {
 				return
 			}
 			ui.Row().Style(s.Gap(10), s.Width(s.Fill)).Children(func() {
-				ui.Button("Tempel").Style(pill, s.PaddingX(18)).OnClick(func() {
-					value := strings.TrimSpace(mygo.Clipboard.ReadText())
-					if value == "" {
-						a.status.Set("Tidak ada teks yang bisa ditempel.")
-						return
-					}
-					if value != a.input.Peek() {
-						a.replaceInput(value)
-						a.status.Set("")
-					}
-				})
-				ui.PrimaryButton("Cek tautan").Style(pill, s.Grow(1)).OnClick(a.check)
+				ui.Button("Tempel").Style(pill, s.PaddingX(18)).OnClick(func() { a.paste(mygo.Clipboard.ReadText()) })
+				ui.PrimaryButton("Cari").Style(pill, s.Grow(1)).OnClick(a.check)
 			})
+		})
+		a.chips()
+		ui.Dynamic(func() {
+			if c := a.connection.Get(); c.Transport != "" {
+				ui.Text(connectionText(c)).Style(muted, s.Width(s.Fill), s.TextAlign(s.Center))
+			}
 		})
 		ui.Show(func() bool { return a.status.Get() != "" }, func() { ui.Text(a.status.Get).Style(muted) })
 		// Open after a failure, which it explains. After a check that worked it
@@ -126,30 +165,40 @@ func (a *app) linkCard() {
 				ui.Text(a.diagnostic.Get).Style(muted)
 			})
 		})
-		ui.Dynamic(func() { a.youtubeButton(a.refused.Get()) })
+		ui.Dynamic(func() { a.sourceButton(a.refused.Get()) })
 	})
 }
 
-// Queue entries survive restarts. Only ever open a normalized YouTube page,
-// never arbitrary stored text or a temporary download URL.
-func (a *app) youtubeButton(page string) {
+// Queue entries survive restarts. Only ever open a platform's normalized
+// page, never arbitrary stored text or a temporary download URL.
+func (a *app) sourceButton(page string) {
 	if page == "" {
 		return
 	}
 	l, err := link.ParseText(page)
-	if err != nil || l.Platform != link.YouTube {
+	if err != nil {
 		return
 	}
 	failed := ui.NewSignal(false)
-	ui.Button("Buka di YouTube").Style(pill, s.Width(s.Fill)).OnClick(func() {
+	ui.Button("Buka di "+l.Platform.Name()).Style(pill, s.Width(s.Fill)).OnClick(func() {
 		failed.Set(a.phone.OpenExternal(l.URL) != nil)
 	})
-	ui.Show(failed.Get, func() { ui.Text("Tautan YouTube tidak bisa dibuka.").Style(muted) })
+	ui.Show(failed.Get, func() { ui.Text("Link tidak bisa dibuka.").Style(muted) })
 }
 
 func (a *app) options(r *engine.Lookup) {
 	ui.Column().Style(card).Children(func() {
-		ui.Text(r.Media.Title).Style(s.FontWeight(s.Semibold), s.FontSize(17), s.MaxLines(3), s.Ellipsis("…"))
+		ui.Row().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+			a.picture()
+			ui.Column().Style(s.Grow(1), s.Shrink(1), s.Gap(4)).Children(func() {
+				ui.Text(link.Platform(r.Media.Platform).Name()).Style(s.FontSize(12), s.FontWeight(s.Semibold),
+					s.TextColor(s.LightDark(s.Hex("#24426B"), s.Hex("#A9C4EA"))))
+				ui.Text(r.Media.Title).Style(s.FontWeight(s.Semibold), s.FontSize(16), s.MaxLines(3), s.Ellipsis("…"))
+				if about := aboutText(r.Media); about != "" {
+					ui.Text(about).Style(muted, s.MaxLines(1), s.Ellipsis("…"))
+				}
+			})
+		})
 		ui.Text("Pilih format").Style(muted)
 		for i, opt := range r.Options {
 			active := func() bool { return a.selected.Get() == i }
@@ -166,6 +215,36 @@ func (a *app) options(r *engine.Lookup) {
 			return "Unduh video"
 		}).Style(pill, s.Width(s.Fill)).OnClick(a.download)
 	})
+}
+
+// picture has its size before the image comes, so the formats below never
+// move under a finger. An upright Short keeps its shape inside it.
+func (a *app) picture() {
+	fill := s.Of(s.Width(s.Fill), s.Height(s.Fill))
+	ui.ZStack().Style(s.Width(128), s.Height(72), s.Radius(10), s.Background(s.Palette.SurfaceHover),
+		s.Overflow(s.Clip), s.NoShrink(true)).Children(func() {
+		ui.Show(func() bool { return a.thumb.Get() != nil }, func() {
+			ui.Image(func() ui.ImageSource { return a.thumb.Get() }).Fit(ui.Contain).
+				Style(fill).Label("Gambar mini video")
+		}, func() {
+			ui.Column().Style(fill, s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+				ui.Show(a.thumbErr.Get, func() {
+					ui.Text("Gambar tidak tersedia").Style(muted, s.FontSize(12), s.TextAlign(s.Center))
+				}, func() { ui.Spinner().Style(s.Width(18), s.Height(18)).Label("Memuat gambar") })
+			})
+		})
+	})
+}
+
+func aboutText(m *platform.Media) string {
+	var parts []string
+	if m.Author != "" {
+		parts = append(parts, m.Author)
+	}
+	if m.Duration > 0 {
+		parts = append(parts, i18n.Clock(m.Duration))
+	}
+	return strings.Join(parts, " · ")
 }
 
 func choice(opt planner.Option, active func() bool, pick func()) {
@@ -236,7 +315,7 @@ func (a *app) jobCard(id int) {
 func (a *app) jobActions(j jobs.Job) {
 	q, id := a.queue, j.ID
 	if j.State == jobs.Failed && j.Err == apperr.SourceRefused {
-		a.youtubeButton(j.PageURL)
+		a.sourceButton(j.PageURL)
 	}
 	if j.State == jobs.NeedsAction && len(j.Options) > 0 {
 		ui.Text("Pilih format lain").Style(muted)

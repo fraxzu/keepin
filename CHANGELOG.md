@@ -21,7 +21,8 @@ keeps every version there listed here.
 - Update history in Settings: the versions this computer has run, and the
   notes of every release.
 - Android preview (`cmd/keepin-mobile`), built from source only: YouTube and
-  Shorts video or audio in the formats Keepin saves by itself, a queue with
+  Shorts, TikTok and public Facebook video or audio in the formats Keepin
+  saves by itself, with the video's picture, a queue with
   pause, resume and recovery, downloads that go on in the background, links
   from the Share sheet, and saving to the gallery.
 - Project documentation for contributors: development setup, architecture,

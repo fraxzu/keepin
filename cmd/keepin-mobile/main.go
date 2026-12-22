@@ -12,6 +12,9 @@ import (
 	"keepin.my.id/desktop/cmd/keepin-mobile/phone"
 	"keepin.my.id/desktop/internal/engine"
 	"keepin.my.id/desktop/internal/hostfs"
+	"keepin.my.id/desktop/internal/link"
+	"keepin.my.id/desktop/internal/platform/facebook"
+	"keepin.my.id/desktop/internal/platform/tikwm"
 	kui "keepin.my.id/desktop/internal/ui"
 )
 
@@ -64,6 +67,11 @@ const maxChunk = 2 << 20
 func newEngine() nativeEngine {
 	e := engine.New(hostfs.Local{})
 	e.MaxChunk = maxChunk
+	// Android runs no yt-dlp: these platforms are read here. They share the
+	// connections that a change of network closes.
+	tk, fb := tikwm.New(), facebook.New()
+	tk.HTTP.Transport, fb.HTTP.Transport = e.YouTube.HTTP.Transport, e.YouTube.HTTP.Transport
+	e.Readers = map[link.Platform]engine.Reader{link.TikTok: tk, link.Facebook: fb}
 	return nativeEngine{e}
 }
 

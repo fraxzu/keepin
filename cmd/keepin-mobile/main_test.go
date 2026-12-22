@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image"
+	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -198,15 +201,85 @@ func TestSweep(t *testing.T) {
 }
 
 func TestPhoneInput(t *testing.T) {
-	a, tt := start(t, t.TempDir(), &fakeEngine{}, &fakePhone{})
-	click(t, tt, "Cek tautan")
-	if a.looking.Peek() || a.status.Peek() == "" {
-		t.Fatal("missing invalid link feedback")
+	// The phone's own engine tells which platforms it reads; no lookup starts.
+	a, tt := startEngine(t, t.TempDir(), newEngine(), &fakePhone{})
+	click(t, tt, "Cari")
+	if a.looking.Peek() || !tt.HasText("Tempel link videonya dulu") {
+		t.Fatalf("empty field: %q", tt.Texts())
+	}
+	for _, name := range []string{"TikTok", "Facebook", "YouTube"} {
+		if !tt.HasText(name) {
+			t.Errorf("%s is not named", name)
+		}
+	}
+	if tt.HasText("Instagram") {
+		t.Error("a platform the phone cannot read is offered")
 	}
 	a.input.Set("https://www.instagram.com/reel/ABC123/")
+	tt.Frame()
+	click(t, tt, "Cari")
+	if a.looking.Peek() || !tt.HasText("Instagram belum didukung") {
+		t.Fatalf("Instagram: %q", tt.Texts())
+	}
+	if tt.HasText("tikwm.com") {
+		t.Fatal("tikwm named without a TikTok link")
+	}
+	a.input.Set("https://vt.tiktok.com/ZSabc1234/")
+	tt.Frame()
+	if !tt.HasText("dikirim ke tikwm.com") {
+		t.Fatalf("who gets the link is not told: %q", tt.Texts())
+	}
+}
+
+// Paste searches at once like the web app; a short TikTok link has no ID,
+// so its address names it for the cache, a refusal and the open button.
+func TestPasteTikTok(t *testing.T) {
+	const short = "https://vt.tiktok.com/ZSabc1234/"
+	var calls atomic.Int32
+	refuse := atomic.Bool{}
+	e := &fakeEngine{look: func(context.Context) (*engine.Lookup, error) {
+		calls.Add(1)
+		if refuse.Load() {
+			return nil, &apperr.Error{Code: apperr.SourceRefused, Refusal: apperr.Forbidden}
+		}
+		r := video()
+		r.Media.Platform, r.Media.Title = "tiktok", "Tarian uji"
+		return r, nil
+	}}
+	p := &fakePhone{}
+	a, tt := start(t, t.TempDir(), e, p)
+	a.paste("  ")
+	a.paste("bukan link")
+	tt.Frame()
+	if calls.Load() != 0 || a.input.Peek() != "bukan link" {
+		t.Fatal("text without a link was looked up")
+	}
+	a.paste("Lihat ini " + short)
+	until(t, tt, "choices", func() bool { return tt.HasText("Tarian uji") })
+	if tt.HasText("dari link") {
+		t.Fatal("the title stands above the formats")
+	}
+	a.paste(short)
 	a.check()
-	if a.looking.Peek() || !strings.Contains(a.status.Peek(), "YouTube") {
-		t.Fatal(a.status.Peek())
+	tt.Frame()
+	if calls.Load() != 1 || !tt.HasText("hasil sebelumnya") {
+		t.Fatalf("%d lookups", calls.Load())
+	}
+	refuse.Store(true)
+	other := "https://vt.tiktok.com/ZSother99/"
+	a.paste(other)
+	until(t, tt, "refusal", func() bool { return tt.HasText("TikTok menolak akses (HTTP 403)") })
+	if tt.HasText("Tarian uji") {
+		t.Fatal("the first video's formats stand beside the refusal")
+	}
+	a.paste(other)
+	tt.Frame()
+	if a.looking.Peek() || calls.Load() != 2 {
+		t.Fatal("pasting the refused link asked again")
+	}
+	click(t, tt, "Buka di TikTok")
+	if len(p.opened) != 1 || p.opened[0] != a.refused.Peek() {
+		t.Fatalf("opened %v", p.opened)
 	}
 }
 
@@ -233,7 +306,7 @@ func TestDownload(t *testing.T) {
 	p := &fakePhone{gallery: func(name, mime string) (string, error) { return "Music/Keepin", nil }}
 	a, tt := start(t, root, e, p)
 	a.input.Set(watch)
-	click(t, tt, "Cek tautan")
+	click(t, tt, "Cari")
 	until(t, tt, "options", func() bool { return tt.HasText("Pilih format") })
 	click(t, tt, a.lookup.Peek().Options[1].Label()+" · 400 KB")
 	click(t, tt, "Unduh audio")
@@ -273,7 +346,7 @@ func TestPauseResumeCancel(t *testing.T) {
 	a, tt := start(t, t.TempDir(), e, &fakePhone{})
 	a.input.Set(watch)
 	a.check()
-	until(t, tt, "options", func() bool { return tt.HasText("Unduh video") })
+	until(t, tt, "options", func() bool { return tt.HasText("Pilih format") })
 	click(t, tt, "Unduh video")
 	<-runs
 	until(t, tt, "pause", func() bool { return tt.HasExactText("Jeda") })
@@ -332,7 +405,7 @@ func TestStaleLookup(t *testing.T) {
 	}}
 	a, tt := start(t, t.TempDir(), e, &fakePhone{})
 	a.share("Tonton ini " + watch)
-	until(t, tt, "lookup", func() bool { return tt.HasText("Memeriksa tautan") && n.Load() == 1 })
+	until(t, tt, "lookup", func() bool { return tt.HasText("Mencari video") && n.Load() == 1 })
 	a.share("Tonton ini https://youtu.be/bbbbbbbbbbb")
 	until(t, tt, "second answer", func() bool { return tt.HasText("Video uji") })
 	close(first)
@@ -370,8 +443,8 @@ func TestCheckReuse(t *testing.T) {
 	close(release)
 	until(t, tt, "choices", func() bool { return tt.HasText("Pilih format") })
 	a.selected.Set(1)
-	click(t, tt, "Cek tautan")
-	if a.selected.Peek() != 1 || !tt.HasText("hasil cek sebelumnya") || calls.Load() != 1 {
+	click(t, tt, "Cari")
+	if a.selected.Peek() != 1 || !tt.HasText("hasil sebelumnya") || calls.Load() != 1 {
 		t.Fatalf("repeated check: %d %q", calls.Load(), tt.Texts())
 	}
 	a.input.Set("")
@@ -393,7 +466,7 @@ func TestCheckReuse(t *testing.T) {
 	a.connectionChanged(phone.Connection{Transport: "offline"})
 	a.input.Set("https://youtu.be/bbbbbbbbbbb")
 	tt.Frame()
-	click(t, tt, "Cek tautan")
+	click(t, tt, "Cari")
 	if !tt.HasText("Hubungkan HP") || a.looking.Peek() || calls.Load() != 2 {
 		t.Fatal("offline lookup")
 	}
@@ -549,7 +622,7 @@ func TestVerificationActions(t *testing.T) {
 	if len(p.opened) != 1 || p.opened[0] != watch || a.looking.Peek() || calls.Load() != 1 {
 		t.Fatalf("open %v, checks %d", p.opened, calls.Load())
 	}
-	click(t, tt, "Cek tautan")
+	click(t, tt, "Cari")
 	until(t, tt, "manual retry", func() bool { return calls.Load() == 2 && tt.HasText("Buka di YouTube") })
 	a.input.Set("https://youtu.be/bbbbbbbbbbb")
 	tt.Frame()
@@ -594,6 +667,66 @@ func TestCheckShowsOnlyCurrentDiagnostics(t *testing.T) {
 
 // After a check that worked, the formats come first: the connection's report
 // stays folded until asked for.
+// picEngine serves each video's picture when the test lets it.
+type picEngine struct {
+	fakeEngine
+	pics  chan []byte // nil fails
+	calls atomic.Int32
+}
+
+func (e *picEngine) Thumbnail(ctx context.Context, _ *platform.Media) ([]byte, error) {
+	e.calls.Add(1)
+	select {
+	case b := <-e.pics:
+		if b == nil {
+			return nil, errors.New("no picture")
+		}
+		return b, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func TestPicture(t *testing.T) {
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 32, 18))); err != nil {
+		t.Fatal(err)
+	}
+	e := &picEngine{pics: make(chan []byte), fakeEngine: fakeEngine{look: func(context.Context) (*engine.Lookup, error) {
+		r := video()
+		r.Media.Author, r.Media.Duration = "Kanal uji", 125*time.Second
+		r.Media.Expires = time.Now().Add(6 * time.Hour)
+		return r, nil
+	}}}
+	a, tt := startEngine(t, t.TempDir(), e, &fakePhone{})
+	a.input.Set(watch)
+	click(t, tt, "Cari")
+	// The formats do not wait for the picture.
+	until(t, tt, "formats", func() bool { return tt.HasText("Pilih format") && tt.HasText("Kanal uji · 02:05") })
+	if a.thumb.Peek() != nil || a.thumbErr.Peek() {
+		t.Fatal("picture decided before it came")
+	}
+	e.pics <- buf.Bytes()
+	until(t, tt, "picture", func() bool { return a.thumb.Peek() != nil })
+	click(t, tt, "Cari") // the same result
+	if a.thumb.Peek() == nil || e.calls.Load() != 1 {
+		t.Fatalf("picture fetched %d times", e.calls.Load())
+	}
+
+	// Another video's picture fails: the old one goes, the formats stay.
+	a.input.Set("https://www.youtube.com/watch?v=bbbbbbbbbbb")
+	click(t, tt, "Cari")
+	until(t, tt, "second formats", func() bool { return e.calls.Load() == 2 && tt.HasText("Pilih format") })
+	if a.thumb.Peek() != nil {
+		t.Fatal("the first video's picture stands beside the second")
+	}
+	e.pics <- nil
+	until(t, tt, "failure", func() bool { return tt.HasText("Gambar tidak tersedia") })
+	if !tt.HasText("Pilih format") {
+		t.Fatal("a missing picture took the formats away")
+	}
+}
+
 func TestDiagnosticsFoldAfterSuccess(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/visitor_id") {

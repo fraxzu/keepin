@@ -41,8 +41,8 @@ available. Concurrent requests on one client share visitor initialization.
 
 ## Comparing the phone and Windows
 
-1. Use a video you own or have permission to test. On Android, use **Cek
-   tautan** once. A cached result has no new connection report.
+1. Use a video you own or have permission to test. On Android, use **Cari**
+   once. A cached result has no new connection report.
 2. For an independent Windows observation use
    `go run ./cmd/keepin-engine diagnose <youtube-link>`. This checks the
    native engine and stops before media transfer. Each CLI process starts

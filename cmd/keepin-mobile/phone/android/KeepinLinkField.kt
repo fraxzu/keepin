@@ -20,8 +20,8 @@ internal class KeepinLinkField(context: Context, private val viewId: Long) : Edi
     private var updating = false
 
     init {
-        hint = "Tempel tautan video atau Shorts"
-        contentDescription = "Tautan YouTube"
+        hint = "Tempel link di sini"
+        contentDescription = "Link video"
         setSingleLine(true)
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
