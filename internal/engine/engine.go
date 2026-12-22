@@ -118,7 +118,8 @@ type Tools interface {
 // New returns an engine with the default clients, storing through st.
 func New(st Storage) *Engine {
 	// Media transfers have no overall timeout: a long video takes as long
-	// as it takes. Stalls are bounded by the transport's timeouts.
+	// as it takes. Stalls are bounded by the transport's timeouts and the
+	// downloader's Stall.
 	media := &http.Client{Transport: &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
 		ForceAttemptHTTP2:     true,
