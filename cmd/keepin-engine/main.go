@@ -30,6 +30,7 @@ import (
 	"keepin.my.id/desktop/internal/media/mp4check"
 	"keepin.my.id/desktop/internal/media/mp4mux"
 	"keepin.my.id/desktop/internal/planner"
+	"keepin.my.id/desktop/internal/platform/youtube"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -39,6 +40,7 @@ const usage = `keepin-engine %s — Keepin Desktop Phase 1 engine test tool
 
 Usage:
   keepin-engine info <link> [--json] [--thumb FILE]
+  keepin-engine diagnose <youtube-link>
   keepin-engine download <link> [--quality Q | --option ID] [--out DIR]
                          [--allow-no-audio] [--cancel-after DUR] [--json]
   keepin-engine check <file.mp4> [--video] [--audio] [--duration SEC]
@@ -67,6 +69,25 @@ func run(args []string) int {
 	switch cmd {
 	case "info":
 		err = cmdInfo(ctx, rest)
+	case "diagnose":
+		if len(rest) != 1 {
+			return report(usageError("diagnose takes one YouTube link"))
+		}
+		// Keep the detailed error (which may include a URL) out of reports.
+		ctx, d := youtube.WithDiagnostics(ctx)
+		_, err := engine.New(hostfs.Local{}).Lookup(ctx, rest[0])
+		if detail := d.String(); detail != "" {
+			fmt.Println(detail)
+		}
+		if err != nil {
+			fmt.Println("Hasil ·", apperr.CodeOf(err))
+			if apperr.RefusalOf(err) == apperr.VerifyHuman {
+				fmt.Println("YouTube meminta verifikasi manusia.")
+			}
+			return 1
+		}
+		fmt.Println("Hasil · format tersedia")
+		return 0
 	case "download":
 		err = cmdDownload(ctx, rest)
 	case "check":

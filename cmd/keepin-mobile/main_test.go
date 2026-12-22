@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -414,6 +417,40 @@ func TestVerificationActions(t *testing.T) {
 	tt.Frame()
 	if tt.HasText("Buka di YouTube") || tt.HasText("bukan bot") {
 		t.Fatal("stale refusal")
+	}
+}
+
+func TestCheckShowsOnlyCurrentDiagnostics(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/visitor_id") {
+			io.WriteString(w, `{"responseContext":{"visitorData":"secret"}}`)
+			return
+		}
+		io.WriteString(w, `{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"not a bot"}}`)
+	}))
+	defer server.Close()
+	eng := newEngine()
+	eng.YouTube.BaseURL = server.URL
+	a, tt := start(t, t.TempDir(), &fakeEngine{look: func(ctx context.Context) (*engine.Lookup, error) {
+		return eng.Lookup(ctx, watch)
+	}}, &fakePhone{})
+	a.connectionChanged(phone.Connection{Transport: "wifi", Validated: true})
+	a.share(watch)
+	until(t, tt, "diagnostics", func() bool { return tt.HasText("Detail koneksi") })
+	if !tt.HasText("LOGIN_REQUIRED") || !tt.HasText("bukan bot") || tt.HasText("secret") {
+		t.Fatal(tt.Texts())
+	}
+	a.connectionChanged(phone.Connection{Transport: "cellular", Validated: true})
+	tt.Frame()
+	if tt.HasText("Detail koneksi") || !tt.HasText("Buka di YouTube") {
+		t.Fatal(tt.Texts())
+	}
+	a.check()
+	until(t, tt, "reused session", func() bool { return tt.HasText("Sesi pengunjung dipakai lagi") })
+	a.input.Set("")
+	tt.Frame()
+	if tt.HasText("Detail koneksi") {
+		t.Fatal("old diagnostics still shown")
 	}
 }
 

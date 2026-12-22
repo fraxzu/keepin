@@ -115,6 +115,7 @@ func (c *Client) Fetch(ctx context.Context, videoID string) (*platform.Media, er
 	if err != nil {
 		return nil, err
 	}
+	diagnostics(ctx).player(ans.PlayabilityStatus.Status)
 	// A refusal, a sign-in or a verification (such as YouTube's bot check)
 	// stops here: the request is not repeated, and no other route is tried
 	// around it (PRD 6.1).
@@ -518,6 +519,7 @@ func (c *Client) visitorID(ctx context.Context) (string, error) {
 	if c.visitor != "" && c.now().Sub(c.visitorAt) < visitorTTL {
 		v := c.visitor
 		c.mu.Unlock()
+		diagnostics(ctx).visitor(true)
 		return v, nil
 	}
 	c.mu.Unlock()
@@ -533,6 +535,7 @@ func (c *Client) visitorID(ctx context.Context) (string, error) {
 		return "", apperr.New(apperr.Internal, "player API gave no visitor ID").WithFallback()
 	}
 	c.keepVisitor(ans.ResponseContext.VisitorData)
+	diagnostics(ctx).visitor(false)
 	return ans.ResponseContext.VisitorData, nil
 }
 
@@ -612,7 +615,10 @@ func (c *Client) call(ctx context.Context, endpoint string, body map[string]any,
 		if visitor != "" {
 			req.Header.Set("X-Goog-Visitor-Id", visitor)
 		}
+		d := diagnostics(ctx)
+		req, step := d.observe(req, endpoint)
 		res, err = hc.Do(req)
+		d.received(step, res)
 		if err == nil {
 			break
 		}

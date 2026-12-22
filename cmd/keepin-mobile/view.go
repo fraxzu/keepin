@@ -106,6 +106,13 @@ func (a *app) linkCard() {
 			})
 		})
 		ui.Show(func() bool { return a.status.Get() != "" }, func() { ui.Text(a.status.Get).Style(muted) })
+		ui.Show(func() bool { return a.diagnostic.Get() != "" }, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Gap(6), s.Radius(12),
+				s.Background(s.LightDark(s.Hex("#F5F4F2"), s.Hex("#222120")))).Children(func() {
+				ui.Text("Detail koneksi").Style(s.FontSize(14), s.FontWeight(s.Semibold))
+				ui.Text(a.diagnostic.Get).Style(muted)
+			})
+		})
 		ui.Dynamic(func() { a.youtubeButton(a.refused.Get()) })
 	})
 }

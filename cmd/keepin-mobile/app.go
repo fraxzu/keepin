@@ -22,6 +22,7 @@ import (
 	"keepin.my.id/desktop/internal/jobs"
 	"keepin.my.id/desktop/internal/link"
 	"keepin.my.id/desktop/internal/planner"
+	"keepin.my.id/desktop/internal/platform/youtube"
 )
 
 // nativeEngine offers only what Keepin saves by itself: Android runs no
@@ -59,6 +60,7 @@ type app struct {
 	input, status *ui.Signal[string]
 	looking       *ui.Signal[bool]
 	connection    *ui.Signal[phone.Connection]
+	diagnostic    *ui.Signal[string]
 	refused       *ui.Signal[string]
 	lookup        *ui.Signal[*engine.Lookup]
 	selected      *ui.Signal[int]
@@ -84,6 +86,7 @@ func newApp(root string, eng jobs.Engine, ph device) *app {
 		dir: media, engine: eng, phone: ph,
 		input: ui.NewSignal(""), status: ui.NewSignal(""),
 		looking:    ui.NewSignal(false),
+		diagnostic: ui.NewSignal(""),
 		connection: ui.NewSignal(phone.Connection{}), refused: ui.NewSignal(""),
 		lookup: ui.NewSignal[*engine.Lookup](nil), selected: ui.NewSignal(0),
 		jobs:  ui.NewSignalFunc[[]jobs.Job](nil, func(_, _ []jobs.Job) bool { return false }),
@@ -295,6 +298,7 @@ func (a *app) connectionChanged(state phone.Connection) {
 	}
 	// The plugin also reports a different network of the same kind.
 	// Don't retry a refusal, or interfere with transfers and their checkpoints.
+	a.diagnostic.Set("")
 	a.recent = lookupCache{}
 	if a.lookup.Peek() != nil || a.looking.Peek() {
 		a.stopLookup()
@@ -311,6 +315,7 @@ func (a *app) inputChanged() {
 		a.stopLookup()
 	}
 	a.lookup.Set(nil)
+	a.diagnostic.Set("")
 	a.refused.Set("")
 	if a.checkedInput != "" {
 		a.status.Set("")
@@ -323,6 +328,7 @@ func (a *app) check() {
 		return
 	}
 	a.checkedInput = a.input.Peek()
+	a.diagnostic.Set("")
 	a.refused.Set("")
 	l, err := link.ParseText(a.checkedInput)
 	if err == nil && l.Platform == link.YouTube && l.ID == a.recent.id && time.Now().Before(a.recent.until) {
@@ -356,12 +362,15 @@ func (a *app) check() {
 	a.status.Set("Memeriksa tautan…")
 	go func() {
 		defer cancel()
+		ctx, d := youtube.WithDiagnostics(ctx)
 		result, err := a.engine.Lookup(ctx, l.URL)
+		detail := d.String()
 		a.onUI(func() {
 			if a.turn != turn {
 				return
 			}
 			a.stopLookup()
+			a.diagnostic.Set(detail)
 			a.status.Set(message(err))
 			if apperr.Is(err, apperr.SourceRefused) {
 				a.refused.Set(l.URL)
@@ -420,6 +429,7 @@ func (a *app) download() {
 	}
 	a.recent = lookupCache{}
 	a.lookup.Set(nil)
+	a.diagnostic.Set("")
 	a.checkedInput = ""
 	a.input.Set("")
 	a.status.Set("")
