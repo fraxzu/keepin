@@ -12,10 +12,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -344,41 +342,6 @@ func (e *Engine) viaYtDlp(ctx context.Context, l link.Link) (*platform.Media, er
 		return nil, apperr.NeedTool(string(components.YtDlp), "%s is read through yt-dlp", l.Platform.Name())
 	}
 	return e.YtDlp.Fetch(ctx, l)
-}
-
-// maxThumbnail bounds a thumbnail download.
-const maxThumbnail = 4 << 20
-
-// Thumbnail downloads the media's largest thumbnail.
-func (e *Engine) Thumbnail(ctx context.Context, m *platform.Media) ([]byte, error) {
-	t, ok := m.BestThumbnail()
-	if !ok {
-		return nil, apperr.New(apperr.Unavailable, "no thumbnail")
-	}
-	u, err := url.Parse(t.URL)
-	if err != nil || u.Scheme != "https" {
-		return nil, apperr.New(apperr.Unavailable, "thumbnail URL is not HTTPS")
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, t.URL, nil)
-	if err != nil {
-		return nil, err
-	}
-	res, err := e.HTTP.Do(req)
-	if err != nil {
-		return nil, youtube.NetworkError(ctx, err, "fetching the thumbnail")
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return nil, apperr.New(apperr.Unavailable, "thumbnail answered %d", res.StatusCode)
-	}
-	b, err := io.ReadAll(io.LimitReader(res.Body, maxThumbnail+1))
-	if err != nil {
-		return nil, youtube.NetworkError(ctx, err, "reading the thumbnail")
-	}
-	if len(b) > maxThumbnail {
-		return nil, apperr.New(apperr.Unavailable, "thumbnail too large")
-	}
-	return b, nil
 }
 
 // Job is one download.

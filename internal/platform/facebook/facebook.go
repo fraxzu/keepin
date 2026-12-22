@@ -205,15 +205,19 @@ func (c *Client) read(body []byte, id string, page *url.URL) (ytdlp.Post, error)
 	if p.Title == "" {
 		p.Title = "Facebook " + v.ID
 	}
-	thumb := v.Preferred.Image.URI
-	if thumb == "" {
-		if m := imageRe.FindSubmatch(body); m != nil {
-			thumb = html.UnescapeString(string(m[1]))
+	// The page's own picture may be the reel's or a crop of it, of a size
+	// not stated: it comes second.
+	picture := func(raw string, w, h int) {
+		if u, err := url.Parse(raw); err == nil && raw != "" && c.MediaAllowed(u) {
+			p.Thumbnails = append(p.Thumbnails, platform.Thumbnail{URL: raw, Width: max(w, 1), Height: max(h, 1)})
 		}
 	}
-	if u, err := url.Parse(thumb); err == nil && c.MediaAllowed(u) {
-		p.Thumbnails = []platform.Thumbnail{{URL: thumb, Width: max(v.Width, 1), Height: max(v.Height, 1)}}
+	if m := imageRe.FindSubmatch(body); m != nil {
+		if raw := html.UnescapeString(string(m[1])); raw != v.Preferred.Image.URI {
+			picture(raw, 1, 1)
+		}
 	}
+	picture(v.Preferred.Image.URI, v.Width, v.Height)
 	add := func(f ytdlp.File) {
 		if u, err := url.Parse(f.URL); err == nil && f.URL != "" && c.MediaAllowed(u) {
 			p.Files = append(p.Files, f)

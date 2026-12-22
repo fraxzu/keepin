@@ -120,11 +120,10 @@ func (c *Client) Fetch(ctx context.Context, l link.Link) (*platform.Media, error
 	if out.Author == "" {
 		out.Author = p.Author.User
 	}
-	for _, raw := range []string{p.Origin, p.Cover} {
+	for _, raw := range []string{p.Cover, p.Origin} {
 		if u := c.media(raw); u != "" {
 			// The service states no size; pictures are upright.
-			out.Thumbnails = []platform.Thumbnail{{URL: u, Width: 9, Height: 16}}
-			break
+			out.Thumbnails = append(out.Thumbnails, platform.Thumbnail{URL: u, Width: 9, Height: 16})
 		}
 	}
 	add := func(id, raw string, size int64) {
