@@ -97,7 +97,7 @@ func TestRefreshFindsTheStreamWhenTheFallbackIsAsked(t *testing.T) {
 	if muxed < 0 {
 		t.Fatalf("no muxed 360p in %+v", m.Streams)
 	}
-	src, err := e.renewer(m)(context.Background(), m.Streams[muxed], "")
+	src, err := e.renewer(m, nil)(context.Background(), m.Streams[muxed], "")
 	if err != nil || src.URL == "" {
 		t.Fatalf("refresh = %+v, %v", src, err)
 	}

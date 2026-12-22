@@ -417,7 +417,8 @@ func (d *Downloader) endOfAnswer(ctx context.Context, cancelReq context.CancelFu
 	case ctx.Err() != nil:
 		return ctx.Err()
 	}
-	return &transient{err: apperr.Wrap(apperr.Offline, stripURL(err), "range answer did not end cleanly")}
+	// Not wrapped: the wait's own cancellation is no canceled download.
+	return &transient{err: apperr.New(apperr.Offline, "range answer did not end cleanly: %v", stripURL(err))}
 }
 
 // rollback removes the bytes a range wrote from off on, and reports them

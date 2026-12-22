@@ -114,7 +114,12 @@ func (a *app) linkCard() {
 			})
 		})
 		ui.Show(func() bool { return a.status.Get() != "" }, func() { ui.Text(a.status.Get).Style(muted) })
-		ui.Show(func() bool { return a.diagnostic.Get() != "" }, func() {
+		// Open after a failure, which it explains. After a check that worked it
+		// would push the formats and their button off the screen.
+		ui.Show(func() bool { return a.diagnostic.Get() != "" && !a.details.Get() }, func() {
+			ui.Button("Detail koneksi").Style(pill, s.Width(s.Fill)).OnClick(func() { a.details.Set(true) })
+		})
+		ui.Show(func() bool { return a.diagnostic.Get() != "" && a.details.Get() }, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(12), s.Gap(6), s.Radius(12),
 				s.Background(s.LightDark(s.Hex("#F5F4F2"), s.Hex("#222120")))).Children(func() {
 				ui.Text("Detail koneksi").Style(s.FontSize(14), s.FontWeight(s.Semibold))

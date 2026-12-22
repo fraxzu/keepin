@@ -168,6 +168,8 @@ type entry struct {
 	quietOK string
 	lastAt  time.Time
 	lastNow int64
+	// began is when the last run started, by the wall clock.
+	began time.Time
 }
 
 // Manager runs jobs. Its methods are safe for concurrent use.
@@ -452,12 +454,26 @@ func (m *Manager) Resume(id int) {
 }
 
 // NetworkBack tries the jobs waiting for the network now: the device found
-// a connection before their next try was due.
+// a connection before their next try was due. A job that began less than the
+// first wait ago keeps its time: a connection that comes and goes does not
+// make it ask faster.
 func (m *Manager) NetworkBack() {
-	for _, j := range m.Snapshot() {
-		if j.State == WaitingNetwork {
-			m.Resume(j.ID)
+	m.mu.Lock()
+	n := 0
+	for _, e := range m.entries {
+		if e.job.State != WaitingNetwork || e.busy ||
+			len(m.NetWaits) > 0 && m.Now().Round(0).Sub(e.began) < m.NetWaits[0] {
+			continue
 		}
+		m.stopNetLocked(e)
+		e.job.Err, e.job.ErrDetail = "", ""
+		m.resumeLocked(e)
+		n++
+	}
+	m.mu.Unlock()
+	if n > 0 {
+		m.notify(true)
+		m.schedule()
 	}
 }
 
@@ -807,6 +823,7 @@ func (m *Manager) startLocked(e *entry, lookup bool) {
 	ctx, cancel := context.WithCancelCause(context.Background())
 	e.cancel = cancel
 	e.busy = true
+	e.began = m.Now().Round(0)
 	e.gen++
 	gen := e.gen
 	if lookup {
@@ -891,7 +908,8 @@ func (m *Manager) run(ctx context.Context, e *entry, gen int) {
 	m.mu.Lock()
 	job := engine.Job{Media: e.media, Option: e.job.Option, Dir: e.job.Dir, Key: e.job.Key, Resume: e.cp,
 		AllowNoAudio: e.job.Option.NoAudio && e.quietOK == e.job.OptionID,
-		Saved:        func(cp engine.Checkpoint) { m.checkpoint(e, gen, cp) }}
+		Saved:        func(cp engine.Checkpoint) { m.checkpoint(e, gen, cp) },
+		Renewed:      func(media *platform.Media) { m.renewed(e, gen, media) }}
 	m.mu.Unlock()
 	res, err := m.eng.Run(ctx, job, func(p engine.Progress) { m.progress(e, gen, p) })
 	var finished *Job
@@ -924,6 +942,32 @@ func (m *Manager) run(ctx context.Context, e *entry, gen int) {
 	}
 	j := e.job
 	finished = &j
+}
+
+// renewed keeps the URLs a run had to ask for, so that the job's next run
+// does not ask again. Only URLs of the same streams are taken over.
+func (m *Manager) renewed(e *entry, gen int, fresh *platform.Media) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if e.gen != gen || e.media == nil {
+		return
+	}
+	media := *e.media // the running job and snapshots read the old ones
+	media.Streams = append([]platform.Stream(nil), e.media.Streams...)
+	media.FetchedAt, media.Expires = fresh.FetchedAt, fresh.Expires
+	opt := e.job.Option
+	opt.Streams = append([]platform.Stream(nil), opt.Streams...)
+	for _, streams := range [][]platform.Stream{media.Streams, opt.Streams} {
+		for i := range streams {
+			s := &streams[i]
+			for _, f := range fresh.Streams {
+				if f.ID == s.ID && f.AudioTrack == s.AudioTrack && f.Identity == s.Identity && f.Size == s.Size {
+					s.URL, s.Header = f.URL, f.Header
+				}
+			}
+		}
+	}
+	e.media, e.job.Option = &media, opt
 }
 
 // checkpoint keeps a run's new resume point, for queue.json.

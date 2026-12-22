@@ -79,3 +79,47 @@ func TestRefusedRenewalIsNotRepeated(t *testing.T) {
 		t.Fatalf("%d player requests, want 1", got)
 	}
 }
+
+// Both tracks refused at once, the second waiting for the first's renewal:
+// the refusal it gets is the second's answer too.
+func TestRefusedRenewalServesBothTracks(t *testing.T) {
+	f := newFake(t)
+	e := newEngine(f)
+	lk, err := e.Lookup(context.Background(), "https://youtu.be/"+videoID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.status, f.reason = "LOGIN_REQUIRED", "Sign in to confirm you're not a bot"
+	renew := e.renewer(lk.Media, nil)
+	before := f.players.Load()
+	for _, s := range lk.Media.Streams[:2] {
+		if _, err := renew(context.Background(), s, s.URL); apperr.RefusalOf(err) != apperr.VerifyHuman {
+			t.Fatalf("error %v", err)
+		}
+	}
+	if got := f.players.Load() - before; got != 1 {
+		t.Fatalf("%d player requests, want 1", got)
+	}
+}
+
+// A renewal made on the network the device left is not handed out.
+func TestRenewalEndsWithTheNetwork(t *testing.T) {
+	f := newFake(t)
+	e := newEngine(f)
+	lk, err := e.Lookup(context.Background(), "https://youtu.be/"+videoID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renew := e.renewer(lk.Media, nil)
+	before := f.players.Load()
+	renew(context.Background(), lk.Media.Streams[0], "old")
+	renew(context.Background(), lk.Media.Streams[1], "old")
+	if got := f.players.Load() - before; got != 1 {
+		t.Fatalf("%d player requests, want 1", got)
+	}
+	e.NetworkChanged()
+	renew(context.Background(), lk.Media.Streams[1], "old")
+	if got := f.players.Load() - before; got != 2 {
+		t.Fatalf("%d player requests, want 2", got)
+	}
+}

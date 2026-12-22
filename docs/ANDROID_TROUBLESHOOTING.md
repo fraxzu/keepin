@@ -2,7 +2,8 @@
 
 ## When YouTube requests verification
 
-Open **Detail koneksi** after checking a link. HTTP 200 means the request
+After a failed check **Detail koneksi** is already open. After a successful
+one it is a button. HTTP 200 means the request
 received a response. Read the player result separately. Keepin shows the
 human verification message only when the player returns `LOGIN_REQUIRED`
 and the reason mentions the bot check. An ordinary sign-in requirement,
@@ -16,6 +17,21 @@ do not turn the response into a downloadable media file.
 [YouTube's API policies](https://developers.google.com/youtube/terms/developer-policies)
 also restrict downloading audiovisual content. For your own uploads, see
 [Save to device in YouTube Studio](https://support.google.com/youtube/answer/56100?co=GENIE.Platform%3DAndroid&hl=en).
+
+Keepin does not know why one request is refused and another is not. On
+22 December 2026 the same engine asked about the same video from a PC and a
+phone, in the same second and from the same public address. The PC got
+`OK` and the phone `LOGIN_REQUIRED`. Half an hour earlier the PC had been
+refused as well, for another video it had read ten minutes before. A local recorder showed the
+same TLS handshake, HTTP/2 settings and request bodies from both, with only
+Go's random header order differing between runs, and the phone's test ran
+without MyGo or the app. Later that day the phone read that video at the
+first try. See [the report](ANDROID_REPORT_0.2.5.md).
+yt-dlp's maintainers name the address, the pace of requests and the trust
+of the session as [possible causes](https://github.com/yt-dlp/yt-dlp/issues/10128),
+and YouTube publishes none. What Keepin controls is how often it asks: since
+0.2.5 one check serves every format of a video until its addresses expire,
+and a network Android merely reports again no longer discards it.
 
 After a refusal, stop. The queue retains any saved checkpoint. A manual
 retry validates the current source before appending data. In 0.2.4 the
@@ -35,7 +51,9 @@ available. Concurrent requests on one client share visitor initialization.
    HTTP and TLS versions, HTTP status and player result. DNS counts
    describe the answers seen during resolution. They cannot identify the
    server, public IP or reason for verification. Two devices on one Wi-Fi
-   network can receive different player results.
+   network can receive different player results. Android lists IPv6 answers
+   on networks without IPv6, because Go asks its resolver for all of them,
+   and Windows leaves them out. The connected family is what counts.
 4. Share only the text of the diagnostic panel. Crop out the input,
    download list and system notifications from screenshots.
 

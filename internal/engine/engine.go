@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -106,6 +107,9 @@ type Engine struct {
 	Tools  Tools
 	Runner tool.Runner
 
+	// networks counts the changes NetworkChanged was told of.
+	networks atomic.Int64
+
 	convertOnce sync.Once
 	converting  chan struct{}
 }
@@ -145,6 +149,7 @@ func New(st Storage) *Engine {
 // the device left. Transfers under way keep theirs, and recover by
 // themselves when those are gone.
 func (e *Engine) NetworkChanged() {
+	e.networks.Add(1)
 	for _, c := range []*http.Client{e.YouTube.HTTP, e.Downloader.HTTP, e.HTTP} {
 		if c != nil {
 			c.CloseIdleConnections()
@@ -375,6 +380,9 @@ type Job struct {
 	Resume *Checkpoint
 	// Saved receives each new resume point as it becomes true on disk.
 	Saved func(Checkpoint)
+	// Renewed receives the media as looked up again after its URLs were
+	// refused, for the job's next run to start from.
+	Renewed func(*platform.Media)
 }
 
 // Checkpoint is where a job stands, enough to go on after Keepin stopped
@@ -789,7 +797,7 @@ func (e *Engine) download(ctx context.Context, job Job, work string, resume *Che
 	streams = append([]platform.Stream(nil), streams...)
 	validators := make([]transfer.Validators, len(streams))
 	refreshes := 0
-	renew := e.renewer(job.Media)
+	renew := e.renewer(job.Media, job.Renewed)
 	for i, s := range streams {
 		if s.Fetcher == ytdlp.Route {
 			continue // yt-dlp transfers it and checks it itself
@@ -979,13 +987,15 @@ const renewed = 5 * time.Minute
 // renewer returns the function that gives a stream a new URL in place of
 // the refused one, by looking the media up once more (PRD 8.2). A video's
 // two tracks lose their URLs together, when these expire or the device
-// changes networks: one lookup then serves both. A failed one is returned
-// to the track that asked, which stops the job.
-func (e *Engine) renewer(m *platform.Media) func(ctx context.Context, s platform.Stream, refused string) (transfer.Source, error) {
+// changes networks: one lookup then serves both. A failed one stops the
+// job, and is never asked again for the other track (PRD 6.1).
+func (e *Engine) renewer(m *platform.Media, renewedTo func(*platform.Media)) func(ctx context.Context, s platform.Stream, refused string) (transfer.Source, error) {
 	var (
-		mu    sync.Mutex
-		fresh *platform.Media
-		at    time.Time
+		mu      sync.Mutex
+		fresh   *platform.Media
+		at      time.Time
+		network int64
+		failed  error
 	)
 	return func(ctx context.Context, s platform.Stream, refused string) (transfer.Source, error) {
 		if m.Route == ytdlp.Route && e.YtDlp != nil {
@@ -997,9 +1007,13 @@ func (e *Engine) renewer(m *platform.Media) func(ctx context.Context, s platform
 		mu.Lock()
 		defer mu.Unlock()
 		if err := ctx.Err(); err != nil {
-			return transfer.Source{}, err // the other track's renewal failed
+			return transfer.Source{}, err
 		}
-		if fresh != nil && time.Now().Round(0).Sub(at) < renewed {
+		if failed != nil {
+			return transfer.Source{}, failed
+		}
+		now := e.networks.Load()
+		if fresh != nil && network == now && time.Now().Round(0).Sub(at) < renewed {
 			if src, ok := sourceOf(fresh, s); ok && src.URL != refused {
 				return src, nil
 			}
@@ -1008,13 +1022,19 @@ func (e *Engine) renewer(m *platform.Media) func(ctx context.Context, s platform
 		// A fallback asked for a better format does not matter here: the
 		// stream being saved is looked for in what was read.
 		if err != nil && got == nil {
+			failed = err
 			return transfer.Source{}, err
 		}
-		fresh, at = got, time.Now().Round(0) // a phone's sleep counts
-		if src, ok := sourceOf(fresh, s); ok {
-			return src, nil
+		fresh, at, network = got, time.Now().Round(0), now // a phone's sleep counts
+		src, ok := sourceOf(fresh, s)
+		if !ok {
+			failed = apperr.New(apperr.RestartNeeded, "the stream is no longer offered")
+			return transfer.Source{}, failed
 		}
-		return transfer.Source{}, apperr.New(apperr.RestartNeeded, "the stream is no longer offered")
+		if renewedTo != nil {
+			renewedTo(got)
+		}
+		return src, nil
 	}
 }
 

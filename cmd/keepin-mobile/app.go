@@ -62,6 +62,7 @@ type app struct {
 	looking       *ui.Signal[bool]
 	connection    *ui.Signal[phone.Connection]
 	diagnostic    *ui.Signal[string]
+	details       *ui.Signal[bool] // the diagnostic is unfolded
 	refused       *ui.Signal[string]
 	lookup        *ui.Signal[*engine.Lookup]
 	selected      *ui.Signal[int]
@@ -91,7 +92,7 @@ func newApp(root string, eng jobs.Engine, ph device) *app {
 		input: ui.NewSignal(""), status: ui.NewSignal(""),
 		field:      ui.NewSignal[*phone.LinkField](nil),
 		looking:    ui.NewSignal(false),
-		diagnostic: ui.NewSignal(""),
+		diagnostic: ui.NewSignal(""), details: ui.NewSignal(false),
 		connection: ui.NewSignal(phone.Connection{}), refused: ui.NewSignal(""),
 		lookup: ui.NewSignal[*engine.Lookup](nil), selected: ui.NewSignal(0),
 		jobs:  ui.NewSignalFunc[[]jobs.Job](nil, func(_, _ []jobs.Job) bool { return false }),
@@ -321,15 +322,23 @@ type lookupCache struct {
 	result *engine.Lookup
 }
 
-// remember keeps a result for as long as its URLs are served, so that
-// taking time over the choice, or saving the same video in a second format,
-// asks YouTube nothing more. The wall clock counts a phone's sleep.
+// maxReuse is how long a check answers for the same video. A new upload
+// gains formats, so it ends well before the URLs do.
+const maxReuse = time.Hour
+
+// remember keeps a result while its URLs are served, so that saving the
+// same video in a second format asks YouTube nothing more. The wall clock
+// counts a phone's sleep.
 func remember(id string, r *engine.Lookup) lookupCache {
-	until := time.Now().Round(0).Add(2 * time.Minute)
+	now := time.Now().Round(0)
+	until := now.Add(2 * time.Minute)
 	if r.Media != nil {
 		if e := r.Media.Expires.Round(0).Add(-10 * time.Minute); e.After(until) {
 			until = e
 		}
+	}
+	if last := now.Add(maxReuse); until.After(last) {
+		until = last
 	}
 	return lookupCache{id, until, r}
 }
@@ -432,6 +441,7 @@ func (a *app) check() {
 			}
 			a.stopLookup()
 			a.diagnostic.Set(detail)
+			a.details.Set(err != nil)
 			a.status.Set(message(err))
 			if apperr.RefusalOf(err) == apperr.VerifyHuman {
 				a.verificationID = l.ID
@@ -550,6 +560,9 @@ func progressText(j jobs.Job) string {
 	}
 	if j.Speed > 0 {
 		s += " · " + i18n.Speed(i18n.ID, j.Speed)
+	}
+	if j.ETA > 0 {
+		s += " · " + i18n.F(i18n.ID, "state.remaining", i18n.Clock(j.ETA))
 	}
 	return s
 }

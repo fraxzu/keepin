@@ -168,6 +168,14 @@ instruction Go reads the processor's features with, and does not always
 pass on the variables that name the app's folders. ARM phones have neither
 problem. Use the `android/amd64` build on the emulator.
 
+To test the queue on a device without asking YouTube, build a copy of the
+tree outside the repository with another `identifier` in `mygo.json` and, in
+`cmd/keepin-mobile/main.go`, `YouTube.BaseURL` and `MediaHostAllowed` set to a
+server on this computer. `adb reverse tcp:18080 tcp:18080` lets the device
+reach it, and the app you use every day keeps its data. `uiautomator dump`
+fails while progress is moving, so read progress from
+`dumpsys notification --noredact` or a screenshot.
+
 ## Package layout
 
 The shared core is pure Go and builds for Windows and Android alike. OS

@@ -91,7 +91,8 @@ class KeepinPlugin : MyGoPlugin {
     }
 
     // One observer for the process, like the listener in Go. Keep the network
-    // identity here so a switch between two Wi-Fi networks also drops the cache.
+    // identity here: Go gets a number that changes with it, also between two
+    // Wi-Fi networks.
     private fun watchConnection() {
         val cm = PluginHost.context.getSystemService(ConnectivityManager::class.java)
         val observer = object : ConnectivityManager.NetworkCallback() {

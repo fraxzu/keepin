@@ -466,7 +466,7 @@ func TestResultServesSeveralDownloads(t *testing.T) {
 	a, tt := start(t, t.TempDir(), e, &fakePhone{})
 	a.share(watch)
 	until(t, tt, "choices", func() bool { return tt.HasText("Pilih format") })
-	if left := time.Until(a.recent.until); left < 5*time.Hour || left > 6*time.Hour {
+	if left := time.Until(a.recent.until); left < 50*time.Minute || left > maxReuse {
 		t.Fatalf("kept for %v", left)
 	}
 	click(t, tt, "Unduh video")
@@ -495,6 +495,8 @@ func TestDownloadGoesOnWhenConnected(t *testing.T) {
 		},
 	}
 	a, tt := start(t, t.TempDir(), e, &fakePhone{})
+	var later atomic.Int64
+	a.queue.Now = func() time.Time { return time.Now().Add(time.Duration(later.Load())) }
 	a.connectionChanged(phone.Connection{Network: 1, Transport: "wifi", Validated: true})
 	a.share(watch)
 	until(t, tt, "choices", func() bool { return tt.HasText("Pilih format") })
@@ -502,7 +504,13 @@ func TestDownloadGoesOnWhenConnected(t *testing.T) {
 	until(t, tt, "wait", func() bool { return tt.HasText("Koneksi terputus") })
 	a.connectionChanged(phone.Connection{Transport: "offline"})
 	a.connectionChanged(phone.Connection{Network: 2, Transport: "wifi"})
-	if runs.Load() != 1 {
+	a.connectionChanged(phone.Connection{Network: 2, Transport: "wifi", Validated: true})
+	if tt.Frame(); !tt.HasText("Koneksi terputus") || runs.Load() != 1 {
+		t.Fatal("a connection that comes and goes tries at once")
+	}
+	later.Store(int64(20 * time.Second))
+	a.connectionChanged(phone.Connection{Network: 2, Transport: "wifi"})
+	if tt.Frame(); runs.Load() != 1 {
 		t.Fatal("tried before the network had internet")
 	}
 	a.connectionChanged(phone.Connection{Network: 2, Transport: "wifi", Validated: true})
@@ -584,6 +592,34 @@ func TestCheckShowsOnlyCurrentDiagnostics(t *testing.T) {
 	}
 }
 
+// After a check that worked, the formats come first: the connection's report
+// stays folded until asked for.
+func TestDiagnosticsFoldAfterSuccess(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/visitor_id") {
+			io.WriteString(w, `{"responseContext":{"visitorData":"synthetic"}}`)
+			return
+		}
+		io.WriteString(w, `{"playabilityStatus":{"status":"OK"}}`)
+	}))
+	defer server.Close()
+	eng := newEngine()
+	eng.YouTube.BaseURL = server.URL
+	a, tt := start(t, t.TempDir(), &fakeEngine{look: func(ctx context.Context) (*engine.Lookup, error) {
+		_, _ = eng.Lookup(ctx, watch) // observed by the check's diagnostics
+		return video(), nil
+	}}, &fakePhone{})
+	a.share(watch)
+	until(t, tt, "choices", func() bool { return tt.HasText("Pilih format") })
+	if tt.HasText("Sesi pengunjung") {
+		t.Fatalf("report in the way: %q", tt.Texts())
+	}
+	click(t, tt, "Detail koneksi")
+	if !tt.HasText("Sesi pengunjung") {
+		t.Fatalf("report not shown: %q", tt.Texts())
+	}
+}
+
 func TestRefusedJobOpenKeepsCheckpoint(t *testing.T) {
 	root := t.TempDir()
 	media, path := storage(root)
@@ -643,11 +679,11 @@ func TestRefusalMessages(t *testing.T) {
 }
 
 func TestTexts(t *testing.T) {
-	down := jobs.Job{State: jobs.Downloading, Title: "A", Done: 1, Total: 4}
-	if !strings.Contains(jobText(down), "25%") {
+	down := jobs.Job{State: jobs.Downloading, Title: "A", Done: 1, Total: 4, ETA: 75 * time.Second}
+	if s := jobText(down); !strings.Contains(s, "25%") || !strings.Contains(s, "sisa 01:15") {
 		t.Fatal("incorrect progress")
 	}
-	if strings.Contains(jobText(jobs.Job{State: jobs.Downloading, Done: 2}), "%") {
+	if s := jobText(jobs.Job{State: jobs.Downloading, Done: 2, ETA: -1}); strings.Contains(s, "%") || strings.Contains(s, "sisa") {
 		t.Fatal("unknown length has percentage")
 	}
 	if message(context.Canceled) != "Dibatalkan." {
