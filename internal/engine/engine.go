@@ -127,6 +127,9 @@ func New(st Storage) *Engine {
 		ResponseHeaderTimeout: 30 * time.Second,
 		IdleConnTimeout:       90 * time.Second,
 		MaxIdleConnsPerHost:   4,
+		// Finds an HTTP/2 connection that died without closing, which
+		// every retry would otherwise share.
+		HTTP2: &http.HTTP2Config{SendPingTimeout: 15 * time.Second, PingTimeout: 10 * time.Second},
 	}}
 	return &Engine{
 		Storage:       st,
@@ -135,6 +138,17 @@ func New(st Storage) *Engine {
 		HTTP:          &http.Client{Timeout: 20 * time.Second},
 		ProgressEvery: 250 * time.Millisecond,
 		Margin:        32 << 20,
+	}
+}
+
+// NetworkChanged closes the unused connections, which belong to the network
+// the device left. Transfers under way keep theirs, and recover by
+// themselves when those are gone.
+func (e *Engine) NetworkChanged() {
+	for _, c := range []*http.Client{e.YouTube.HTTP, e.Downloader.HTTP, e.HTTP} {
+		if c != nil {
+			c.CloseIdleConnections()
+		}
 	}
 }
 
@@ -775,6 +789,7 @@ func (e *Engine) download(ctx context.Context, job Job, work string, resume *Che
 	streams = append([]platform.Stream(nil), streams...)
 	validators := make([]transfer.Validators, len(streams))
 	refreshes := 0
+	renew := e.renewer(job.Media)
 	for i, s := range streams {
 		if s.Fetcher == ytdlp.Route {
 			continue // yt-dlp transfers it and checks it itself
@@ -787,7 +802,7 @@ func (e *Engine) download(ctx context.Context, job Job, work string, resume *Che
 		v, err := e.Downloader.Check(ctx, src)
 		if errors.Is(err, transfer.ErrRefused) {
 			refreshes++
-			next, rerr := e.refresher(job.Media, s)(ctx)
+			next, rerr := renew(ctx, s, s.URL)
 			if rerr != nil {
 				return nil, 0, refreshes, rerr
 			}
@@ -875,12 +890,14 @@ func (e *Engine) download(ctx context.Context, job Job, work string, resume *Che
 						}
 					})
 				}}
-			refresh := e.refresher(job.Media, s)
+			refused := s.URL
 			counted := func(ctx context.Context) (transfer.Source, error) {
 				mu.Lock()
 				refreshes++
 				mu.Unlock()
-				return refresh(ctx)
+				next, err := renew(ctx, s, refused)
+				refused = next.URL
+				return next, err
 			}
 			n, err := e.Downloader.Fetch(ctx, src, f, start, func(k int64) {
 				mu.Lock()
@@ -956,29 +973,59 @@ func firstError(errs []error) error {
 	return canceled
 }
 
-// refresher looks the media up once more for a new URL of the same stream
-// when the old one expired (PRD 8.2).
-func (e *Engine) refresher(m *platform.Media, s platform.Stream) transfer.Refresh {
-	if m.Route == ytdlp.Route {
-		return e.ytdlpRefresher(m, s)
-	}
-	if m.Platform != string(link.YouTube) {
-		return nil
-	}
-	return func(ctx context.Context) (transfer.Source, error) {
-		fresh, err := e.YouTube.Fetch(ctx, m.ID)
-		if err != nil && fresh == nil {
-			return transfer.Source{}, err
+// renewed is how long a renewal's other URLs are taken for new.
+const renewed = 5 * time.Minute
+
+// renewer returns the function that gives a stream a new URL in place of
+// the refused one, by looking the media up once more (PRD 8.2). A video's
+// two tracks lose their URLs together, when these expire or the device
+// changes networks: one lookup then serves both. A failed one is returned
+// to the track that asked, which stops the job.
+func (e *Engine) renewer(m *platform.Media) func(ctx context.Context, s platform.Stream, refused string) (transfer.Source, error) {
+	var (
+		mu    sync.Mutex
+		fresh *platform.Media
+		at    time.Time
+	)
+	return func(ctx context.Context, s platform.Stream, refused string) (transfer.Source, error) {
+		if m.Route == ytdlp.Route && e.YtDlp != nil {
+			return e.ytdlpRefresher(m, s)(ctx)
 		}
+		if m.Route == ytdlp.Route || m.Platform != string(link.YouTube) {
+			return transfer.Source{}, apperr.New(apperr.SourceRefused, "the media server refused the URL, and nothing here renews it")
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if err := ctx.Err(); err != nil {
+			return transfer.Source{}, err // the other track's renewal failed
+		}
+		if fresh != nil && time.Now().Round(0).Sub(at) < renewed {
+			if src, ok := sourceOf(fresh, s); ok && src.URL != refused {
+				return src, nil
+			}
+		}
+		got, err := e.YouTube.Fetch(ctx, m.ID)
 		// A fallback asked for a better format does not matter here: the
 		// stream being saved is looked for in what was read.
-		for _, f := range fresh.Streams {
-			if f.ID == s.ID && f.AudioTrack == s.AudioTrack {
-				return transfer.Source{URL: f.URL, Header: f.Header, Size: f.Size, Identity: f.Identity}, nil
-			}
+		if err != nil && got == nil {
+			return transfer.Source{}, err
+		}
+		fresh, at = got, time.Now().Round(0) // a phone's sleep counts
+		if src, ok := sourceOf(fresh, s); ok {
+			return src, nil
 		}
 		return transfer.Source{}, apperr.New(apperr.RestartNeeded, "the stream is no longer offered")
 	}
+}
+
+// sourceOf finds the same stream as s in m.
+func sourceOf(m *platform.Media, s platform.Stream) (transfer.Source, bool) {
+	for _, f := range m.Streams {
+		if f.ID == s.ID && f.AudioTrack == s.AudioTrack {
+			return transfer.Source{URL: f.URL, Header: f.Header, Size: f.Size, Identity: f.Identity}, true
+		}
+	}
+	return transfer.Source{}, false
 }
 
 // muxError maps a mux failure to its code.

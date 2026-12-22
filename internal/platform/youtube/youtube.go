@@ -69,15 +69,30 @@ type Client struct {
 	Sleep func(ctx context.Context, d time.Duration) error
 
 	mu             sync.Mutex
+	usedAt         time.Time // of the last request, by the wall clock
 	visitor        string
 	visitorAt      time.Time
 	pendingVisitor *visitorRequest
 }
 
-// New returns a client with sensible timeouts.
+// idleFor is how long an unused connection is kept, and pingAfter how long
+// a silent one goes unproved.
+const (
+	idleFor   = 30 * time.Second
+	pingAfter = 10 * time.Second
+	pingWait  = 5 * time.Second
+)
+
+// New returns a client with sensible timeouts. Its connections are its own.
+// One can die without a word, when a phone sleeps or a router forgets it,
+// and HTTP/2 would send every request, retries too, down that same one
+// until each times out: a ping finds it dead, and the retry opens another.
 func New() *Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.IdleConnTimeout = idleFor
+	tr.HTTP2 = &http.HTTP2Config{SendPingTimeout: pingAfter, PingTimeout: pingWait}
 	return &Client{
-		HTTP:    &http.Client{Timeout: 20 * time.Second},
+		HTTP:    &http.Client{Timeout: 20 * time.Second, Transport: tr},
 		BaseURL: DefaultBaseURL,
 		Now:     time.Now,
 		Backoff: []time.Duration{2 * time.Second, 8 * time.Second},
@@ -89,6 +104,19 @@ func (c *Client) now() time.Time {
 		return c.Now()
 	}
 	return time.Now()
+}
+
+// dropStale closes connections unused for idleFor. The transport's own timer
+// stands still while a phone sleeps, so this reads the wall clock.
+func (c *Client) dropStale(hc *http.Client) {
+	now := c.now().Round(0) // no monotonic reading: it stops during sleep
+	c.mu.Lock()
+	idle := now.Sub(c.usedAt)
+	c.usedAt = now
+	c.mu.Unlock()
+	if idle > idleFor || idle < 0 {
+		hc.CloseIdleConnections()
+	}
 }
 
 func (c *Client) mediaAllowed(u *url.URL) bool {
@@ -526,7 +554,7 @@ func (c *Client) visitorID(ctx context.Context) (string, error) {
 			return "", err
 		}
 		c.mu.Lock()
-		if c.visitor != "" && c.now().Sub(c.visitorAt) < visitorTTL {
+		if c.visitor != "" && c.now().Round(0).Sub(c.visitorAt) < visitorTTL {
 			v := c.visitor
 			c.mu.Unlock()
 			diagnostics(ctx).visitor(true)
@@ -556,7 +584,7 @@ func (c *Client) visitorID(ctx context.Context) (string, error) {
 		active.id, active.err = c.newVisitor(ctx)
 		c.mu.Lock()
 		if active.err == nil {
-			c.visitor, c.visitorAt = active.id, c.now()
+			c.visitor, c.visitorAt = active.id, c.now().Round(0) // sleep counts
 		}
 		c.pendingVisitor = nil
 		close(active.done)
@@ -632,6 +660,7 @@ func (c *Client) call(ctx context.Context, endpoint string, body map[string]any,
 	if hc == nil {
 		hc = http.DefaultClient
 	}
+	c.dropStale(hc)
 	var res *http.Response
 	for attempt := 0; ; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(data))
