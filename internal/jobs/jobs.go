@@ -90,6 +90,9 @@ type Job struct {
 	State     State
 	// Done and Total are bytes; Total is 0 while unknown.
 	Done, Total int64
+	// Converted is the share done of an MP3 conversion while Converting,
+	// from 0 to 1.
+	Converted float64
 	// Speed is bytes per second while downloading, 0 when not known.
 	Speed float64
 	// ETA is the time left, -1 when not known.
@@ -1106,6 +1109,10 @@ func (m *Manager) progress(e *entry, gen int, p engine.Progress) {
 		}
 	} else {
 		e.job.Speed, e.job.ETA = 0, -1
+	}
+	e.job.Converted = 0
+	if st == Converting && p.Total > 0 {
+		e.job.Converted = min(1, float64(p.Done)/float64(p.Total))
 	}
 	m.mu.Unlock()
 	m.notify(changed)

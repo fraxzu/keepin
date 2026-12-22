@@ -44,7 +44,7 @@ type Stage string
 const (
 	StageDownloading Stage = "downloading"
 	StageMuxing      Stage = "muxing"
-	// StageConverting is FFmpeg's MP3 conversion.
+	// StageConverting is the MP3 conversion.
 	StageConverting Stage = "converting"
 	StageVerifying  Stage = "verifying"
 	StageFinalizing Stage = "finalizing"
@@ -107,6 +107,8 @@ type Engine struct {
 	// them. Nil Tools: MP3 needs FFmpeg.
 	Tools  Tools
 	Runner tool.Runner
+	// MP3, when set, converts to MP3 without a component (Android).
+	MP3 ConvertMP3
 
 	// networks counts the changes NetworkChanged was told of.
 	networks atomic.Int64
@@ -114,6 +116,10 @@ type Engine struct {
 	convertOnce sync.Once
 	converting  chan struct{}
 }
+
+// ConvertMP3 writes the sound of the file at in as an MP3 to out. progress
+// hears how much of it, in microseconds, is done.
+type ConvertMP3 func(ctx context.Context, in, out string, progress func(us int64)) error
 
 // Reader reads the media of one platform's links.
 type Reader interface {
@@ -475,7 +481,7 @@ func (e *Engine) Run(ctx context.Context, job Job, progress func(Progress)) (res
 	// A component the option needs is leased before any media moves, so
 	// nothing is downloaded for a conversion that cannot run.
 	var lease *components.Lease
-	if opt.Tool != "" {
+	if opt.Tool != "" && !(opt.Container == planner.MP3 && e.MP3 != nil) {
 		if e.Tools == nil || e.Runner == nil {
 			return nil, apperr.NeedTool(opt.Tool, "%s needs %s", opt.Container, opt.Tool)
 		}

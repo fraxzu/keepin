@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"keepin.my.id/desktop/internal/apperr"
@@ -24,9 +25,10 @@ import (
 	"keepin.my.id/desktop/internal/transfer"
 )
 
-// toMP3 converts the downloaded audio to MP3 with FFmpeg (PRD 6.2, 7.1).
-// FFmpeg only ever reads audio: an MP4 source's sound is first taken out
-// natively into an M4A, and a WebM source holds Opus only. One conversion
+// toMP3 converts the downloaded audio to MP3 with FFmpeg, or with the host's
+// own converter where it has one (PRD 6.2, 7.1). Either only ever reads
+// audio: an MP4 source's sound is first taken out natively into an M4A, and
+// a WebM source holds Opus only. One conversion
 // runs at a time (PRD 8.1). The result must be a whole MP3 as long as its
 // source.
 func (e *Engine) toMP3(ctx context.Context, ffmpeg *components.Lease, opt planner.Option, src, work string, rep *reporter) (string, *mp3check.Report, error) {
@@ -45,7 +47,7 @@ func (e *Engine) toMP3(ctx context.Context, ffmpeg *components.Lease, opt planne
 			return "", nil, apperr.Wrap(apperr.MediaInvalid, err, "the separated audio")
 		}
 		if chk.Video() != nil {
-			return "", nil, apperr.New(apperr.Internal, "the audio for FFmpeg holds video")
+			return "", nil, apperr.New(apperr.Internal, "the audio to convert holds video")
 		}
 		ref = chk.Audio().Duration
 	case "webm":
@@ -67,27 +69,18 @@ func (e *Engine) toMP3(ctx context.Context, ffmpeg *components.Lease, opt planne
 	defer func() { <-e.converting }()
 
 	out := filepath.Join(work, "out.mp3")
-	os.Remove(out) // FFmpeg runs with -n: an earlier run's output goes first
+	os.Remove(out) // an earlier run's output goes first
 	total := ref.Microseconds()
 	rep.stage(StageConverting, 0, total)
-	progress := &ffProgress{fn: func(us int64) { rep.update(StageConverting, min(us, total), total) }}
-	stderr := &tool.Limited{Max: 16 << 10}
-	err := e.Runner.Run(ctx, tool.Command{
-		Path: ffmpeg.Exe,
-		Args: []string{"-hide_banner", "-nostdin", "-nostats", "-loglevel", "error", "-n",
-			"-i", in, "-map", "0:a:0", "-vn", "-sn", "-dn", "-map_metadata", "-1",
-			"-c:a", "libmp3lame", "-q:a", "2", "-f", "mp3", "-progress", "pipe:1", out},
-		Dir: work, Stdout: progress, Stderr: stderr,
-	})
+	progress := func(us int64) { rep.update(StageConverting, min(us, total), total) }
+	var err error
+	if e.MP3 != nil {
+		err = hostMP3(ctx, e.MP3, in, out, progress)
+	} else {
+		err = e.ffmpegMP3(ctx, ffmpeg, in, out, work, progress)
+	}
 	if err != nil {
-		if ctx.Err() != nil {
-			return "", nil, ctx.Err()
-		}
-		var exit *tool.ExitError
-		if errors.As(err, &exit) {
-			return "", nil, apperr.New(apperr.MediaInvalid, "FFmpeg could not convert the audio (exit %d)", exit.Code)
-		}
-		return "", nil, apperr.Wrap(apperr.Internal, err, "running FFmpeg")
+		return "", nil, err
 	}
 	rep.flush(StageConverting, total, total)
 	rep.stage(StageVerifying, 0, 0)
@@ -96,6 +89,42 @@ func (e *Engine) toMP3(ctx context.Context, ffmpeg *components.Lease, opt planne
 		return "", nil, apperr.Wrap(apperr.MediaInvalid, err, "result check")
 	}
 	return out, chk, nil
+}
+
+// hostMP3 converts with the host's own converter.
+func hostMP3(ctx context.Context, convert ConvertMP3, in, out string, progress func(us int64)) error {
+	err := convert(ctx, in, out, progress)
+	switch {
+	case err == nil:
+		return nil
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case errors.Is(err, syscall.ENOSPC):
+		return apperr.Wrap(apperr.DiskFull, err, "writing the MP3")
+	}
+	return apperr.Wrap(apperr.MediaInvalid, err, "converting to MP3")
+}
+
+func (e *Engine) ffmpegMP3(ctx context.Context, ffmpeg *components.Lease, in, out, work string, progress func(us int64)) error {
+	stderr := &tool.Limited{Max: 16 << 10}
+	err := e.Runner.Run(ctx, tool.Command{
+		Path: ffmpeg.Exe,
+		Args: []string{"-hide_banner", "-nostdin", "-nostats", "-loglevel", "error", "-n",
+			"-i", in, "-map", "0:a:0", "-vn", "-sn", "-dn", "-map_metadata", "-1",
+			"-c:a", "libmp3lame", "-q:a", "2", "-f", "mp3", "-progress", "pipe:1", out},
+		Dir: work, Stdout: &ffProgress{fn: progress}, Stderr: stderr,
+	})
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	var exit *tool.ExitError
+	if errors.As(err, &exit) {
+		return apperr.New(apperr.MediaInvalid, "FFmpeg could not convert the audio (exit %d)", exit.Code)
+	}
+	return apperr.Wrap(apperr.Internal, err, "running FFmpeg")
 }
 
 // ffProgress reads FFmpeg's -progress lines ("out_time_us=1234").
