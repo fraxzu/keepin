@@ -68,15 +68,31 @@ type Client struct {
 	// Sleep waits, or returns early with ctx's error; tests replace it.
 	Sleep func(ctx context.Context, d time.Duration) error
 
-	mu        sync.Mutex
-	visitor   string
-	visitorAt time.Time
+	mu             sync.Mutex
+	usedAt         time.Time // of the last request, by the wall clock
+	visitor        string
+	visitorAt      time.Time
+	pendingVisitor *visitorRequest
 }
 
-// New returns a client with sensible timeouts.
+// idleFor is how long an unused connection is kept, and pingAfter how long
+// a silent one goes unproved.
+const (
+	idleFor   = 30 * time.Second
+	pingAfter = 10 * time.Second
+	pingWait  = 5 * time.Second
+)
+
+// New returns a client with sensible timeouts. Its connections are its own.
+// One can die without a word, when a phone sleeps or a router forgets it,
+// and HTTP/2 would send every request, retries too, down that same one
+// until each times out: a ping finds it dead, and the retry opens another.
 func New() *Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.IdleConnTimeout = idleFor
+	tr.HTTP2 = &http.HTTP2Config{SendPingTimeout: pingAfter, PingTimeout: pingWait}
 	return &Client{
-		HTTP:    &http.Client{Timeout: 20 * time.Second},
+		HTTP:    &http.Client{Timeout: 20 * time.Second, Transport: tr},
 		BaseURL: DefaultBaseURL,
 		Now:     time.Now,
 		Backoff: []time.Duration{2 * time.Second, 8 * time.Second},
@@ -88,6 +104,19 @@ func (c *Client) now() time.Time {
 		return c.Now()
 	}
 	return time.Now()
+}
+
+// dropStale closes connections unused for idleFor. The transport's own timer
+// stands still while a phone sleeps, so this reads the wall clock.
+func (c *Client) dropStale(hc *http.Client) {
+	now := c.now().Round(0) // no monotonic reading: it stops during sleep
+	c.mu.Lock()
+	idle := now.Sub(c.usedAt)
+	c.usedAt = now
+	c.mu.Unlock()
+	if idle > idleFor || idle < 0 {
+		hc.CloseIdleConnections()
+	}
 }
 
 func (c *Client) mediaAllowed(u *url.URL) bool {
@@ -115,13 +144,13 @@ func (c *Client) Fetch(ctx context.Context, videoID string) (*platform.Media, er
 	if err != nil {
 		return nil, err
 	}
+	diagnostics(ctx).player(ans.PlayabilityStatus.Status)
 	// A refusal, a sign-in or a verification (such as YouTube's bot check)
 	// stops here: the request is not repeated, and no other route is tried
 	// around it (PRD 6.1).
 	if err := playability(ans); err != nil {
 		return nil, err
 	}
-	c.keepVisitor(visitor)
 	if ans.VideoDetails.VideoID != videoID {
 		return nil, apperr.New(apperr.Internal, "player API answered for another video").WithFallback()
 	}
@@ -148,7 +177,7 @@ func playability(ans *playerAnswer) error {
 		return nil
 	case "LOGIN_REQUIRED":
 		if botCheck(reason) {
-			return &apperr.Error{Code: apperr.SourceRefused, Detail: "YouTube asks to verify that this is not a bot"}
+			return &apperr.Error{Code: apperr.SourceRefused, Refusal: apperr.VerifyHuman, Detail: "YouTube asks to verify that this is not a bot"}
 		}
 		return &apperr.Error{Code: apperr.Restricted, Detail: "YouTube requires sign-in: " + reason}
 	case "AGE_CHECK_REQUIRED", "AGE_VERIFICATION_REQUIRED", "CONTENT_CHECK_REQUIRED":
@@ -511,16 +540,60 @@ func firstPositive(a, b number) number {
 	return b
 }
 
+type visitorRequest struct {
+	done chan struct{}
+	id   string
+	err  error
+}
+
 // visitorID returns the client's visitor ID, asking YouTube for one when
 // it has none or an old one. The ID lives in memory only.
 func (c *Client) visitorID(ctx context.Context) (string, error) {
-	c.mu.Lock()
-	if c.visitor != "" && c.now().Sub(c.visitorAt) < visitorTTL {
-		v := c.visitor
+	for {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		c.mu.Lock()
+		if c.visitor != "" && c.now().Round(0).Sub(c.visitorAt) < visitorTTL {
+			v := c.visitor
+			c.mu.Unlock()
+			diagnostics(ctx).visitor(true)
+			return v, nil
+		}
+		// The queue and a link check (or both tracks renewing) can start
+		// together. Only one caller should establish the visitor session.
+		if active := c.pendingVisitor; active != nil {
+			c.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-active.done:
+				// A cancelled owner must not cancel another user's lookup.
+				if active.err == context.Canceled || active.err == context.DeadlineExceeded {
+					continue
+				}
+				if active.err == nil {
+					diagnostics(ctx).visitor(true)
+				}
+				return active.id, active.err
+			}
+		}
+		active := &visitorRequest{done: make(chan struct{})}
+		c.pendingVisitor = active
 		c.mu.Unlock()
-		return v, nil
+		active.id, active.err = c.newVisitor(ctx)
+		c.mu.Lock()
+		if active.err == nil {
+			c.visitor, c.visitorAt = active.id, c.now().Round(0) // sleep counts
+		}
+		c.pendingVisitor = nil
+		close(active.done)
+		c.mu.Unlock()
+		return active.id, active.err
 	}
-	c.mu.Unlock()
+}
+
+func (c *Client) newVisitor(ctx context.Context) (string, error) {
 	var ans struct {
 		ResponseContext struct {
 			VisitorData string `json:"visitorData"`
@@ -532,19 +605,8 @@ func (c *Client) visitorID(ctx context.Context) (string, error) {
 	if ans.ResponseContext.VisitorData == "" {
 		return "", apperr.New(apperr.Internal, "player API gave no visitor ID").WithFallback()
 	}
-	c.keepVisitor(ans.ResponseContext.VisitorData)
+	diagnostics(ctx).visitor(false)
 	return ans.ResponseContext.VisitorData, nil
-}
-
-func (c *Client) keepVisitor(id string) {
-	if id == "" {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.visitor != id {
-		c.visitor, c.visitorAt = id, c.now()
-	}
 }
 
 func (c *Client) player(ctx context.Context, videoID, visitor string) (*playerAnswer, error) {
@@ -598,6 +660,7 @@ func (c *Client) call(ctx context.Context, endpoint string, body map[string]any,
 	if hc == nil {
 		hc = http.DefaultClient
 	}
+	c.dropStale(hc)
 	var res *http.Response
 	for attempt := 0; ; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(data))
@@ -612,7 +675,10 @@ func (c *Client) call(ctx context.Context, endpoint string, body map[string]any,
 		if visitor != "" {
 			req.Header.Set("X-Goog-Visitor-Id", visitor)
 		}
+		d := diagnostics(ctx)
+		req, step := d.observe(req, endpoint)
 		res, err = hc.Do(req)
+		d.received(step, res)
 		if err == nil {
 			break
 		}
@@ -628,7 +694,11 @@ func (c *Client) call(ctx context.Context, endpoint string, body map[string]any,
 	case res.StatusCode == http.StatusTooManyRequests:
 		return &apperr.Error{Code: apperr.RateLimited, Detail: "player API answered 429", RetryAfter: retryAfter(res.Header)}
 	case res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden:
-		return &apperr.Error{Code: apperr.SourceRefused, Detail: fmt.Sprintf("player API answered HTTP %d", res.StatusCode)}
+		why := apperr.Forbidden
+		if res.StatusCode == http.StatusUnauthorized {
+			why = apperr.Unauthorized
+		}
+		return &apperr.Error{Code: apperr.SourceRefused, Refusal: why, Detail: fmt.Sprintf("player API answered HTTP %d", res.StatusCode)}
 	case res.StatusCode >= 500:
 		return &apperr.Error{Code: apperr.Offline, Detail: fmt.Sprintf("player API answered HTTP %d", res.StatusCode), RetryAfter: retryAfter(res.Header)}
 	case res.StatusCode != http.StatusOK:

@@ -314,7 +314,8 @@ func TestRangeEndWaitIsBounded(t *testing.T) {
 	f := tempFile(t)
 	start := time.Now()
 	n, err := d.Fetch(context.Background(), Source{URL: srv.URL, Size: 8}, f, 0, nil, nil)
-	if apperr.CodeOf(err) != apperr.Offline || n != 0 || time.Since(start) > 5*time.Second {
+	// The given-up wait must not read as a canceled download, whose data goes.
+	if apperr.CodeOf(err) != apperr.Offline || errors.Is(err, context.Canceled) || n != 0 || time.Since(start) > 5*time.Second {
 		t.Fatalf("held answer: n=%d err=%v after %v", n, err, time.Since(start))
 	}
 	d.EndWait = time.Minute

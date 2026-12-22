@@ -12,6 +12,16 @@ import (
 // Code is a stable, machine-readable error code.
 type Code string
 
+// Refusal identifies the kind of access denial without recording server
+// responses. The numbers are part of queue.json. Zero is unspecified.
+type Refusal uint8
+
+const (
+	VerifyHuman  Refusal = 1
+	Unauthorized Refusal = 2
+	Forbidden    Refusal = 3
+)
+
 const (
 	InvalidLink Code = "invalid_link"
 	Unsupported Code = "unsupported"
@@ -19,10 +29,14 @@ const (
 	// SourceRefused: the platform's server explicitly refused to serve
 	// the media or the request to this client (such as a 403 on its media
 	// or a bot verification). Keepin stops and tries no other route.
-	SourceRefused    Code = "source_refused"
-	Unavailable      Code = "unavailable"
-	RateLimited      Code = "rate_limited"
-	NoFormat         Code = "no_format"
+	SourceRefused Code = "source_refused"
+	Unavailable   Code = "unavailable"
+	RateLimited   Code = "rate_limited"
+	NoFormat      Code = "no_format"
+	// NoVideo: the post holds pictures only, such as a slideshow.
+	NoVideo Code = "no_video"
+	// ServiceDown: the server that finds the media does not work now.
+	ServiceDown      Code = "service_down"
 	ToolRequired     Code = "tool_required"
 	ToolIntegrity    Code = "tool_integrity"
 	Offline          Code = "offline"
@@ -47,6 +61,8 @@ var messages = map[Code][2]string{
 	Unavailable:      {"Video tidak tersedia atau sudah dihapus.", "The video is unavailable or was removed."},
 	RateLimited:      {"Platform meminta kita menunggu.", "The platform asks us to wait."},
 	NoFormat:         {"Kualitas yang dipilih tidak tersedia.", "The selected quality is not available."},
+	NoVideo:          {"Postingan ini tidak berisi video.", "This post holds no video."},
+	ServiceDown:      {"Layanan sedang gangguan. Coba lagi nanti.", "The service is down. Try again later."},
 	ToolRequired:     {"Unduhan ini memerlukan komponen tambahan.", "This download needs an additional component."},
 	ToolIntegrity:    {"Berkas komponen gagal diverifikasi dan tidak dipasang.", "The component failed verification and was not installed."},
 	Offline:          {"Koneksi terputus.", "The connection was lost."},
@@ -75,8 +91,9 @@ func Message(code Code, lang string) string {
 // Error is an error with a stable code. Detail is a diagnostic description
 // that must never contain signed media URLs, tokens or cookies.
 type Error struct {
-	Code   Code
-	Detail string
+	Code    Code
+	Detail  string
+	Refusal Refusal
 	// RetryAfter is the wait the platform asked for, in seconds, when known.
 	RetryAfter int
 	// Fallback tells that the yt-dlp fallback route (Phase 3) may handle
@@ -131,6 +148,14 @@ func CodeOf(err error) Code {
 
 // Is reports whether err carries code.
 func Is(err error, code Code) bool { return CodeOf(err) == code }
+
+func RefusalOf(err error) Refusal {
+	var e *Error
+	if errors.As(err, &e) && e.Code == SourceRefused {
+		return e.Refusal
+	}
+	return 0
+}
 
 // WithFallback marks e as a failure the yt-dlp fallback could handle.
 func (e *Error) WithFallback() *Error {

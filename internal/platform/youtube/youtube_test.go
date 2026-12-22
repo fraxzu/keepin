@@ -117,6 +117,9 @@ func TestRefusalsStopWithoutRetry(t *testing.T) {
 	for _, c := range cases {
 		cl, calls, _ := server(t, answer(c.status, c.reason, "fresh"), answer("OK", "", "fresh"))
 		_, err := cl.Fetch(context.Background(), id)
+		if c.code == apperr.SourceRefused && apperr.RefusalOf(err) != apperr.VerifyHuman {
+			t.Errorf("missing verification reason: %v", err)
+		}
 		var ae *apperr.Error
 		if !errors.As(err, &ae) || ae.Code != c.code || ae.Fallback {
 			t.Errorf("%s %q: %v (fallback %v), want %s without fallback", c.status, c.reason, err, ae != nil && ae.Fallback, c.code)
@@ -154,6 +157,10 @@ func TestPlayerHTTPRefusal(t *testing.T) {
 		c := New()
 		c.BaseURL = srv.URL
 		_, err := c.Fetch(context.Background(), id)
+		expected := map[int]apperr.Refusal{401: apperr.Unauthorized, 403: apperr.Forbidden}
+		if got := apperr.RefusalOf(err); got != expected[status] {
+			t.Errorf("HTTP %d: refusal %d, want %d", status, got, expected[status])
+		}
 		var ae *apperr.Error
 		if !errors.As(err, &ae) || ae.Code != want.code || ae.Fallback != want.fallback {
 			t.Errorf("HTTP %d: %v, want %s fallback=%v", status, err, want.code, want.fallback)

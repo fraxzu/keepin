@@ -17,7 +17,6 @@ import (
 	"strings"
 	"time"
 
-	"keepin.my.id/desktop/internal/selfupdate"
 	"keepin.my.id/desktop/internal/update"
 )
 
@@ -106,7 +105,7 @@ func sign(o signOptions) ([]byte, *update.Manifest, error) {
 	}
 	answered, err := o.Probe(o.App)
 	if err != nil {
-		return nil, nil, fmt.Errorf("sign: %s does not answer %s: %v", o.App, selfupdate.ProbeArg, err)
+		return nil, nil, fmt.Errorf("sign: %s does not tell its version: %v", o.App, err)
 	}
 	if answered != o.Version {
 		return nil, nil, fmt.Errorf("sign: %s is version %q, not %q", o.App, answered, o.Version)

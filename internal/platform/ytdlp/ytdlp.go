@@ -14,6 +14,7 @@ package ytdlp
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -79,6 +80,12 @@ func (c *Client) Fetch(ctx context.Context, l link.Link) (*platform.Media, error
 		return nil, err
 	}
 	defer yt.Release()
+	if l.Platform == link.Instagram && l.ID == "" {
+		// yt-dlp does not know Instagram's share links.
+		if l, err = c.shared(ctx, l); err != nil {
+			return nil, err
+		}
+	}
 	var deno *components.Lease
 	if l.Platform == link.YouTube {
 		// Deno is used when installed, never asked for ahead of need.
@@ -99,6 +106,45 @@ func (c *Client) Fetch(ctx context.Context, l link.Link) (*platform.Media, error
 		return nil, apperr.NeedTool(string(components.Deno), "the YouTube fallback needs a JavaScript runtime")
 	}
 	return m, nil
+}
+
+// shared follows a share link of Instagram to its post, never off Instagram.
+func (c *Client) shared(ctx context.Context, l link.Link) (link.Link, error) {
+	hc := *cmp.Or(c.HTTP, http.DefaultClient)
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	for range 5 {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, l.URL, nil)
+		if err != nil {
+			return l, apperr.Wrap(apperr.InvalidLink, err, "the share link")
+		}
+		resp, err := hc.Do(req)
+		if err != nil {
+			if ctx.Err() != nil {
+				return l, ctx.Err()
+			}
+			return l, apperr.New(apperr.Offline, "Instagram could not be reached")
+		}
+		resp.Body.Close()
+		to, err := resp.Location()
+		switch {
+		case resp.StatusCode == http.StatusTooManyRequests:
+			return l, apperr.New(apperr.RateLimited, "Instagram asks to wait")
+		case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
+			return l, apperr.New(apperr.SourceRefused, "Instagram refused the share link")
+		case err != nil:
+			return l, apperr.New(apperr.Unavailable, "the share link leads nowhere")
+		case strings.HasPrefix(to.Path, "/accounts/"):
+			return l, apperr.New(apperr.Restricted, "Instagram asks to sign in")
+		}
+		next, err := link.Parse(to.String())
+		if err != nil || next.Platform != l.Platform {
+			return l, apperr.New(apperr.Unsupported, "the share link does not lead to a post")
+		}
+		if l = next; l.ID != "" {
+			return l, nil
+		}
+	}
+	return l, apperr.New(apperr.Unavailable, "the share link goes in circles")
 }
 
 var jsNeed = regexp.MustCompile(`No supported JavaScript runtime|Signature solving failed|n challenge solving failed`)
@@ -276,6 +322,52 @@ func (c *Client) parse(ctx context.Context, raw []byte, l link.Link) (*platform.
 	if err := dec.Decode(&in); err != nil {
 		return nil, apperr.Wrap(apperr.Internal, err, "reading yt-dlp's answer")
 	}
+	return c.build(ctx, in, l, Route)
+}
+
+// Post is one video read from a platform's public page by Keepin itself,
+// where yt-dlp does not run (Android).
+type Post struct {
+	ID, Title, Author string
+	// PageURL is where the page's redirects ended.
+	PageURL    string
+	Duration   time.Duration
+	Thumbnails []platform.Thumbnail
+	Files      []File
+}
+
+// File is one MP4 of a post. An empty codec was not stated: the file is read
+// for it. "none" tells that there is no such track.
+type File struct {
+	ID, URL, VideoCodec, AudioCodec string
+	Width, Height                   int
+	Bitrate                         int64
+}
+
+// FromPost holds a post read by Keepin to the rules of one read by yt-dlp:
+// the files are probed, and those Keepin cannot save are left out. route is
+// the media's Route.
+func FromPost(ctx context.Context, hc *http.Client, l link.Link, p Post, route string) (*platform.Media, error) {
+	in := info{ID: p.ID, Title: p.Title, Uploader: p.Author, Duration: p.Duration.Seconds(), WebpageURL: p.PageURL}
+	for _, t := range p.Thumbnails {
+		in.Thumbnails = append(in.Thumbnails, thumb{t.URL, t.Width, t.Height})
+	}
+	stated := func(s string) *string {
+		if s == "" {
+			return nil
+		}
+		return &s
+	}
+	for _, f := range p.Files {
+		in.Formats = append(in.Formats, format{ID: f.ID, URL: f.URL, Protocol: "https", Ext: "mp4",
+			VCodec: stated(f.VideoCodec), ACodec: stated(f.AudioCodec),
+			Width: f.Width, Height: f.Height, TBR: float64(f.Bitrate) / 1000})
+	}
+	return (&Client{HTTP: hc}).build(ctx, in, l, route)
+}
+
+// build turns a post into media Keepin can offer.
+func (c *Client) build(ctx context.Context, in info, l link.Link, route string) (*platform.Media, error) {
 	if in.Type == "playlist" || in.Type == "multi_video" || len(in.Entries) > 0 {
 		var videos []info
 		for _, e := range in.Entries {
@@ -314,10 +406,10 @@ func (c *Client) parse(ctx context.Context, raw []byte, l link.Link) (*platform.
 		Author:    in.Uploader,
 		Duration:  seconds(in.Duration),
 		FetchedAt: time.Now(),
-		Route:     Route,
+		Route:     route,
 	}
 	if m.ID == "" {
-		return nil, apperr.New(apperr.Unavailable, "yt-dlp named no media")
+		return nil, apperr.New(apperr.Unavailable, "the platform named no media")
 	}
 	for _, t := range in.Thumbnails {
 		if strings.HasPrefix(t.URL, "https://") {
@@ -335,6 +427,9 @@ func (c *Client) parse(ctx context.Context, raw []byte, l link.Link) (*platform.
 	)
 	for _, f := range in.Formats {
 		s, reason := stream(f, l.Platform, m.Duration)
+		if route != Route {
+			s.Fetcher = "" // these files answer Keepin itself
+		}
 		// A stated length is often rounded to the second (TikTok): it is
 		// shown, but the result is held to the sources' own lengths, read
 		// from their files (a probe, or the engine after the download).
@@ -402,8 +497,8 @@ func (c *Client) parse(ctx context.Context, raw []byte, l link.Link) (*platform.
 	}
 	if traceEnabled() {
 		fmt.Fprintf(os.Stderr,
-			"keepin-trace platform=%s route=yt-dlp total=%d kept=%d max_class=%d probes={ran:%d frag:%d failed:%d skipped_kept:%d skipped_dropped:%d} reasons={protocol:%d drm:%d watermark:%d ext:%d codec:%d tiktok_audio:%d probe_dropped:%d}\n",
-			l.Platform, len(in.Formats), len(m.Streams), maxVideoClass(m),
+			"keepin-trace platform=%s route=%s total=%d kept=%d max_class=%d probes={ran:%d frag:%d failed:%d skipped_kept:%d skipped_dropped:%d} reasons={protocol:%d drm:%d watermark:%d ext:%d codec:%d tiktok_audio:%d probe_dropped:%d}\n",
+			l.Platform, cmp.Or(route, "native"), len(in.Formats), len(m.Streams), maxVideoClass(m),
 			probeStats.ran, probeStats.fragmented, probeStats.failed, probeStats.skippedKept, probeStats.skippedDropped,
 			droppedProto, droppedDRM, droppedWM, droppedExt, droppedCodec, droppedTT, droppedProbe,
 		)

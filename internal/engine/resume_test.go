@@ -91,6 +91,46 @@ func stopAfter(t *testing.T, e *Engine, job Job) Checkpoint {
 	return cp
 }
 
+func TestRefusedTransferKeepsPartialTracks(t *testing.T) {
+	f := newFake(t)
+	e := newEngine(f)
+	job := lookupJob(t, e, t.TempDir(), "aa0301")
+	cp := stopAfter(t, e, job)
+	job.Resume = &cp
+	f.refuse403.Store(2)
+	if _, err := e.Run(context.Background(), job, nil); !apperr.Is(err, apperr.SourceRefused) {
+		t.Fatalf("wanted refusal, got %v", err)
+	}
+	for _, tr := range cp.Tracks {
+		if tr.Stored == 0 {
+			continue
+		}
+		st, err := os.Stat(filepath.Join(WorkDir(job.Dir, job.Key), tr.File))
+		if err != nil || st.Size() < tr.Stored {
+			t.Fatalf("missing saved track %s: %v", tr.File, err)
+		}
+	}
+	before := f.ranged.Load()
+	result, err := e.Run(context.Background(), job, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var left int64
+	for _, tr := range cp.Tracks {
+		left += tr.Size - tr.Stored
+	}
+	if got := f.ranged.Load() - before; got > left {
+		t.Errorf("downloaded %d bytes, only %d left", got, left)
+	}
+	whole, err := e.Run(context.Background(), lookupJob(t, e, t.TempDir(), "aa0302"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fileHash(t, result.Path) != fileHash(t, whole.Path) {
+		t.Fatal("resumed output differs")
+	}
+}
+
 func TestStoppedRunGoesOnToTheSameFile(t *testing.T) {
 	f := newFake(t)
 	e := newEngine(f)

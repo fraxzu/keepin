@@ -5,6 +5,9 @@ After a release is available, the maintainer publishes a signed
 accepts pre-releases and final versions. Each channel has an independent
 serial number and expiration date.
 
+Keepin for Android reads `android-stable.json` and `android-beta.json`,
+which name an APK. Neither product takes the other's manifest.
+
 There is no live manifest in this change. The original 0.5.0-beta.1
 packages have no embedded update keys and require a manual upgrade.
 Use the [release guide](../docs/RELEASING.md) for signing and verification.

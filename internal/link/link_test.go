@@ -113,6 +113,8 @@ func TestPostShapes(t *testing.T) {
 		"https://www.tiktok.com/t/ZT8abc/":                                                {"https://www.tiktok.com/t/ZT8abc/", ""},
 		"https://www.instagram.com/reel/Chunk8-jurw/?igsh=abc":                            {"https://www.instagram.com/reel/Chunk8-jurw/", "Chunk8-jurw"},
 		"https://instagram.com/p/BQ0eAlwhDrw":                                             {"https://instagram.com/p/BQ0eAlwhDrw", "BQ0eAlwhDrw"},
+		"https://www.instagram.com/share/AbC12_-x?igsh=abc":                               {"https://www.instagram.com/share/AbC12_-x", ""},
+		"https://www.instagram.com/share/reel/AbC12/":                                     {"https://www.instagram.com/share/reel/AbC12/", ""},
 		"https://www.instagram.com/someone/reel/CDUMkliABpa/":                             {"https://www.instagram.com/someone/reel/CDUMkliABpa/", "CDUMkliABpa"},
 		"https://www.facebook.com/cnn/videos/10155529876156509/":                          {"https://www.facebook.com/cnn/videos/10155529876156509/", "10155529876156509"},
 		"https://www.facebook.com/watch/?v=647537299265662&ref=sharing":                   {"https://www.facebook.com/watch/?v=647537299265662", "647537299265662"},

@@ -223,9 +223,12 @@ stay on your computer. They record error codes, platforms, stages and
 versions, never links, titles or paths. You can view and export them in
 Settings before you share anything.
 
+The Android preview converts MP3 on the phone. It finds TikTok videos through tikwm.com, so that service
+receives the TikTok links you look up there. The Windows app does not use it.
+
 ## Build from source
 
-You need Windows 10 or 11 x64 and [Go 1.27.4](https://go.dev/dl/) or later.
+You need Windows 10 or 11 x64 and [Go 1.27.5](https://go.dev/dl/) or later.
 No C compiler is needed.
 
 ```powershell

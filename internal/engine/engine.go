@@ -12,14 +12,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -45,7 +44,7 @@ type Stage string
 const (
 	StageDownloading Stage = "downloading"
 	StageMuxing      Stage = "muxing"
-	// StageConverting is FFmpeg's MP3 conversion.
+	// StageConverting is the MP3 conversion.
 	StageConverting Stage = "converting"
 	StageVerifying  Stage = "verifying"
 	StageFinalizing Stage = "finalizing"
@@ -101,13 +100,30 @@ type Engine struct {
 	// YtDlp reads TikTok, Instagram, Facebook and X, and YouTube when its
 	// native route cannot read an answer. Nil: those need yt-dlp.
 	YtDlp *ytdlp.Client
+	// Readers read the public posts of a platform on a host without YtDlp
+	// (Android). A platform without one goes through YtDlp.
+	Readers map[link.Platform]Reader
 	// Tools leases installed components (FFmpeg for MP3); Runner runs
 	// them. Nil Tools: MP3 needs FFmpeg.
 	Tools  Tools
 	Runner tool.Runner
+	// MP3, when set, converts to MP3 without a component (Android).
+	MP3 ConvertMP3
+
+	// networks counts the changes NetworkChanged was told of.
+	networks atomic.Int64
 
 	convertOnce sync.Once
 	converting  chan struct{}
+}
+
+// ConvertMP3 writes the sound of the file at in as an MP3 to out. progress
+// hears how much of it, in microseconds, is done.
+type ConvertMP3 func(ctx context.Context, in, out string, progress func(us int64)) error
+
+// Reader reads the media of one platform's links.
+type Reader interface {
+	Fetch(ctx context.Context, l link.Link) (*platform.Media, error)
 }
 
 // Tools leases installed components.
@@ -118,7 +134,8 @@ type Tools interface {
 // New returns an engine with the default clients, storing through st.
 func New(st Storage) *Engine {
 	// Media transfers have no overall timeout: a long video takes as long
-	// as it takes. Stalls are bounded by the transport's timeouts.
+	// as it takes. Stalls are bounded by the transport's timeouts and the
+	// downloader's Stall.
 	media := &http.Client{Transport: &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
 		ForceAttemptHTTP2:     true,
@@ -126,6 +143,9 @@ func New(st Storage) *Engine {
 		ResponseHeaderTimeout: 30 * time.Second,
 		IdleConnTimeout:       90 * time.Second,
 		MaxIdleConnsPerHost:   4,
+		// Finds an HTTP/2 connection that died without closing, which
+		// every retry would otherwise share.
+		HTTP2: &http.HTTP2Config{SendPingTimeout: 15 * time.Second, PingTimeout: 10 * time.Second},
 	}}
 	return &Engine{
 		Storage:       st,
@@ -134,6 +154,18 @@ func New(st Storage) *Engine {
 		HTTP:          &http.Client{Timeout: 20 * time.Second},
 		ProgressEvery: 250 * time.Millisecond,
 		Margin:        32 << 20,
+	}
+}
+
+// NetworkChanged closes the unused connections, which belong to the network
+// the device left. Transfers under way keep theirs, and recover by
+// themselves when those are gone.
+func (e *Engine) NetworkChanged() {
+	e.networks.Add(1)
+	for _, c := range []*http.Client{e.YouTube.HTTP, e.Downloader.HTTP, e.HTTP} {
+		if c != nil {
+			c.CloseIdleConnections()
+		}
 	}
 }
 
@@ -183,6 +215,21 @@ func (e *Engine) Lookup(ctx context.Context, text string) (*Lookup, error) {
 				native = &Lookup{Link: l, Media: m, Options: opts}
 			}
 		}
+	}
+	if r := e.Readers[l.Platform]; r != nil && l.Platform != link.YouTube {
+		if m, err = r.Fetch(ctx, l); err != nil {
+			return nil, err
+		}
+		opts := planner.Options(m)
+		if len(opts) == 0 {
+			return nil, apperr.New(apperr.NoFormat, "no format Keepin can save")
+		}
+		return &Lookup{Link: l, Media: m, Options: opts}, nil
+	}
+	// A host without a fallback client (Android) cannot install tools.
+	// Keep native formats when only a better format needs the fallback.
+	if native != nil && e.YtDlp == nil && ctx.Err() == nil {
+		return native, nil
 	}
 	m, err = e.viaYtDlp(ctx, l)
 	if err != nil {
@@ -303,41 +350,6 @@ func (e *Engine) viaYtDlp(ctx context.Context, l link.Link) (*platform.Media, er
 	return e.YtDlp.Fetch(ctx, l)
 }
 
-// maxThumbnail bounds a thumbnail download.
-const maxThumbnail = 4 << 20
-
-// Thumbnail downloads the media's largest thumbnail.
-func (e *Engine) Thumbnail(ctx context.Context, m *platform.Media) ([]byte, error) {
-	t, ok := m.BestThumbnail()
-	if !ok {
-		return nil, apperr.New(apperr.Unavailable, "no thumbnail")
-	}
-	u, err := url.Parse(t.URL)
-	if err != nil || u.Scheme != "https" {
-		return nil, apperr.New(apperr.Unavailable, "thumbnail URL is not HTTPS")
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, t.URL, nil)
-	if err != nil {
-		return nil, err
-	}
-	res, err := e.HTTP.Do(req)
-	if err != nil {
-		return nil, youtube.NetworkError(ctx, err, "fetching the thumbnail")
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return nil, apperr.New(apperr.Unavailable, "thumbnail answered %d", res.StatusCode)
-	}
-	b, err := io.ReadAll(io.LimitReader(res.Body, maxThumbnail+1))
-	if err != nil {
-		return nil, youtube.NetworkError(ctx, err, "reading the thumbnail")
-	}
-	if len(b) > maxThumbnail {
-		return nil, apperr.New(apperr.Unavailable, "thumbnail too large")
-	}
-	return b, nil
-}
-
 // Job is one download.
 type Job struct {
 	Media  *platform.Media
@@ -355,6 +367,9 @@ type Job struct {
 	Resume *Checkpoint
 	// Saved receives each new resume point as it becomes true on disk.
 	Saved func(Checkpoint)
+	// Renewed receives the media as looked up again after its URLs were
+	// refused, for the job's next run to start from.
+	Renewed func(*platform.Media)
 }
 
 // Checkpoint is where a job stands, enough to go on after Keepin stopped
@@ -392,7 +407,8 @@ type Track struct {
 var ErrStopped = errors.New("engine: stopped to continue later")
 
 // keeps reports whether a failed run's saved bytes stay for a later run:
-// stopped to go on later, cut off, out of space, rate limited, or a
+// stopped to go on later, cut off, out of space, rate limited, refused, a
+// service that does not work, or a
 // source that changed, which the user decides on before anything goes
 // (PRD 8.2.4).
 func keeps(ctx context.Context, err error) bool {
@@ -400,7 +416,7 @@ func keeps(ctx context.Context, err error) bool {
 		return true
 	}
 	switch apperr.CodeOf(err) {
-	case apperr.Offline, apperr.DiskFull, apperr.RateLimited, apperr.RestartNeeded:
+	case apperr.Offline, apperr.DiskFull, apperr.RateLimited, apperr.ServiceDown, apperr.RestartNeeded, apperr.SourceRefused:
 		return true
 	}
 	return false
@@ -452,8 +468,8 @@ func newID() string {
 }
 
 // Run runs a job. progress, when set, receives throttled progress and
-// every stage change. On any failure or cancellation, the job's temporary
-// folder is removed and no result file exists.
+// every stage change. A failed keyed job retains its temporary folder
+// only for the resumable conditions in keeps. No partial result is published.
 func (e *Engine) Run(ctx context.Context, job Job, progress func(Progress)) (res *Result, err error) {
 	opt := job.Option
 	if len(opt.Streams) == 0 {
@@ -465,7 +481,7 @@ func (e *Engine) Run(ctx context.Context, job Job, progress func(Progress)) (res
 	// A component the option needs is leased before any media moves, so
 	// nothing is downloaded for a conversion that cannot run.
 	var lease *components.Lease
-	if opt.Tool != "" {
+	if opt.Tool != "" && !(opt.Container == planner.MP3 && e.MP3 != nil) {
 		if e.Tools == nil || e.Runner == nil {
 			return nil, apperr.NeedTool(opt.Tool, "%s needs %s", opt.Container, opt.Tool)
 		}
@@ -769,6 +785,7 @@ func (e *Engine) download(ctx context.Context, job Job, work string, resume *Che
 	streams = append([]platform.Stream(nil), streams...)
 	validators := make([]transfer.Validators, len(streams))
 	refreshes := 0
+	renew := e.renewer(job.Media, job.Renewed)
 	for i, s := range streams {
 		if s.Fetcher == ytdlp.Route {
 			continue // yt-dlp transfers it and checks it itself
@@ -781,7 +798,7 @@ func (e *Engine) download(ctx context.Context, job Job, work string, resume *Che
 		v, err := e.Downloader.Check(ctx, src)
 		if errors.Is(err, transfer.ErrRefused) {
 			refreshes++
-			next, rerr := e.refresher(job.Media, s)(ctx)
+			next, rerr := renew(ctx, s, s.URL)
 			if rerr != nil {
 				return nil, 0, refreshes, rerr
 			}
@@ -869,12 +886,14 @@ func (e *Engine) download(ctx context.Context, job Job, work string, resume *Che
 						}
 					})
 				}}
-			refresh := e.refresher(job.Media, s)
+			refused := s.URL
 			counted := func(ctx context.Context) (transfer.Source, error) {
 				mu.Lock()
 				refreshes++
 				mu.Unlock()
-				return refresh(ctx)
+				next, err := renew(ctx, s, refused)
+				refused = next.URL
+				return next, err
 			}
 			n, err := e.Downloader.Fetch(ctx, src, f, start, func(k int64) {
 				mu.Lock()
@@ -950,29 +969,86 @@ func firstError(errs []error) error {
 	return canceled
 }
 
-// refresher looks the media up once more for a new URL of the same stream
-// when the old one expired (PRD 8.2).
-func (e *Engine) refresher(m *platform.Media, s platform.Stream) transfer.Refresh {
-	if m.Route == ytdlp.Route {
-		return e.ytdlpRefresher(m, s)
-	}
-	if m.Platform != string(link.YouTube) {
-		return nil
-	}
-	return func(ctx context.Context) (transfer.Source, error) {
-		fresh, err := e.YouTube.Fetch(ctx, m.ID)
-		if err != nil && fresh == nil {
+// renewed is how long a renewal's other URLs are taken for new.
+const renewed = 5 * time.Minute
+
+// renewer returns the function that gives a stream a new URL in place of
+// the refused one, by looking the media up once more (PRD 8.2). A video's
+// two tracks lose their URLs together, when these expire or the device
+// changes networks: one lookup then serves both. A failed one stops the
+// job, and is never asked again for the other track (PRD 6.1).
+func (e *Engine) renewer(m *platform.Media, renewedTo func(*platform.Media)) func(ctx context.Context, s platform.Stream, refused string) (transfer.Source, error) {
+	var (
+		mu      sync.Mutex
+		fresh   *platform.Media
+		at      time.Time
+		network int64
+		failed  error
+	)
+	return func(ctx context.Context, s platform.Stream, refused string) (transfer.Source, error) {
+		if m.Route == ytdlp.Route && e.YtDlp != nil {
+			return e.ytdlpRefresher(m, s)(ctx)
+		}
+		read := e.reader(m)
+		if read == nil {
+			return transfer.Source{}, apperr.New(apperr.SourceRefused, "the media server refused the URL, and nothing here renews it")
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if err := ctx.Err(); err != nil {
 			return transfer.Source{}, err
 		}
-		// A fallback asked for a better format does not matter here: the
-		// stream being saved is looked for in what was read.
-		for _, f := range fresh.Streams {
-			if f.ID == s.ID && f.AudioTrack == s.AudioTrack {
-				return transfer.Source{URL: f.URL, Header: f.Header, Size: f.Size, Identity: f.Identity}, nil
+		if failed != nil {
+			return transfer.Source{}, failed
+		}
+		now := e.networks.Load()
+		if fresh != nil && network == now && time.Now().Round(0).Sub(at) < renewed {
+			if src, ok := sourceOf(fresh, s); ok && src.URL != refused {
+				return src, nil
 			}
 		}
-		return transfer.Source{}, apperr.New(apperr.RestartNeeded, "the stream is no longer offered")
+		got, err := read(ctx)
+		// A fallback asked for a better format does not matter here: the
+		// stream being saved is looked for in what was read.
+		if err != nil && got == nil {
+			failed = err
+			return transfer.Source{}, err
+		}
+		fresh, at, network = got, time.Now().Round(0), now // a phone's sleep counts
+		src, ok := sourceOf(fresh, s)
+		if !ok {
+			failed = apperr.New(apperr.RestartNeeded, "the stream is no longer offered")
+			return transfer.Source{}, failed
+		}
+		if renewedTo != nil {
+			renewedTo(got)
+		}
+		return src, nil
 	}
+}
+
+// reader reads m again the way Keepin itself read it, nil when it did not.
+func (e *Engine) reader(m *platform.Media) func(context.Context) (*platform.Media, error) {
+	switch {
+	case m.Platform == string(link.YouTube) && m.Route != ytdlp.Route:
+		return func(ctx context.Context) (*platform.Media, error) { return e.YouTube.Fetch(ctx, m.ID) }
+	}
+	r := e.Readers[link.Platform(m.Platform)]
+	l, err := link.Parse(m.PageURL)
+	if r == nil || err != nil {
+		return nil
+	}
+	return func(ctx context.Context) (*platform.Media, error) { return r.Fetch(ctx, l) }
+}
+
+// sourceOf finds the same stream as s in m.
+func sourceOf(m *platform.Media, s platform.Stream) (transfer.Source, bool) {
+	for _, f := range m.Streams {
+		if f.ID == s.ID && f.AudioTrack == s.AudioTrack {
+			return transfer.Source{URL: f.URL, Header: f.Header, Size: f.Size, Identity: f.Identity}, true
+		}
+	}
+	return transfer.Source{}, false
 }
 
 // muxError maps a mux failure to its code.

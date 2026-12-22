@@ -45,6 +45,22 @@ var ErrNoChannel = errors.New("update: unknown release channel")
 // ValidChannel reports whether ch is a release channel.
 func ValidChannel(ch string) bool { return ch == ChannelStable || ch == ChannelBeta }
 
+// Android is the Product of Keepin for Android.
+const Android = "android"
+
+// Served is the name a manifest of product's channel ch carries and is
+// published under. The keys sign for every product, so the name inside the
+// signed bytes is what keeps one product from taking another's release.
+func Served(product, ch string) string {
+	if product == "" {
+		return ch
+	}
+	return product + "-" + ch
+}
+
+// channelOf is the channel in a served name.
+func channelOf(served string) string { return strings.TrimPrefix(served, Android+"-") }
+
 // DefaultChannel is the channel a build follows until the user picks one:
 // Beta for a pre-release such as 0.6.0-beta.1, Stable otherwise.
 func DefaultChannel(running string) string {
@@ -63,9 +79,11 @@ const Official = "https://raw.githubusercontent.com/fraxzu/keepin/main/updates/{
 // set at build time. An empty URL or no keys turns updates off.
 type Config struct {
 	// URL is the manifest's address; "{channel}" in it is replaced by the
-	// channel's name.
+	// channel's served name.
 	URL  string
 	Keys Keys
+	// Product is what the build is: "" for Windows, or Android.
+	Product string
 	// Channel is the channel followed at start; empty or unknown, the
 	// running version's DefaultChannel.
 	Channel string
@@ -184,7 +202,7 @@ func New(cfg Config) *Checker {
 				c.st.Available, c.st.Ready = nil, ""
 				c.st.CheckedAt = time.Time{}
 			} else if c.st.Ready != "" {
-				name := downloadName(*a)
+				name := c.downloadName(*a)
 				if fi, err := os.Lstat(filepath.Join(cfg.Dir, name)); c.st.Ready != name || err != nil || !fi.Mode().IsRegular() || fi.Size() != a.Size {
 					c.st.Ready = ""
 				}
@@ -260,8 +278,13 @@ func (c *Checker) SetChannel(ch string) error {
 	return err
 }
 
+// served is ch's name for this product.
+func (c *Checker) served(ch string) string { return Served(c.cfg.Product, ch) }
+
 // url is the manifest's address for ch.
-func (c *Checker) url(ch string) string { return strings.ReplaceAll(c.cfg.URL, "{channel}", ch) }
+func (c *Checker) url(ch string) string {
+	return strings.ReplaceAll(c.cfg.URL, "{channel}", c.served(ch))
+}
 
 // On reports whether this build has an update channel: an HTTPS address
 // and keys.
@@ -314,13 +337,21 @@ func (c *Checker) ReadyToApply() (string, *Artifact, bool) {
 	}
 	defer c.busy.Unlock()
 	st := c.State()
-	if st.Available == nil || st.Ready != downloadName(*st.Available) || c.verifyOffer(st) != nil {
+	if st.Available == nil || st.Ready != c.downloadName(*st.Available) || c.verifyOffer(st) != nil {
 		return "", nil, false
 	}
 	return filepath.Join(c.cfg.Dir, st.Ready), st.Available, true
 }
 
-func downloadName(a Artifact) string { return "Keepin-" + a.SHA256[:16] + ".exe" }
+// ext is what the product's releases are.
+func (c *Checker) ext() string {
+	if c.cfg.Product == Android {
+		return ".apk"
+	}
+	return ".exe"
+}
+
+func (c *Checker) downloadName(a Artifact) string { return "Keepin-" + a.SHA256[:16] + c.ext() }
 
 // verifyOffer binds cached metadata to the selected channel and its
 // latest accepted serial. Call during construction or while holding busy.
@@ -333,7 +364,7 @@ func (c *Checker) verifyOffer(st State) error {
 	if err != nil {
 		return err
 	}
-	m, newer, err := Verify(raw, Check{Keys: c.cfg.Keys, Channel: ch, Running: c.cfg.Running, Now: c.cfg.Now(), Last: floorOf(st, ch)})
+	m, newer, err := Verify(raw, Check{Keys: c.cfg.Keys, Channel: c.served(ch), Running: c.cfg.Running, Now: c.cfg.Now(), Last: floorOf(st, ch)})
 	if err != nil {
 		return err
 	}
@@ -376,7 +407,7 @@ func (c *Checker) keptVersion(ch string) int64 {
 		return 0
 	}
 	var m Manifest
-	if strictUnmarshal(env.Signed, &m) != nil || m.Channel != ch {
+	if strictUnmarshal(env.Signed, &m) != nil || m.Channel != c.served(ch) {
 		return 0
 	}
 	return m.Version
@@ -399,7 +430,7 @@ func (c *Checker) Check(ctx context.Context) (*Artifact, error) {
 	var m *Manifest
 	var newer bool
 	if err == nil {
-		m, newer, err = Verify(raw, Check{Keys: c.cfg.Keys, Channel: ch, Running: c.cfg.Running, Last: last, Now: c.cfg.Now()})
+		m, newer, err = Verify(raw, Check{Keys: c.cfg.Keys, Channel: c.served(ch), Running: c.cfg.Running, Last: last, Now: c.cfg.Now()})
 	}
 	// A pre-release running ahead of its channel, as after moving from
 	// Beta to Stable: the signed manifest says nothing newer is there.
@@ -464,7 +495,7 @@ func (c *Checker) removeStaleLocked() {
 	entries, _ := os.ReadDir(c.cfg.Dir)
 	for _, e := range entries {
 		n := e.Name()
-		if (strings.HasPrefix(n, "Keepin-") && (strings.HasSuffix(n, ".exe") || strings.HasSuffix(n, ".exe.part"))) && n != c.st.Ready {
+		if (strings.HasPrefix(n, "Keepin-") && (strings.HasSuffix(n, c.ext()) || strings.HasSuffix(n, c.ext()+".part"))) && n != c.st.Ready {
 			if rel, ok := c.cfg.Owned.Rel(filepath.Join(c.cfg.Dir, n)); ok {
 				_, _ = c.cfg.Owned.Remove(rel)
 			}
@@ -478,7 +509,7 @@ func (c *Checker) removeStaleLocked() {
 // any other once it is applied or stale.
 func (c *Checker) adoptReadyLocked(st State) {
 	if c.cfg.Owned == nil || st.Ready == "" || st.Available == nil ||
-		st.Ready != "Keepin-"+st.Available.SHA256[:min(16, len(st.Available.SHA256))]+".exe" {
+		st.Ready != "Keepin-"+st.Available.SHA256[:min(16, len(st.Available.SHA256))]+c.ext() {
 		return
 	}
 	rel := c.rel(filepath.Join(c.cfg.Dir, st.Ready))
@@ -553,7 +584,7 @@ func (c *Checker) Download(ctx context.Context, progress func(done, total int64)
 	if err := c.verifyOffer(st); err != nil {
 		return "", err
 	}
-	name := downloadName(a)
+	name := c.downloadName(a)
 	final := filepath.Join(c.cfg.Dir, name)
 	if st.Ready == name {
 		if f, err := os.Open(final); err == nil {

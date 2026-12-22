@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -371,5 +372,60 @@ func TestRefreshStatesTheSizeWhenNoneIsKnown(t *testing.T) {
 	n, err := newDL(srv).Fetch(context.Background(), Source{URL: srv.URL + "/?old", Identity: "v1"}, f, 0, nil, refresh)
 	if err != nil || n != int64(len(data)) || !bytes.Equal(readAll(t, f), data) {
 		t.Fatalf("Fetch = %d, %v", n, err)
+	}
+}
+
+// TestFetchStall: an answer that stops sending without closing (a network
+// that disappeared) is given up after Stall. When the network is back the
+// download goes on from the bytes it has; when it is not, the download
+// ends as offline, never as canceled.
+func TestFetchStall(t *testing.T) {
+	data := testData(3000)
+	for _, tt := range []struct {
+		name  string
+		hangs int32
+		ok    bool
+	}{{"back", 1, true}, {"gone", 100, false}} {
+		t.Run(tt.name, func(t *testing.T) {
+			var hung, starts atomic.Int32
+			srv := rangeServer(t, data, func(w http.ResponseWriter, r *http.Request, first, last int64) bool {
+				if first < 1000 || hung.Load() >= tt.hangs {
+					if first == 1400 {
+						starts.Add(1)
+					}
+					return false
+				}
+				hung.Add(1)
+				w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", first, last, len(data)))
+				w.Header().Set("Content-Length", strconv.FormatInt(last-first+1, 10))
+				w.WriteHeader(http.StatusPartialContent)
+				if first == 1000 {
+					w.Write(data[1000:1400])
+				}
+				w.(http.Flusher).Flush()
+				<-r.Context().Done()
+				return true
+			})
+			d := newDL(srv)
+			d.Stall = 200 * time.Millisecond
+			f := tempFile(t)
+			var got int64
+			n, err := d.Fetch(context.Background(), Source{URL: srv.URL, Size: 3000}, f, 0, func(m int64) { got += m }, nil)
+			if tt.ok {
+				if err != nil || n != 3000 || got != 3000 || !bytes.Equal(readAll(t, f), data) {
+					t.Fatalf("n=%d progress=%d err=%v", n, got, err)
+				}
+				if starts.Load() != 1 {
+					t.Error("the download did not go on from byte 1400")
+				}
+				return
+			}
+			if apperr.CodeOf(err) != apperr.Offline || errors.Is(err, context.Canceled) || n != 1400 {
+				t.Fatalf("n=%d err=%v, want 1400 bytes and offline", n, err)
+			}
+			if hung.Load() != int32(1+len(d.Backoff)) {
+				t.Errorf("%d attempts", hung.Load())
+			}
+		})
 	}
 }

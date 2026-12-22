@@ -8,7 +8,7 @@ list follows `go version -m dist\Keepin.exe`.
 
 | Component | Version | License | In | Used for |
 | --- | --- | --- | --- | --- |
-| [Go standard library](https://go.dev/) | 1.27.4 | BSD-3-Clause | both | Runtime, HTTP, JSON, files |
+| [Go standard library](https://go.dev/) | 1.27.5 | BSD-3-Clause | both | Runtime, HTTP, JSON, files |
 | [github.com/Eyevinn/mp4ff](https://github.com/Eyevinn/mp4ff) | v0.65.0 | MIT | both | Reading and writing MP4 boxes |
 | [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys) | v0.51.0 | BSD-3-Clause | both | Windows APIs (Downloads folder, free space, file moves) |
 | [github.com/egoist/mygo](https://github.com/egoist/mygo) | v1.0.0-beta.13 | MIT | Keepin.exe | Native window, GPU drawing, controls, accessibility |
@@ -45,6 +45,18 @@ code is part of `Keepin-Setup-*.exe`, under the Inno Setup License below.
 The installer and the portable ZIP carry `LICENSE-MIT`, `LICENSE-GPL` and
 this file beside `Keepin.exe`. `keepin-release.exe`, the owner's release
 tool, uses only the Go standard library and is not distributed.
+
+The Android preview's APK does carry these, unmodified, fetched at build time
+by `cmd/keepin-mobile/fetch`. License texts for Python, yt-dlp and certifi
+are inside its `assets/keepinpy.zip`, and LAME's is `assets/LAME-COPYING.txt`:
+
+| Component | Build | Publisher | License |
+| --- | --- | --- | --- |
+| [CPython](https://www.python.org/) | 3.14.11, aarch64-linux-android | Python Software Foundation | PSF-2.0 (its modules include libraries under their own licenses, among them zlib, bzip2, liblzma, zstd, libffi, expat and libmpdec) |
+| [OpenSSL](https://www.openssl.org/) | 3.5.10, from the CPython build | OpenSSL | Apache-2.0 |
+| [yt-dlp](https://github.com/yt-dlp/yt-dlp) | 2026.12.12, Python wheel | yt-dlp/yt-dlp | Unlicense |
+| [certifi](https://github.com/certifi/python-certifi) | 2026.11.20 | certifi | MPL-2.0 |
+| [LAME](https://lame.sourceforge.io/) | 4.1, compiled from [its source](https://downloads.sourceforge.net/project/lame/lame/4.1/lame-4.1.tar.gz) | The LAME Project | LGPL-2.0-or-later |
 
 The public key of yt-dlp's release signatures, `internal/components/keys/yt-dlp.asc`,
 is the yt-dlp project's own (`public.key` in its repository).

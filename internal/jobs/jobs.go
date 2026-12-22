@@ -75,10 +75,14 @@ type Job struct {
 	// Line its line number in that paste.
 	Group, Line int
 	Title       string
-	Platform    string
-	PageURL     string
-	MediaID     string
-	OptionID    string
+	// Author and Duration are what the platform said of the media, "" and
+	// 0 when it did not or the job is from an older Keepin.
+	Author   string
+	Duration time.Duration
+	Platform string
+	PageURL  string
+	MediaID  string
+	OptionID string
 	// Option describes the chosen format; Container is its extension's.
 	Option    planner.Option
 	HasOption bool
@@ -86,6 +90,9 @@ type Job struct {
 	State     State
 	// Done and Total are bytes; Total is 0 while unknown.
 	Done, Total int64
+	// Converted is the share done of an MP3 conversion while Converting,
+	// from 0 to 1.
+	Converted float64
 	// Speed is bytes per second while downloading, 0 when not known.
 	Speed float64
 	// ETA is the time left, -1 when not known.
@@ -93,6 +100,7 @@ type Job struct {
 	// Err is the failure's code, ErrDetail its diagnostic, RetryAfter a
 	// wait the platform asked for, in seconds.
 	Err        apperr.Code
+	Refusal    apperr.Refusal
 	ErrDetail  string
 	RetryAfter int
 	// Path and Size describe the finished file.
@@ -143,6 +151,10 @@ type Summary struct {
 // unfinished: one action makes one job (PRD 4.1).
 var ErrDuplicate = errors.New("jobs: already queued")
 
+func (j *Job) describe(m *platform.Media) {
+	j.Title, j.Author, j.Duration = m.Title, m.Author, m.Duration
+}
+
 type entry struct {
 	job    Job
 	text   string // the link, for a lookup
@@ -167,6 +179,10 @@ type entry struct {
 	quietOK string
 	lastAt  time.Time
 	lastNow int64
+	// still takes the speed off a transfer whose bytes stopped coming.
+	still *time.Timer
+	// began is when the last run started, by the wall clock.
+	began time.Time
 }
 
 // Manager runs jobs. Its methods are safe for concurrent use.
@@ -187,6 +203,9 @@ type Manager struct {
 	pending    bool
 	// Every limits progress notifications (PRD 8.1: four a second).
 	Every time.Duration
+	// Still is how long a transfer may bring nothing before its speed and
+	// time left, measured on earlier bytes, are no longer told.
+	Still time.Duration
 	// Now reads the clock; tests replace it.
 	Now func() time.Time
 	// Missing reports a component that is not ready to run ("yt-dlp",
@@ -217,6 +236,7 @@ type Manager struct {
 // New returns a manager running at most maxActive transfers at once.
 func New(eng Engine, maxActive int) *Manager {
 	return &Manager{eng: eng, maxActive: clampActive(maxActive), maxLookups: 2, Every: 250 * time.Millisecond, Now: time.Now,
+		Still:    5 * time.Second,
 		NetWaits: []time.Duration{15 * time.Second, 30 * time.Second, time.Minute, 2 * time.Minute}}
 }
 
@@ -284,7 +304,7 @@ func (m *Manager) AddChosen(media *platform.Media, opt planner.Option, dir strin
 	e := m.newEntryLocked(0, 0)
 	e.media = media
 	e.text = media.PageURL // to read it again (a new start, a restart)
-	e.job.Title = media.Title
+	e.job.describe(media)
 	e.job.Platform = media.Platform
 	e.job.PageURL = media.PageURL
 	e.job.MediaID = media.ID
@@ -450,6 +470,30 @@ func (m *Manager) Resume(id int) {
 	m.schedule()
 }
 
+// NetworkBack tries the jobs waiting for the network now: the device found
+// a connection before their next try was due. A job that began less than the
+// first wait ago keeps its time: a connection that comes and goes does not
+// make it ask faster.
+func (m *Manager) NetworkBack() {
+	m.mu.Lock()
+	n := 0
+	for _, e := range m.entries {
+		if e.job.State != WaitingNetwork || e.busy ||
+			len(m.NetWaits) > 0 && m.Now().Round(0).Sub(e.began) < m.NetWaits[0] {
+			continue
+		}
+		m.stopNetLocked(e)
+		e.job.Err, e.job.ErrDetail = "", ""
+		m.resumeLocked(e)
+		n++
+	}
+	m.mu.Unlock()
+	if n > 0 {
+		m.notify(true)
+		m.schedule()
+	}
+}
+
 // ResumeAll goes on with every job put back after Keepin closed
 // (Lanjutkan, PRD 4.4). Jobs the user paused stay paused.
 func (m *Manager) ResumeAll() {
@@ -564,6 +608,7 @@ func (m *Manager) Confirm(id int) {
 // else its turn. Consent to save without audio holds only for the option
 // the user agreed to (quietOK); any other silent option is asked again.
 func (m *Manager) resumeLocked(e *entry) {
+	e.job.Refusal = 0
 	e.job.Silent, e.job.Tool = false, ""
 	switch {
 	case e.job.Duplicate:
@@ -795,6 +840,7 @@ func (m *Manager) startLocked(e *entry, lookup bool) {
 	ctx, cancel := context.WithCancelCause(context.Background())
 	e.cancel = cancel
 	e.busy = true
+	e.began = m.Now().Round(0)
 	e.gen++
 	gen := e.gen
 	if lookup {
@@ -840,7 +886,7 @@ func (m *Manager) lookup(ctx context.Context, e *entry, gen int) {
 		// The answer came after the user paused or canceled: nothing
 		// starts, and the link is read again when the job goes on, for
 		// URLs of the moment (second review of Phase 4).
-		e.job.Title = lk.Media.Title
+		e.job.describe(lk.Media)
 		if e.canceling {
 			e.job.State = Canceled
 			m.discardLocked(e)
@@ -851,7 +897,7 @@ func (m *Manager) lookup(ctx context.Context, e *entry, gen int) {
 		return
 	}
 	e.media = lk.Media
-	e.job.Title = lk.Media.Title
+	e.job.describe(lk.Media)
 	if e.job.HasOption {
 		// Read again to go on: the format chosen before, if still offered.
 		if opt, ok := planner.Find(lk.Options, e.job.OptionID); ok {
@@ -879,7 +925,8 @@ func (m *Manager) run(ctx context.Context, e *entry, gen int) {
 	m.mu.Lock()
 	job := engine.Job{Media: e.media, Option: e.job.Option, Dir: e.job.Dir, Key: e.job.Key, Resume: e.cp,
 		AllowNoAudio: e.job.Option.NoAudio && e.quietOK == e.job.OptionID,
-		Saved:        func(cp engine.Checkpoint) { m.checkpoint(e, gen, cp) }}
+		Saved:        func(cp engine.Checkpoint) { m.checkpoint(e, gen, cp) },
+		Renewed:      func(media *platform.Media) { m.renewed(e, gen, media) }}
 	m.mu.Unlock()
 	res, err := m.eng.Run(ctx, job, func(p engine.Progress) { m.progress(e, gen, p) })
 	var finished *Job
@@ -912,6 +959,32 @@ func (m *Manager) run(ctx context.Context, e *entry, gen int) {
 	}
 	j := e.job
 	finished = &j
+}
+
+// renewed keeps the URLs a run had to ask for, so that the job's next run
+// does not ask again. Only URLs of the same streams are taken over.
+func (m *Manager) renewed(e *entry, gen int, fresh *platform.Media) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if e.gen != gen || e.media == nil {
+		return
+	}
+	media := *e.media // the running job and snapshots read the old ones
+	media.Streams = append([]platform.Stream(nil), e.media.Streams...)
+	media.FetchedAt, media.Expires = fresh.FetchedAt, fresh.Expires
+	opt := e.job.Option
+	opt.Streams = append([]platform.Stream(nil), opt.Streams...)
+	for _, streams := range [][]platform.Stream{media.Streams, opt.Streams} {
+		for i := range streams {
+			s := &streams[i]
+			for _, f := range fresh.Streams {
+				if f.ID == s.ID && f.AudioTrack == s.AudioTrack && f.Identity == s.Identity && f.Size == s.Size {
+					s.URL, s.Header = f.URL, f.Header
+				}
+			}
+		}
+	}
+	e.media, e.job.Option = &media, opt
 }
 
 // checkpoint keeps a run's new resume point, for queue.json.
@@ -975,8 +1048,13 @@ func (m *Manager) failLocked(e *entry, err error) {
 		// saved stays until then (PRD 8.2.4, 10.2).
 		e.job.State, e.job.Err, e.job.ErrDetail = NeedsAction, code, err.Error()
 		return
-	case apperr.RateLimited:
+	case apperr.RateLimited, apperr.ServiceDown:
 		// Kept to go on once the wait is over.
+	case apperr.SourceRefused:
+		// A fresh lookup after a restart can be refused before Run even
+		// sees the saved tracks. Keep the checkpoint for a manual retry.
+		e.job.Refusal = apperr.RefusalOf(err)
+		e.job.Done = stored(e.cp)
 	default:
 		e.cp = nil // the run removed its files
 	}
@@ -1018,6 +1096,11 @@ func (m *Manager) progress(e *entry, gen int, p engine.Progress) {
 	e.job.Pausable = st == Downloading && pausable(e.job.Option)
 	now := m.Now()
 	if st == Downloading {
+		if e.still == nil {
+			e.still = time.AfterFunc(m.Still, func() { m.stoodStill(e) })
+		} else if p.Done != e.job.Done {
+			e.still.Reset(m.Still)
+		}
 		e.job.Done, e.job.Total = p.Done, p.Total
 		switch {
 		case e.lastAt.IsZero():
@@ -1038,8 +1121,25 @@ func (m *Manager) progress(e *entry, gen int, p engine.Progress) {
 	} else {
 		e.job.Speed, e.job.ETA = 0, -1
 	}
+	e.job.Converted = 0
+	if st == Converting && p.Total > 0 {
+		e.job.Converted = min(1, float64(p.Done)/float64(p.Total))
+	}
 	m.mu.Unlock()
 	m.notify(changed)
+}
+
+// stoodStill forgets a transfer's speed; the next bytes begin it anew.
+func (m *Manager) stoodStill(e *entry) {
+	m.mu.Lock()
+	if e.job.State != Downloading || e.job.Speed == 0 {
+		m.mu.Unlock()
+		return
+	}
+	e.job.Speed, e.job.ETA = 0, -1
+	e.lastAt = time.Time{}
+	m.mu.Unlock()
+	m.emit(true)
 }
 
 // notify sends a snapshot to the listener: at once for a change of
@@ -1119,6 +1219,9 @@ func pausable(opt planner.Option) bool {
 
 // stored counts the bytes a resume point holds on disk.
 func stored(cp *engine.Checkpoint) int64 {
+	if cp == nil {
+		return 0
+	}
 	var n int64
 	for _, t := range cp.Tracks {
 		n += t.Stored

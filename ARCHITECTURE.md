@@ -1,7 +1,7 @@
 # Keepin architecture
 
-Keepin is one Go codebase meant for Windows first (Phases 1–5) and Android
-later (Phase 6). This page says which code is shared, which is tied to an
+Keepin is one Go codebase for Windows (Phases 1–5) and Android (Phase 6, a
+preview so far). This page says which code is shared, which is tied to an
 operating system or a UI, and how the two meet.
 
 The UI framework is **MyGo native UI** (`github.com/egoist/mygo/ui`), the
@@ -16,7 +16,7 @@ run time. The comparison that preceded the decision is kept in
 ┌───────────────────────────────────────────────────────────────┐
 │ Hosts: cmd/keepin (Windows app)  cmd/keepin-engine (CLI)      │
 │        cmd/keepin-release (owner's offline release tool)      │
-│        later: Android MyGo app (Phase 6)                      │
+│        cmd/keepin-mobile (Android app, preview)               │
 ├───────────────────────────────────────────────────────────────┤
 │ UI (MyGo): internal/ui — screens, theme, Figtree, icons       │
 ├───────────────────────────────────────────────────────────────┤
@@ -173,15 +173,15 @@ hashes at start off the window's thread, running no process.
 
 | Need | Now | Planned home | Phase |
 | --- | --- | --- | --- |
-| Storage of results | `engine.Storage`, desktop `hostfs.Local` | Android: app folder or MediaStore adapter | 1 / 6 |
+| Storage of results | `engine.Storage`, `hostfs.Local` on the desktop and, in the app's private folder, on Android; `phone.Gallery` copies a result to MediaStore | — | 1 / 6 |
 | HTTP and DNS | `*http.Client` fields on `engine.Engine` and `youtube.Client` | host may pass its own dialer (Android DNS, proxies) | 1 / 6 |
 | Atomic JSON state | `settings.Store` with `Replace` from `hostfs` (Phase 2) | same pattern for queue and history | 2 / 4 |
-| External tools (yt-dlp, FFmpeg, Deno) | `tool.Runner`, desktop `hostexec.Runner` (Job Objects); `components.Manager` approves, installs and leases them | Android has none (see below) | 3 |
+| External tools (yt-dlp, FFmpeg, Deno) | `tool.Runner`, desktop `hostexec.Runner` (Job Objects); `components.Manager` approves, installs and leases them | Android carries yt-dlp and converts MP3 itself (see below) | 3 |
 | Clipboard, Explorer, folder dialog | MyGo clipboard (`OnPaste`), `hostfs.Reveal`, `mygo.Dialog.Open` in `cmd/keepin` | — | 2 |
 | Notifications | — | UI host | later |
-| Self-update | `update.Checker` (core) and `selfupdate.Updater` (host, file renames) | Android updates by APK | 5 / 6 |
+| Self-update | `update.Checker` (core) and `selfupdate.Updater` (host, file renames) | Android: `update.Checker` too, then the system's installer (`phone.Install`) | 5 / 6 |
 | Uninstall data removal | `dataclean.Remove` (host) via `Keepin.exe -keepin-remove-data` | — | 5 |
-| Background work | — | Android foreground service in the host | 6 |
+| Background work | Android: `KeepinDownloadService`, a dataSync foreground service in the host (`cmd/keepin-mobile/phone`) | — | 6 |
 | Components | `components.Manager` with the manifest embedded in Keepin.exe; `Verify` at start | component updates ship with Keepin's own | 3 / 5 |
 
 ## Portability checks
@@ -192,19 +192,39 @@ hashes at start off the window's thread, running no process.
   android/arm64 (not yet run on a device).
 - `linux/arm64`, `darwin/arm64` and `windows/arm64` build.
 
-## Android notes for Phase 6
+## Android (Phase 6)
 
-- **No external tools.** Android does not let an app run binaries it
-  downloads (W^X for app data since Android 10), so yt-dlp, FFmpeg and
-  Deno are not available as on Windows. The YouTube native route is shared;
-  TikTok, Instagram, Facebook, X and MP3 need another approach there.
-- **Storage.** Results go to the app's folder or to the system's
-  Downloads through MediaStore, which `engine.Storage.Publish` covers; the
-  job's temporary files stay in the app's own storage.
-- **Background.** Long downloads need a foreground service with a
-  notification, or Android stops the process.
-- **Network.** Phones meter mobile data; DNS and certificates must be
-  verified on a device for the build mode chosen (cgo or not).
-- **UI and build.** MyGo builds APKs with the Android SDK, NDK and JDK 17
-  through its CLI (cgo on phones; Bun is a build-time tool only), as
-  MixMusic does.
+`cmd/keepin-mobile` is the Android host: MyGo native UI over the shared
+core, built into an APK by the MyGo CLI with the Android SDK, the NDK and
+JDK 17 (`mygo.json`, [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)).
+
+- **No downloaded tools.** Android does not let an app run binaries it
+  downloads (W^X for app data since Android 10), so there is no component
+  manager. TikTok and Facebook have readers in Go (`Engine.Readers`);
+  Instagram and X go through a Python and yt-dlp inside the APK.
+- **MP3.** `Engine.MP3` is the host's own converter.
+  `cmd/keepin-mobile/mp3` decodes with Android's codecs (NdkMedia) and
+  encodes with LAME, linked into the app. The engine checks the result as it
+  checks FFmpeg's. A build without LAME does not offer MP3.
+- **Updates.** `update.Checker` with `Product: update.Android` follows
+  `updates/android-stable.json` or `android-beta.json`. The channel's name is
+  inside the signed bytes, so neither product takes the other's release
+  although one set of keys signs both. The APK's size and SHA-256 are
+  checked, then Android's installer checks its signature against the
+  installed app's and asks the user. A build without keys checks nothing.
+- **Queue.** `jobs.Manager` runs the downloads as on Windows, one transfer
+  at a time, with `queue.json` in the app's private folder. A job that
+  Android cut off by ending the process comes back paused, with what it
+  saved. At start, `sweep` removes the job folders and empty names no saved
+  job uses.
+- **Storage.** Results go to `media/` in the app's private folder, which is
+  removed with the app. *Simpan ke galeri* copies one into Movies/Keepin or
+  Music/Keepin through MediaStore (Android 10 and later, no permission);
+  older systems use the document picker.
+- **Phone side.** `cmd/keepin-mobile/phone` is a MyGo plugin in Kotlin: the
+  foreground service with its notification and pause button, MediaStore,
+  and the Share sheet's target for text. A shared link is looked up; nothing
+  is downloaded before the user chooses. The service holds a wake lock only
+  while the queue works. Android 15 ends it after six hours, which pauses
+  the downloads.
+- **Network.** Go's own HTTP client, with cgo for the system's DNS.

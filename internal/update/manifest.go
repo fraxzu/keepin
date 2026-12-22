@@ -59,7 +59,8 @@ type Signature struct {
 // Manifest is the signed content.
 type Manifest struct {
 	SchemaVersion int `json:"schemaVersion"`
-	// Channel is the release channel: "stable" or "beta".
+	// Channel is the release channel as Served names it: "stable" or
+	// "beta" for Windows, "android-stable" or "android-beta" for Android.
 	Channel string `json:"channel"`
 	// Version counts manifests up: a lower one than the last taken is a
 	// rollback or a replay, and is refused.
@@ -102,7 +103,8 @@ type Last struct {
 
 // Check is what Verify is asked to hold the manifest to.
 type Check struct {
-	Keys    Keys
+	Keys Keys
+	// Channel is the one asked for, as Served names it.
 	Channel string
 	// Running is the app version running now.
 	Running string
@@ -133,7 +135,7 @@ func Verify(raw []byte, c Check) (*Manifest, bool, error) {
 		return nil, false, fmt.Errorf("%w: schema %d", ErrNewer, m.SchemaVersion)
 	case m.SchemaVersion < 1 || m.Version < 1 || m.Expires.IsZero():
 		return nil, false, fmt.Errorf("%w: schema, version or expiry missing", ErrFormat)
-	case !ValidChannel(m.Channel) || m.Channel != c.Channel:
+	case !ValidChannel(channelOf(m.Channel)) || m.Channel != c.Channel:
 		return nil, false, fmt.Errorf("%w: %q", ErrChannel, m.Channel)
 	case !c.Now.Before(m.Expires):
 		return nil, false, fmt.Errorf("%w: on %s", ErrExpired, m.Expires.UTC().Format(time.RFC3339))
@@ -150,7 +152,7 @@ func Verify(raw []byte, c Check) (*Manifest, bool, error) {
 	if cmp < 0 {
 		return &m, false, fmt.Errorf("%w: %s while %s runs", ErrDowngrade, m.App.Version, c.Running)
 	}
-	if m.Channel == ChannelStable && DefaultChannel(m.App.Version) == ChannelBeta {
+	if channelOf(m.Channel) == ChannelStable && DefaultChannel(m.App.Version) == ChannelBeta {
 		return nil, false, fmt.Errorf("%w: pre-release on Stable", ErrChannel)
 	}
 	return &m, cmp > 0, nil

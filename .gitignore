@@ -1,5 +1,6 @@
 # Build output
 /dist/
+/.mygo/
 *.exe
 *.exe~
 *.test

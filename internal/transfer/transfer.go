@@ -15,6 +15,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -106,6 +107,11 @@ type Downloader struct {
 	// EndWait bounds the wait for a range answer's end once all its bytes
 	// arrived: a chunked answer must still close cleanly.
 	EndWait time.Duration
+	// Stall bounds the wait for the next bytes of an answer. A network
+	// that disappears without closing the connection (a phone losing its
+	// signal, a router losing its line) otherwise leaves a read waiting,
+	// and the download never learns it is offline.
+	Stall time.Duration
 }
 
 // New returns a downloader with the PRD's defaults.
@@ -117,6 +123,7 @@ func New(client *http.Client) *Downloader {
 		MaxRetryAfter: 60 * time.Second, // longer waits go back to the caller
 		MaxRefresh:    1,
 		EndWait:       10 * time.Second,
+		Stall:         30 * time.Second,
 	}
 }
 
@@ -337,8 +344,21 @@ func (d *Downloader) chunk(ctx context.Context, src *Source, dst *os.File, off, 
 	}
 	var written int64
 	body := io.LimitReader(res.Body, want)
+	stall := d.Stall
+	if stall <= 0 {
+		stall = 30 * time.Second
+	}
+	// The timer runs only while a read waits, so a slow disk is no stall.
+	var stalled atomic.Bool
+	timer := time.AfterFunc(stall, func() {
+		stalled.Store(true)
+		cancelReq()
+	})
+	defer timer.Stop()
 	for written < want {
+		timer.Reset(stall)
 		n, rerr := body.Read(buf)
+		timer.Stop()
 		if n > 0 {
 			m, werr := dst.Write(buf[:n])
 			written += int64(m)
@@ -355,6 +375,10 @@ func (d *Downloader) chunk(ctx context.Context, src *Source, dst *os.File, off, 
 		if rerr != nil {
 			if ctx.Err() != nil {
 				return written, ctx.Err()
+			}
+			if stalled.Load() {
+				// Not wrapped: the canceled request is no canceled download.
+				return written, &transient{err: apperr.New(apperr.Offline, "no data for %s", stall)}
 			}
 			return written, &transient{err: apperr.Wrap(apperr.Offline, stripURL(rerr), "reading a range")}
 		}
@@ -393,7 +417,8 @@ func (d *Downloader) endOfAnswer(ctx context.Context, cancelReq context.CancelFu
 	case ctx.Err() != nil:
 		return ctx.Err()
 	}
-	return &transient{err: apperr.Wrap(apperr.Offline, stripURL(err), "range answer did not end cleanly")}
+	// Not wrapped: the wait's own cancellation is no canceled download.
+	return &transient{err: apperr.New(apperr.Offline, "range answer did not end cleanly: %v", stripURL(err))}
 }
 
 // rollback removes the bytes a range wrote from off on, and reports them

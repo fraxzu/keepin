@@ -317,3 +317,14 @@ func TestVersionLogBounded(t *testing.T) {
 		t.Errorf("kept %d: first %+v", len(n.Versions), n.Versions[0])
 	}
 }
+
+// Only a folder Android named is one to copy to.
+func TestCopyTo(t *testing.T) {
+	s := Settings{CopyTo: "content://tree/a", CopyToName: "Video", Gallery: true}.Normalize()
+	if s.CopyTo == "" || s.CopyToName != "Video" || !s.Gallery {
+		t.Errorf("%+v", s)
+	}
+	if s = (Settings{CopyTo: `C:\x`, CopyToName: "x"}).Normalize(); s.CopyTo != "" || s.CopyToName != "" {
+		t.Errorf("%+v", s)
+	}
+}

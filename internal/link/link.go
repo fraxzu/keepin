@@ -155,6 +155,8 @@ var shapes = map[Platform][]*regexp.Regexp{
 		regexp.MustCompile(`^(?:vm|vt)\.tiktok\.com/[A-Za-z0-9]+/?$`),
 	},
 	Instagram: {
+		// The app's share links, which lead to a post.
+		regexp.MustCompile(`^(?:www\.)?instagram\.com/share/(?:(?:p|reel|r|v)/)?[A-Za-z0-9_-]+/?$`),
 		regexp.MustCompile(`^(?:www\.)?instagram\.com/(?:[A-Za-z0-9._]+/)?(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)/?$`),
 	},
 	Facebook: {

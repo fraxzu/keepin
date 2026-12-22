@@ -30,6 +30,21 @@ var (
 	iconQuality  = icon(`<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3z"/>`)
 )
 
+// Glyph returns an icon of Keepin's drawing style from its SVG shapes, for
+// a host with controls of its own.
+func Glyph(shapes string) *ui.SVG { return icon(shapes) }
+
+// The icons the Android app shares with the desktop.
+var (
+	IconDownload, IconQueue, IconHistory, IconSettings = iconDownload, iconQueue, iconHistory, iconSettings
+	IconLink, IconPaste, IconSearch, IconClose         = iconLink, iconPaste, iconSearch, iconClose
+	IconCheck, IconAlert, IconRetry, IconFolder        = iconCheck, iconAlert, iconRetry, iconFolder
+)
+
+// StatusColors are the text and fill of a status: "success", "warning",
+// "error", "info", or neutral.
+func StatusColors(kind string) (fg, bg s.Color) { return statusColors(kind) }
+
 // LogoMark shows Keepin's mark in a color, for the host's window icon.
 func LogoMark(color s.Color, size float32) ui.Element {
 	return ui.Icon(iconLogo).Style(s.Width(size), s.Height(size), s.TextColor(color))

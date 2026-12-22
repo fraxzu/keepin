@@ -23,6 +23,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -48,6 +51,37 @@ const usage = `usage:
 var probe = func(app string) (string, error) {
 	return selfupdate.RunProbe(context.Background(), app)
 }
+
+// probeAPK reads the version of an APK, which this computer cannot run, with
+// aapt2 of the Android SDK. The APK must be Keepin's own.
+var probeAPK = func(app string) (string, error) {
+	sdk := os.Getenv("ANDROID_HOME")
+	if sdk == "" {
+		sdk = filepath.Join(os.Getenv("LOCALAPPDATA"), "Android", "Sdk")
+	}
+	found, _ := filepath.Glob(filepath.Join(sdk, "build-tools", "*", "aapt2*"))
+	if len(found) == 0 {
+		return "", errors.New("no aapt2 in the Android SDK; set ANDROID_HOME")
+	}
+	b, err := exec.Command(found[len(found)-1], "dump", "badging", app).Output()
+	if err != nil {
+		return "", err
+	}
+	return versionOfAPK(string(b))
+}
+
+var badging = regexp.MustCompile(`(?m)^package: name='([^']*)' versionCode='[0-9]+' versionName='([^']*)'`)
+
+func versionOfAPK(dump string) (string, error) {
+	m := badging.FindStringSubmatch(dump)
+	if m == nil || m[1] != androidID {
+		return "", errors.New("not Keepin's APK")
+	}
+	return m[2], nil
+}
+
+// androidID is the identifier in mygo.json.
+const androidID = "id.my.keepin.android"
 
 func run(args []string, out io.Writer, now func() time.Time) error {
 	if len(args) == 0 {
@@ -76,11 +110,11 @@ func run(args []string, out io.Writer, now func() time.Time) error {
 	case "sign":
 		var o signOptions
 		keys := fs.String("key", "", "private key files, comma-separated")
-		fs.StringVar(&o.App, "app", "", "the release's Keepin.exe")
+		fs.StringVar(&o.App, "app", "", "the release's Keepin.exe, or its APK")
 		fs.StringVar(&o.Version, "version", "", "the release version, as the build stamped it")
 		fs.StringVar(&o.URL, "url", "", "HTTPS address the file is downloaded from")
 		fs.StringVar(&o.Notes, "notes", "", "HTTPS address of the release notes")
-		fs.StringVar(&o.Channel, "channel", "stable", "release channel")
+		fs.StringVar(&o.Channel, "channel", "stable", "release channel: stable, beta, android-stable or android-beta")
 		fs.Int64Var(&o.Serial, "serial", 0, "manifest serial, higher than every earlier one (default: now, in Unix seconds)")
 		fs.DurationVar(&o.Valid, "expires", 90*24*time.Hour, "how long clients believe the manifest")
 		dst := fs.String("out", "", "manifest file to write")
@@ -93,6 +127,9 @@ func run(args []string, out io.Writer, now func() time.Time) error {
 		o.Keys = strings.Split(*keys, ",")
 		o.Now = now()
 		o.Probe = probe
+		if strings.HasPrefix(o.Channel, update.Android+"-") {
+			o.Probe = probeAPK
+		}
 		raw, m, err := sign(o)
 		if err != nil {
 			return err
