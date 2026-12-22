@@ -451,6 +451,16 @@ func (m *Manager) Resume(id int) {
 	m.schedule()
 }
 
+// NetworkBack tries the jobs waiting for the network now: the device found
+// a connection before their next try was due.
+func (m *Manager) NetworkBack() {
+	for _, j := range m.Snapshot() {
+		if j.State == WaitingNetwork {
+			m.Resume(j.ID)
+		}
+	}
+}
+
 // ResumeAll goes on with every job put back after Keepin closed
 // (Lanjutkan, PRD 4.4). Jobs the user paused stay paused.
 func (m *Manager) ResumeAll() {

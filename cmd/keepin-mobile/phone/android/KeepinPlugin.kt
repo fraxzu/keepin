@@ -97,6 +97,7 @@ class KeepinPlugin : MyGoPlugin {
         val observer = object : ConnectivityManager.NetworkCallback() {
             private var current: Network? = null
             private var last: Map<String, Any>? = null
+            private var count = 0
 
             fun report(network: Network?, caps: NetworkCapabilities?) {
                 val transport = when {
@@ -108,7 +109,9 @@ class KeepinPlugin : MyGoPlugin {
                     caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
                     else -> "other"
                 }
+                if (network != null && network != current) count++
                 val data = mapOf(
+                    "network" to count,
                     "transport" to transport,
                     "validated" to (caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true),
                     "portal" to (caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) == true),

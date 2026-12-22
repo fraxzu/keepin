@@ -92,6 +92,11 @@ const watch = "https://www.youtube.com/watch?v=aaaaaaaaaaa"
 
 func start(t *testing.T, root string, e *fakeEngine, p *fakePhone) (*app, *ui.Tester) {
 	t.Helper()
+	return startEngine(t, root, e, p)
+}
+
+func startEngine(t *testing.T, root string, e jobs.Engine, p *fakePhone) (*app, *ui.Tester) {
+	t.Helper()
 	a := newApp(root, e, p)
 	tt := ui.NewTester(a.view, 360, 2400)
 	t.Cleanup(func() {
@@ -381,14 +386,127 @@ func TestCheckReuse(t *testing.T) {
 	until(t, tt, "fresh check", func() bool { return calls.Load() == 2 && tt.HasText("Pilih format") })
 	a.connectionChanged(phone.Connection{Transport: "cellular", Validated: true})
 	tt.Frame()
-	if !tt.HasText("Data seluler") || tt.HasText("Pilih format") || a.recent.result != nil {
+	// The engine renews what the new network cannot use: nothing to ask again.
+	if !tt.HasText("Data seluler") || !tt.HasText("Pilih format") {
 		t.Fatalf("changed network: %q", tt.Texts())
 	}
 	a.connectionChanged(phone.Connection{Transport: "offline"})
+	a.input.Set("https://youtu.be/bbbbbbbbbbb")
+	tt.Frame()
 	click(t, tt, "Cek tautan")
 	if !tt.HasText("Hubungkan HP") || a.looking.Peek() || calls.Load() != 2 {
 		t.Fatal("offline lookup")
 	}
+}
+
+// Android reports the network again when it only checked it, or a VPN joins.
+// A check under way goes on, and its result stays: starting over would ask
+// YouTube once more for nothing.
+func TestCheckSurvivesNetworkReports(t *testing.T) {
+	var calls atomic.Int32
+	release := make(chan struct{})
+	e := &movingEngine{fakeEngine: fakeEngine{look: func(ctx context.Context) (*engine.Lookup, error) {
+		calls.Add(1)
+		select {
+		case <-release:
+			return video(), nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}}}
+	a, tt := startEngine(t, t.TempDir(), e, &fakePhone{})
+	a.connectionChanged(phone.Connection{Network: 1, Transport: "wifi", Validated: true})
+	a.share(watch)
+	until(t, tt, "check", func() bool { return calls.Load() == 1 })
+	a.connectionChanged(phone.Connection{Network: 1, Transport: "wifi"})
+	a.connectionChanged(phone.Connection{Network: 1, Transport: "wifi", Validated: true})
+	if e.moved.Load() != 0 {
+		t.Fatal("a network checked again is no other network")
+	}
+	a.connectionChanged(phone.Connection{Network: 2, Transport: "wifi", Validated: true})
+	if e.moved.Load() != 1 {
+		t.Fatal("another Wi-Fi network was not told to the engine")
+	}
+	if !a.looking.Peek() {
+		t.Fatal("the check was given up")
+	}
+	close(release)
+	until(t, tt, "choices", func() bool { return tt.HasText("Pilih format") })
+	a.connectionChanged(phone.Connection{Network: 3, Transport: "vpn", Validated: true})
+	tt.Frame()
+	if !tt.HasText("Pilih format") || calls.Load() != 1 {
+		t.Fatalf("%d checks, shown %q", calls.Load(), tt.Texts())
+	}
+}
+
+// movingEngine is a fakeEngine that hears of network changes.
+type movingEngine struct {
+	fakeEngine
+	moved atomic.Int32
+}
+
+func (e *movingEngine) NetworkChanged() { e.moved.Add(1) }
+
+// A result is good for as long as its URLs are: the user may take minutes
+// to choose, and save the same video in a second format.
+func TestResultServesSeveralDownloads(t *testing.T) {
+	var calls atomic.Int32
+	e := &fakeEngine{
+		look: func(context.Context) (*engine.Lookup, error) {
+			calls.Add(1)
+			r := video()
+			r.Media.Expires = time.Now().Add(6 * time.Hour)
+			return r, nil
+		},
+		run: func(ctx context.Context, _ engine.Job, _ func(engine.Progress)) (*engine.Result, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		},
+	}
+	a, tt := start(t, t.TempDir(), e, &fakePhone{})
+	a.share(watch)
+	until(t, tt, "choices", func() bool { return tt.HasText("Pilih format") })
+	if left := time.Until(a.recent.until); left < 5*time.Hour || left > 6*time.Hour {
+		t.Fatalf("kept for %v", left)
+	}
+	click(t, tt, "Unduh video")
+	a.share(watch)
+	until(t, tt, "choices again", func() bool { return tt.HasText("Pilih format") })
+	a.selected.Set(1)
+	tt.Frame()
+	click(t, tt, "Unduh audio")
+	if n := len(a.queue.Snapshot()); n != 2 || calls.Load() != 1 {
+		t.Fatalf("%d jobs from %d checks, want 2 from 1", n, calls.Load())
+	}
+}
+
+// A download waiting for the network goes on when the phone has one, not at
+// its next try up to two minutes later.
+func TestDownloadGoesOnWhenConnected(t *testing.T) {
+	var runs atomic.Int32
+	e := &fakeEngine{
+		look: func(context.Context) (*engine.Lookup, error) { return video(), nil },
+		run: func(ctx context.Context, _ engine.Job, _ func(engine.Progress)) (*engine.Result, error) {
+			if runs.Add(1) == 1 {
+				return nil, apperr.New(apperr.Offline, "cut off")
+			}
+			<-ctx.Done()
+			return nil, ctx.Err()
+		},
+	}
+	a, tt := start(t, t.TempDir(), e, &fakePhone{})
+	a.connectionChanged(phone.Connection{Network: 1, Transport: "wifi", Validated: true})
+	a.share(watch)
+	until(t, tt, "choices", func() bool { return tt.HasText("Pilih format") })
+	click(t, tt, "Unduh video")
+	until(t, tt, "wait", func() bool { return tt.HasText("Koneksi terputus") })
+	a.connectionChanged(phone.Connection{Transport: "offline"})
+	a.connectionChanged(phone.Connection{Network: 2, Transport: "wifi"})
+	if runs.Load() != 1 {
+		t.Fatal("tried before the network had internet")
+	}
+	a.connectionChanged(phone.Connection{Network: 2, Transport: "wifi", Validated: true})
+	until(t, tt, "second run", func() bool { return runs.Load() == 2 })
 }
 
 func TestVerificationActions(t *testing.T) {

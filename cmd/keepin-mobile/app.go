@@ -293,7 +293,7 @@ func message(err error) string {
 func refusalMessage(why apperr.Refusal) string {
 	switch why {
 	case apperr.VerifyHuman:
-		return "YouTube meminta verifikasi bahwa kamu bukan bot. Kamu bisa menonton di YouTube. Keepin tidak memakai sesi login YouTube."
+		return "YouTube meminta verifikasi bahwa kamu bukan bot, jadi Keepin berhenti di sini. Coba lagi nanti, atau tonton videonya di YouTube. Login di YouTube tidak memengaruhi Keepin."
 	case apperr.Unauthorized:
 		return "YouTube meminta autentikasi (HTTP 401)."
 	case apperr.Forbidden:
@@ -321,20 +321,50 @@ type lookupCache struct {
 	result *engine.Lookup
 }
 
+// remember keeps a result for as long as its URLs are served, so that
+// taking time over the choice, or saving the same video in a second format,
+// asks YouTube nothing more. The wall clock counts a phone's sleep.
+func remember(id string, r *engine.Lookup) lookupCache {
+	until := time.Now().Round(0).Add(2 * time.Minute)
+	if r.Media != nil {
+		if e := r.Media.Expires.Round(0).Add(-10 * time.Minute); e.After(until) {
+			until = e
+		}
+	}
+	return lookupCache{id, until, r}
+}
+
+func (c lookupCache) holds(id string) bool {
+	return c.result != nil && c.id == id && time.Now().Round(0).Before(c.until)
+}
+
+// connectionChanged follows the phone's default network. A result stays:
+// the engine renews a URL another network's address is refused, once, and
+// only when it is. A refused check is never repeated here.
 func (a *app) connectionChanged(state phone.Connection) {
 	before := a.connection.Peek()
 	a.connection.Set(state)
-	if before.Transport == "" && state.Transport != "offline" {
+	if state.Transport == "offline" {
+		a.diagnostic.Set("")
+		if a.looking.Peek() {
+			a.stopLookup()
+			a.status.Set("Koneksi terputus. Cek lagi setelah tersambung.")
+		}
 		return
 	}
-	// The plugin also reports a different network of the same kind.
-	// Don't retry a refusal, or interfere with transfers and their checkpoints.
-	a.diagnostic.Set("")
-	a.recent = lookupCache{}
-	if a.lookup.Peek() != nil || a.looking.Peek() {
-		a.stopLookup()
-		a.lookup.Set(nil)
-		a.status.Set("Koneksi berubah. Cek lagi tautan ini.")
+	if before.Transport == "" {
+		return
+	}
+	// Android also reports a network it only checked again.
+	moved := before.Network != state.Network || before.Transport != state.Transport
+	if moved {
+		a.diagnostic.Set("")
+		if e, ok := a.engine.(interface{ NetworkChanged() }); ok {
+			e.NetworkChanged()
+		}
+	}
+	if state.Validated && (moved || !before.Validated) {
+		a.queue.NetworkBack()
 	}
 }
 
@@ -362,7 +392,7 @@ func (a *app) check() {
 	a.diagnostic.Set("")
 	a.refused.Set("")
 	l, err := link.ParseText(a.checkedInput)
-	if err == nil && l.Platform == link.YouTube && l.ID == a.recent.id && time.Now().Before(a.recent.until) {
+	if err == nil && l.Platform == link.YouTube && a.recent.holds(l.ID) {
 		if a.lookup.Peek() == nil {
 			a.selected.Set(firstChoice(a.recent.result.Options))
 			a.lookup.Set(a.recent.result)
@@ -371,7 +401,6 @@ func (a *app) check() {
 		return
 	}
 	a.lookup.Set(nil)
-	a.recent = lookupCache{}
 	if err != nil {
 		a.status.Set(message(err))
 		return
@@ -413,7 +442,7 @@ func (a *app) check() {
 				a.refused.Set(l.URL)
 			}
 			if err == nil {
-				a.recent = lookupCache{l.ID, time.Now().Add(2 * time.Minute), result}
+				a.recent = remember(l.ID, result)
 				a.selected.Set(firstChoice(result.Options))
 				a.lookup.Set(result)
 			}
@@ -444,12 +473,6 @@ func (a *app) download() {
 	if r == nil || i < 0 || i >= len(r.Options) {
 		return
 	}
-	if !time.Now().Before(a.recent.until) {
-		a.lookup.Set(nil)
-		a.recent = lookupCache{}
-		a.status.Set("Hasil cek sudah kedaluwarsa. Cek lagi tautan ini.")
-		return
-	}
 	opt := r.Options[i]
 	j, err := a.queue.AddChosen(r.Media, opt, a.dir)
 	switch {
@@ -464,7 +487,6 @@ func (a *app) download() {
 		// The button said so: Unduh tanpa suara.
 		_ = a.queue.AllowNoAudio(j.ID)
 	}
-	a.recent = lookupCache{}
 	a.lookup.Set(nil)
 	a.diagnostic.Set("")
 	a.checkedInput = ""

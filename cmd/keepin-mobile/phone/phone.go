@@ -79,6 +79,9 @@ func Gallery(ctx context.Context, path, name, mime string) (string, error) {
 
 // Connection describes Android's default route, without network identifiers.
 type Connection struct {
+	// Network numbers the default networks of this run: another number is
+	// another network, even of the same kind.
+	Network   int    `json:"network"`
 	Transport string `json:"transport"`
 	Validated bool   `json:"validated"`
 	Portal    bool   `json:"portal"`
