@@ -33,6 +33,19 @@ func hdCiphered(f *fakeYouTube) {
 
 func top(opts []planner.Option) int { return topClass(opts) }
 
+func TestNativeOnlyHostKeepsAvailableQuality(t *testing.T) {
+	f := newFake(t)
+	hdCiphered(f)
+	e := newEngine(f)
+	lk, err := e.Lookup(context.Background(), "https://youtu.be/"+videoID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if top(lk.Options) != 360 || lk.Needs != "" {
+		t.Fatalf("got %dp, needs %q, want native 360p without tools", top(lk.Options), lk.Needs)
+	}
+}
+
 // When the native route lost HD it asks the fallback, but keeps its own
 // formats should yt-dlp fail or offer less; a component still missing is
 // asked for (review of the owner's fixes).

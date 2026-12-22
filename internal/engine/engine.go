@@ -184,6 +184,11 @@ func (e *Engine) Lookup(ctx context.Context, text string) (*Lookup, error) {
 			}
 		}
 	}
+	// A host without a fallback client (Android) cannot install tools.
+	// Keep native formats when only a better format needs the fallback.
+	if native != nil && e.YtDlp == nil && ctx.Err() == nil {
+		return native, nil
+	}
 	m, err = e.viaYtDlp(ctx, l)
 	if err != nil {
 		// A component still to install is asked for (the user can say
