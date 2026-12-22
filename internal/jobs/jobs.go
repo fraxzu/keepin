@@ -75,10 +75,14 @@ type Job struct {
 	// Line its line number in that paste.
 	Group, Line int
 	Title       string
-	Platform    string
-	PageURL     string
-	MediaID     string
-	OptionID    string
+	// Author and Duration are what the platform said of the media, "" and
+	// 0 when it did not or the job is from an older Keepin.
+	Author   string
+	Duration time.Duration
+	Platform string
+	PageURL  string
+	MediaID  string
+	OptionID string
 	// Option describes the chosen format; Container is its extension's.
 	Option    planner.Option
 	HasOption bool
@@ -143,6 +147,10 @@ type Summary struct {
 // ErrDuplicate is returned when the same choice is already queued and
 // unfinished: one action makes one job (PRD 4.1).
 var ErrDuplicate = errors.New("jobs: already queued")
+
+func (j *Job) describe(m *platform.Media) {
+	j.Title, j.Author, j.Duration = m.Title, m.Author, m.Duration
+}
 
 type entry struct {
 	job    Job
@@ -287,7 +295,7 @@ func (m *Manager) AddChosen(media *platform.Media, opt planner.Option, dir strin
 	e := m.newEntryLocked(0, 0)
 	e.media = media
 	e.text = media.PageURL // to read it again (a new start, a restart)
-	e.job.Title = media.Title
+	e.job.describe(media)
 	e.job.Platform = media.Platform
 	e.job.PageURL = media.PageURL
 	e.job.MediaID = media.ID
@@ -869,7 +877,7 @@ func (m *Manager) lookup(ctx context.Context, e *entry, gen int) {
 		// The answer came after the user paused or canceled: nothing
 		// starts, and the link is read again when the job goes on, for
 		// URLs of the moment (second review of Phase 4).
-		e.job.Title = lk.Media.Title
+		e.job.describe(lk.Media)
 		if e.canceling {
 			e.job.State = Canceled
 			m.discardLocked(e)
@@ -880,7 +888,7 @@ func (m *Manager) lookup(ctx context.Context, e *entry, gen int) {
 		return
 	}
 	e.media = lk.Media
-	e.job.Title = lk.Media.Title
+	e.job.describe(lk.Media)
 	if e.job.HasOption {
 		// Read again to go on: the format chosen before, if still offered.
 		if opt, ok := planner.Find(lk.Options, e.job.OptionID); ok {

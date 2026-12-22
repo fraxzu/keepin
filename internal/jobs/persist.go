@@ -32,6 +32,8 @@ type Record struct {
 	Group    int    `json:"group,omitempty"`
 	Line     int    `json:"line,omitempty"`
 	Title    string `json:"title"`
+	Author   string `json:"author,omitempty"`
+	Seconds  int    `json:"seconds,omitempty"`
 	Platform string `json:"platform"`
 	PageURL  string `json:"pageUrl"`
 	MediaID  string `json:"mediaId,omitempty"`
@@ -97,7 +99,8 @@ func (m *Manager) recordLocked(e *entry) (Record, bool) {
 	if j.State == Done || j.State == Canceled {
 		return Record{}, false
 	}
-	r := Record{ID: j.ID, Key: j.Key, Group: j.Group, Line: j.Line, Title: j.Title, Platform: j.Platform,
+	r := Record{ID: j.ID, Key: j.Key, Group: j.Group, Line: j.Line, Title: j.Title, Author: j.Author,
+		Seconds: int(j.Duration.Seconds()), Platform: j.Platform,
 		PageURL: j.PageURL, MediaID: j.MediaID, Pref: string(e.pref), Dir: j.Dir, State: j.State,
 		Attempt: j.Attempt, Err: j.Err, Refusal: j.Refusal, Duplicate: j.Duplicate, QuietOK: e.quietOK, Done: j.Done, Total: j.Total,
 		Interrupted: j.State != Paused || j.Interrupted}
@@ -150,7 +153,8 @@ func (m *Manager) Restore(q Saved) {
 		}
 		m.nextID = max(m.nextID, r.ID)
 		e := &entry{pref: planner.Preference(r.Pref), quietOK: r.QuietOK, text: r.PageURL, cp: r.Resume}
-		e.job = Job{ID: r.ID, Key: r.Key, Group: r.Group, Line: r.Line, Title: r.Title, Platform: r.Platform,
+		e.job = Job{ID: r.ID, Key: r.Key, Group: r.Group, Line: r.Line, Title: r.Title, Author: r.Author,
+			Duration: time.Duration(r.Seconds) * time.Second, Platform: r.Platform,
 			PageURL: r.PageURL, MediaID: r.MediaID, Dir: r.Dir, Attempt: max(r.Attempt, 1), ETA: -1,
 			Done: r.Done, Total: r.Total, Duplicate: r.Duplicate}
 		if r.Option != nil {

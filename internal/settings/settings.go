@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -58,6 +59,13 @@ type Settings struct {
 	// "beta"; empty follows the running version (a pre-release follows
 	// Beta).
 	UpdateChannel string `json:"updateChannel,omitempty"`
+	// Gallery is whether a phone also puts each finished file into its
+	// shared gallery, and CopyTo a folder of the user's, as Android names
+	// it ("content://…"), that gets a copy; CopyToName is how it reads.
+	// Newer members of schema 1, which Windows leaves alone.
+	Gallery    bool   `json:"gallery,omitempty"`
+	CopyTo     string `json:"copyTo,omitempty"`
+	CopyToName string `json:"copyToName,omitempty"`
 	// SeenVersion is the Keepin version whose start was last recorded: a
 	// newer one shows What's New once. Missing in a profile of Keepin
 	// 0.5.0-beta.1 and before.
@@ -123,6 +131,9 @@ func (s Settings) Normalize() Settings {
 	}
 	if s.Folder != "" && !filepath.IsAbs(s.Folder) {
 		s.Folder = ""
+	}
+	if !strings.HasPrefix(s.CopyTo, "content://") {
+		s.CopyTo, s.CopyToName = "", ""
 	}
 	if s.UpdateChannel != "stable" && s.UpdateChannel != "beta" {
 		s.UpdateChannel = ""

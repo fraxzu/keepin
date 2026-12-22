@@ -148,3 +148,35 @@ func TestChangesAreAnnounced(t *testing.T) {
 		t.Errorf("announced lengths %v", seen)
 	}
 }
+
+// Change edits one entry and keeps its key; older files have no creator.
+func TestChange(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.json")
+	s := New(path, nil)
+	if err := s.Load(); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"a", "b"} {
+		if err := s.Add(Entry{Key: k, Title: "Video " + k}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	calls := 0
+	s.OnChange(func() { calls++ })
+	if err := s.Change("a", func(e *Entry) { e.Key, e.Author, e.Seconds = "x", "Dapur Kita", 75 }); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Change("a", func(*Entry) {})
+	_ = s.Change("none", func(e *Entry) { e.Title = "?" })
+	if calls != 1 {
+		t.Errorf("%d changes told, want 1", calls)
+	}
+	again := New(path, nil)
+	if err := again.Load(); err != nil {
+		t.Fatal(err)
+	}
+	got := again.Entries()
+	if len(got) != 2 || got[1].Key != "a" || got[1].Seconds != 75 || !got[1].Match("dapur", "") || got[0].Match("dapur", "") {
+		t.Fatalf("entries %+v", got)
+	}
+}

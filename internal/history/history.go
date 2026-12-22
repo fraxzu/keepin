@@ -36,6 +36,10 @@ type Entry struct {
 	Size int64     `json:"size"`
 	Path string    `json:"path"`
 	At   time.Time `json:"at"`
+	// Author and Seconds are the creator and length, when known. Newer
+	// members of schema 1: an older Keepin ignores them.
+	Author  string `json:"author,omitempty"`
+	Seconds int    `json:"seconds,omitempty"`
 }
 
 type file struct {
@@ -153,6 +157,39 @@ func (s *Store) Add(e Entry) error {
 	return nil
 }
 
+// Change edits the entry of key, if there is one, and saves it. Its key
+// stays.
+func (s *Store) Change(key string, edit func(*Entry)) error {
+	didChange := false
+	defer func() {
+		if didChange {
+			s.changed() // after the lock is let go
+		}
+	}()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.entries {
+		if s.entries[i].Key != key {
+			continue
+		}
+		e := s.entries[i]
+		edit(&e)
+		e.Key = key
+		if e == s.entries[i] {
+			return nil
+		}
+		next := append([]Entry(nil), s.entries...)
+		next[i] = e
+		if err := s.saveLocked(next); err != nil {
+			return err
+		}
+		s.entries = next
+		didChange = true
+		return nil
+	}
+	return nil
+}
+
 // Remove deletes the entry of key, never its file.
 func (s *Store) Remove(key string) error {
 	didChange := false
@@ -209,10 +246,10 @@ func (s *Store) saveLocked(entries []Entry) error {
 }
 
 // Match reports whether an entry's title holds query, ignoring case, and
-// it is of platform ("" for any).
+// it is of platform ("" for any). The creator's name counts as the title.
 func (e Entry) Match(query, platform string) bool {
 	if platform != "" && e.Platform != platform {
 		return false
 	}
-	return query == "" || strings.Contains(strings.ToLower(e.Title), strings.ToLower(strings.TrimSpace(query)))
+	return query == "" || strings.Contains(strings.ToLower(e.Title+"\n"+e.Author), strings.ToLower(strings.TrimSpace(query)))
 }

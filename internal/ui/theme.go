@@ -29,6 +29,9 @@ var figtreeSemiBold []byte
 
 var fontsOnce sync.Once
 
+// FontRegular is the file of Figtree Regular, for text the system draws.
+func FontRegular() []byte { return figtreeRegular }
+
 // RegisterFonts registers Figtree (SIL OFL 1.1), Keepin Web's typeface.
 // Characters Figtree lacks fall back to the system's (Segoe UI).
 func RegisterFonts() error {
