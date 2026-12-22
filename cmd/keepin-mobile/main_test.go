@@ -351,6 +351,26 @@ func TestGalleryFallback(t *testing.T) {
 	until(t, tt, "copy", func() bool { return tt.HasText("Salinan tersimpan.") })
 }
 
+func TestRefusalMessages(t *testing.T) {
+	for why, want := range map[apperr.Refusal]string{
+		apperr.VerifyHuman: "bukan bot", apperr.Unauthorized: "HTTP 401",
+		apperr.Forbidden: "HTTP 403", 0: "Sumber menolak",
+	} {
+		err := &apperr.Error{Code: apperr.SourceRefused, Refusal: why, Detail: "secret"}
+		if text := message(err); !strings.Contains(text, want) || strings.Contains(text, "secret") {
+			t.Errorf("lookup: %s", text)
+		}
+		j := jobs.Job{State: jobs.Failed, Err: apperr.SourceRefused, Refusal: why, Done: 58600000, ErrDetail: "secret"}
+		if text := jobText(j); !strings.Contains(text, want) || !strings.Contains(text, "58,6 MB") || strings.Contains(text, "secret") {
+			t.Errorf("checkpoint: %s", text)
+		}
+		j.Done = 0
+		if text := jobText(j); !strings.Contains(text, "dari awal") {
+			t.Errorf("no checkpoint: %s", text)
+		}
+	}
+}
+
 func TestTexts(t *testing.T) {
 	down := jobs.Job{State: jobs.Downloading, Title: "A", Done: 1, Total: 4}
 	if !strings.Contains(jobText(down), "25%") {

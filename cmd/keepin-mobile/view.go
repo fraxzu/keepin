@@ -156,10 +156,11 @@ func (a *app) jobCard(id int) {
 			err      apperr.Code
 			pausable bool
 			choices  int
+			restart  bool
 		}
 		ui.DynamicOn(func() face {
 			j := a.job(id)
-			return face{j.State, j.Err, j.Pausable, len(j.Options)}
+			return face{j.State, j.Err, j.Pausable, len(j.Options), j.State == jobs.Failed && j.Err == apperr.SourceRefused && j.Done == 0}
 		}, func(face) { a.jobActions(ui.Untrack(func() jobs.Job { return a.job(id) })) })
 	})
 }
@@ -191,6 +192,8 @@ func (a *app) jobActions(j jobs.Job) {
 			main("Coba lagi", func() { q.Resume(id) })
 		case j.State == jobs.NeedsAction && j.Err == apperr.RestartNeeded:
 			main("Unduh dari awal", func() { q.StartOver(id) })
+		case j.State == jobs.Failed && j.Err == apperr.SourceRefused && j.Done == 0:
+			main("Unduh ulang", func() { q.Retry(id) })
 		case j.State == jobs.Failed:
 			main("Coba lagi", func() { q.Retry(id) })
 		}

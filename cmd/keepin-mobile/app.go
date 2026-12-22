@@ -239,8 +239,23 @@ func message(err error) string {
 		return ""
 	case errors.Is(err, context.Canceled) || apperr.CodeOf(err) == apperr.Canceled:
 		return "Dibatalkan."
+	case apperr.Is(err, apperr.SourceRefused):
+		return refusalMessage(apperr.RefusalOf(err))
 	default:
 		return codeMessage(apperr.CodeOf(err))
+	}
+}
+
+func refusalMessage(why apperr.Refusal) string {
+	switch why {
+	case apperr.VerifyHuman:
+		return "YouTube meminta verifikasi bahwa kamu bukan bot. Keepin tidak bisa menyelesaikan verifikasi ini."
+	case apperr.Unauthorized:
+		return "YouTube meminta autentikasi (HTTP 401)."
+	case apperr.Forbidden:
+		return "YouTube menolak akses (HTTP 403)."
+	default:
+		return "Sumber menolak akses ke media ini."
 	}
 }
 
@@ -334,7 +349,7 @@ func (a *app) download() {
 	go func() { _ = a.phone.AskNotifications(context.Background()) }()
 }
 
-// jobText describes a job in a line.
+// jobText describes the job and any recovery action.
 func jobText(j jobs.Job) string {
 	switch j.State {
 	case jobs.Waiting:
@@ -360,6 +375,14 @@ func jobText(j jobs.Job) string {
 		return s
 	case jobs.WaitingNetwork:
 		return "Koneksi terputus. Dilanjutkan otomatis saat tersambung."
+	case jobs.Failed:
+		if j.Err == apperr.SourceRefused {
+			s := refusalMessage(j.Refusal)
+			if j.Done > 0 {
+				return s + "\nTitik lanjut tercatat di " + i18n.Size(i18n.ID, j.Done) + ". Saat dicoba lagi, Keepin akan memeriksa apakah unduhan bisa dilanjutkan."
+			}
+			return s + "\nTidak ada titik lanjut. Jika dicoba lagi, unduhan akan dimulai dari awal."
+		}
 	case jobs.NeedsAction:
 		if j.Silent {
 			return "Video ini tidak memiliki suara."
