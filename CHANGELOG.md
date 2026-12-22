@@ -20,6 +20,10 @@ keeps every version there listed here.
 - What's New, shown once after Keepin is updated.
 - Update history in Settings: the versions this computer has run, and the
   notes of every release.
+- Android preview (`cmd/keepin-mobile`), built from source only: YouTube and
+  Shorts video or audio in the formats Keepin saves by itself, a queue with
+  pause, resume and recovery, downloads that go on in the background, links
+  from the Share sheet, and saving to the gallery.
 - Project documentation for contributors: development setup, architecture,
   licensing, security policy, and issue and pull request templates.
 
@@ -27,6 +31,13 @@ keeps every version there listed here.
 
 - Source, issues, downloads and release notes now live together at
   [fraxzu/keepin](https://github.com/fraxzu/keepin).
+
+### Fixed
+
+- A download whose network disappears without closing the connection stops
+  as offline after 30 seconds without data, and goes on by itself when the
+  connection is back. It used to stay at the same percentage.
+- The Windows icon's rounded corners are transparent instead of white.
 
 ## [0.5.0-beta.1] - 2026-12-21
 

@@ -146,6 +146,27 @@ leaves no file behind.
 TikTok, Instagram, Facebook and X, and YouTube's fallback, go through
 yt-dlp (`internal/platform/ytdlp`). MP3 is converted by FFmpeg.
 
+## Android app (preview)
+
+`cmd/keepin-mobile` is built by the MyGo CLI at the version `go.mod` names.
+It needs JDK 17, Android SDK platform 36 and an NDK (28.2.13676358 is what
+the preview is built with, installed under the SDK's `ndk` folder).
+
+```powershell
+go install github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.13
+mygo doctor
+mygo build -platform android/arm64   # phones: dist\android\keepin-<version>.apk
+mygo build -platform android/amd64   # x86_64 emulators, same file name
+```
+
+Without `android.keystore` in `mygo.json` the APK is signed with this
+machine's debug key: for tests only. Keep a release key outside the
+repository.
+
+An ARM64 release APK does not start on an x86_64 emulator: its translator
+lacks an instruction Go reads the processor's features with, which ARM
+phones have. Use the `android/amd64` build there.
+
 ## Package layout
 
 The shared core is pure Go and builds for Windows and Android alike. OS
@@ -154,6 +175,7 @@ code lives in adapters.
 ```
 cmd/keepin/               Keepin.exe, the Windows app (a host)
 cmd/keepin-engine/        command-line test tool (a host)
+cmd/keepin-mobile/        the Android app (a host); phone/ is its Kotlin side
 cmd/keepin-release/       the owner's offline release tool: keys, signing (host)
 internal/ui/              MyGo screens, theme, Figtree font, icons (UI)
 internal/jobs/            the download queue (core)
