@@ -15,6 +15,7 @@ import (
 	"keepin.my.id/desktop/internal/link"
 	"keepin.my.id/desktop/internal/platform/facebook"
 	"keepin.my.id/desktop/internal/platform/tikwm"
+	"keepin.my.id/desktop/internal/platform/ytdlp"
 	kui "keepin.my.id/desktop/internal/ui"
 )
 
@@ -67,11 +68,16 @@ const maxChunk = 2 << 20
 func newEngine() nativeEngine {
 	e := engine.New(hostfs.Local{})
 	e.MaxChunk = maxChunk
-	// Android runs no yt-dlp: these platforms are read here. They share the
-	// connections that a change of network closes.
+	// These two are read here, and share the connections that a change of
+	// network closes. The yt-dlp in the app reads the others, never YouTube:
+	// that takes more than Python (PRD 6.1).
 	tk, fb := tikwm.New(), facebook.New()
 	tk.HTTP.Transport, fb.HTTP.Transport = e.YouTube.HTTP.Transport, e.YouTube.HTTP.Transport
 	e.Readers = map[link.Platform]engine.Reader{link.TikTok: tk, link.Facebook: fb}
+	if t, ok := newYtDlp(); ok {
+		c := &ytdlp.Client{Runner: t, Tools: t, HTTP: e.HTTP}
+		e.Readers[link.Instagram], e.Readers[link.X] = c, c
+	}
 	return nativeEngine{e}
 }
 

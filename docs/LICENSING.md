@@ -18,7 +18,7 @@ rights to third-party media through a link or screenshot.
 | MP4 and M4A fixtures | [Synthetic test patterns and tone](../internal/media/mp4mux/testdata/README.md). |
 | Publisher verification data | The yt-dlp public key, detached signature and publisher checksum files in `internal/components` serve as verification inputs. Preserve their origin and bytes. |
 | Setup program | Inno Setup's own license is included in the notices. |
-| yt-dlp, FFmpeg and Deno | Optional downloads from the publishers. Keepin ships no copies of these programs. See the component table in the notices for the exact builds. |
+| yt-dlp, FFmpeg and Deno | Optional downloads from the publishers. Keepin for Windows ships no copies of these programs. The Android APK carries Python, OpenSSL, yt-dlp and certifi, unmodified. See the component table in the notices for the exact builds. |
 
 ## Check a distribution
 

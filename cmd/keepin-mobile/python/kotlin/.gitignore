@@ -1,0 +1,4 @@
+/build
+# Written by the fetch command.
+/src/main/assets
+/src/main/jniLibs

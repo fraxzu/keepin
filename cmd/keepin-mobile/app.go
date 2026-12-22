@@ -26,8 +26,8 @@ import (
 	"keepin.my.id/desktop/internal/platform/youtube"
 )
 
-// nativeEngine offers only what Keepin saves by itself: Android runs no
-// yt-dlp or FFmpeg. A job read again after a restart sees the same choices.
+// nativeEngine offers only what Keepin saves by itself: Android has no
+// FFmpeg. A job read again after a restart sees the same choices.
 type nativeEngine struct{ *engine.Engine }
 
 func (e nativeEngine) Lookup(ctx context.Context, text string) (*engine.Lookup, error) {

@@ -21,8 +21,8 @@ keeps every version there listed here.
 - Update history in Settings: the versions this computer has run, and the
   notes of every release.
 - Android preview (`cmd/keepin-mobile`), built from source only: YouTube and
-  Shorts, TikTok and public Facebook video or audio in the formats Keepin
-  saves by itself, with the video's picture, a queue with
+  Shorts, TikTok, Instagram, X and public Facebook video or audio in the
+  formats Keepin saves by itself, with the video's picture, a queue with
   pause, resume and recovery, downloads that go on in the background, links
   from the Share sheet, and saving to the gallery.
 - Project documentation for contributors: development setup, architecture,
@@ -47,6 +47,7 @@ keeps every version there listed here.
   sleeps, no longer holds a lookup for 70 seconds and ends it as offline.
 - A video whose picture and sound both need a new address asks YouTube once
   instead of twice.
+- Instagram's share links (`instagram.com/share/…`) are accepted.
 - The Windows icon's rounded corners are transparent instead of white.
 
 ## [0.5.0-beta.1] - 2026-12-21

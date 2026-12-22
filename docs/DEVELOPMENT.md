@@ -176,11 +176,23 @@ reach it, and the app you use every day keeps its data. `uiautomator dump`
 fails while progress is moving, so read progress from
 `dumpsys notification --noredact` or a screenshot.
 
-Android does not run yt-dlp. There `Engine.Readers` names what reads each
-other platform: `internal/platform/tikwm` sends the TikTok link to
-tikwm.com, the service Keepin Web uses, and `internal/platform/facebook`
-reads the post's public page. The app only shows platforms that have a
-reader. Windows sets no readers and keeps using yt-dlp.
+`Engine.Readers` names what reads each platform besides YouTube there.
+`internal/platform/tikwm` sends the TikTok link to tikwm.com, the service
+Keepin Web uses, and `internal/platform/facebook` reads the post's public
+page. Instagram and X go through yt-dlp. Android runs only programs that
+came with the app, so the APK carries Python, yt-dlp and certifi, which are
+not in this repository. Fetch them before building; each is of a fixed
+version and checked against its SHA-256:
+
+```powershell
+go run ./cmd/keepin-mobile/python/fetch
+```
+
+A build without them, or for an x86_64 emulator, leaves Instagram and X out:
+the app only shows platforms that have a reader. YouTube never goes through
+yt-dlp on Android. Windows sets no readers and keeps using the yt-dlp
+component. To move to another yt-dlp, change its URL and SHA-256 in
+`cmd/keepin-mobile/python/fetch/main.go`.
 
 ## Package layout
 
@@ -190,7 +202,8 @@ code lives in adapters.
 ```
 cmd/keepin/               Keepin.exe, the Windows app (a host)
 cmd/keepin-engine/        command-line test tool (a host)
-cmd/keepin-mobile/        the Android app (a host); phone/ is its Kotlin side
+cmd/keepin-mobile/        the Android app (a host); phone/ is its Kotlin side,
+                          python/ the Python that runs yt-dlp there
 cmd/keepin-release/       the owner's offline release tool: keys, signing (host)
 internal/ui/              MyGo screens, theme, Figtree font, icons (UI)
 internal/jobs/            the download queue (core)

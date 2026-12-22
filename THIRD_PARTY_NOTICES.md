@@ -46,6 +46,17 @@ The installer and the portable ZIP carry `LICENSE-MIT`, `LICENSE-GPL` and
 this file beside `Keepin.exe`. `keepin-release.exe`, the owner's release
 tool, uses only the Go standard library and is not distributed.
 
+The Android preview's APK does carry these, unmodified, fetched at build time
+by `cmd/keepin-mobile/python/fetch`. License texts for Python, yt-dlp and
+certifi are inside its `assets/keepinpy.zip`:
+
+| Component | Build | Publisher | License |
+| --- | --- | --- | --- |
+| [CPython](https://www.python.org/) | 3.14.11, aarch64-linux-android | Python Software Foundation | PSF-2.0 (its modules include libraries under their own licenses, among them zlib, bzip2, liblzma, zstd, libffi, expat and libmpdec) |
+| [OpenSSL](https://www.openssl.org/) | 3.5.10, from the CPython build | OpenSSL | Apache-2.0 |
+| [yt-dlp](https://github.com/yt-dlp/yt-dlp) | 2026.12.12, Python wheel | yt-dlp/yt-dlp | Unlicense |
+| [certifi](https://github.com/certifi/python-certifi) | 2026.11.20 | certifi | MPL-2.0 |
+
 The public key of yt-dlp's release signatures, `internal/components/keys/yt-dlp.asc`,
 is the yt-dlp project's own (`public.key` in its repository).
 
