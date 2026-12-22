@@ -120,7 +120,8 @@ func (c *Client) Fetch(ctx context.Context, l link.Link) (*platform.Media, error
 	if out.Author == "" {
 		out.Author = p.Author.User
 	}
-	for _, raw := range []string{p.Cover, p.Origin} {
+	// The whole frame, a WebP, before the smaller JPEG cut out of its middle.
+	for _, raw := range []string{p.Origin, p.Cover} {
 		if u := c.media(raw); u != "" {
 			// The service states no size; pictures are upright.
 			out.Thumbnails = append(out.Thumbnails, platform.Thumbnail{URL: u, Width: 9, Height: 16})
