@@ -2,17 +2,118 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
+	"keepin.my.id/desktop/cmd/keepin-mobile/phone"
 	"keepin.my.id/desktop/internal/apperr"
 	"keepin.my.id/desktop/internal/engine"
+	"keepin.my.id/desktop/internal/jobs"
 	"keepin.my.id/desktop/internal/planner"
 	"keepin.my.id/desktop/internal/platform"
 )
+
+// fakePhone records what the app asks of the phone.
+type fakePhone struct {
+	mu       sync.Mutex
+	shows    []phone.Work
+	idles    int
+	finished []string
+	gallery  func(name, mime string) (string, error)
+	copies   int
+}
+
+func (p *fakePhone) Show(w phone.Work) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.shows = append(p.shows, w)
+	return nil
+}
+func (p *fakePhone) Idle() error { p.mu.Lock(); defer p.mu.Unlock(); p.idles++; return nil }
+func (p *fakePhone) Finished(_, text string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.finished = append(p.finished, text)
+	return nil
+}
+func (p *fakePhone) AskNotifications(context.Context) error { return nil }
+func (p *fakePhone) Gallery(_ context.Context, _, name, mime string) (string, error) {
+	return p.gallery(name, mime)
+}
+func (p *fakePhone) SaveCopy(string, string) (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.copies++
+	return "content://copy", nil
+}
+func (p *fakePhone) Share(string) error        { return nil }
+func (p *fakePhone) Play(string, string) error { return errors.New("no player") }
+
+// fakeEngine answers lookups at once and runs jobs as run says.
+type fakeEngine struct {
+	look func(ctx context.Context) (*engine.Lookup, error)
+	run  func(ctx context.Context, job engine.Job, progress func(engine.Progress)) (*engine.Result, error)
+}
+
+func (e *fakeEngine) Lookup(ctx context.Context, _ string) (*engine.Lookup, error) {
+	return e.look(ctx)
+}
+func (e *fakeEngine) Run(ctx context.Context, job engine.Job, p func(engine.Progress)) (*engine.Result, error) {
+	return e.run(ctx, job, p)
+}
+
+func video() *engine.Lookup {
+	stream := []platform.Stream{{URL: "https://example.invalid/v"}}
+	return &engine.Lookup{
+		Media: &platform.Media{ID: "aaaaaaaaaaa", Platform: "youtube", Title: "Video uji", PageURL: "https://www.youtube.com/watch?v=aaaaaaaaaaa"},
+		Options: []planner.Option{
+			{ID: "720", Kind: planner.Video, Container: planner.MP4, Class: 720, Width: 1280, Height: 720, VideoCodec: "avc1.64001f", Streams: stream, Size: 2_000_000},
+			{ID: "m4a", Kind: planner.Audio, Container: planner.M4A, AudioCodec: "mp4a.40.2", Streams: stream, Size: 400_000},
+		},
+	}
+}
+
+const watch = "https://www.youtube.com/watch?v=aaaaaaaaaaa"
+
+func start(t *testing.T, root string, e *fakeEngine, p *fakePhone) (*app, *ui.Tester) {
+	t.Helper()
+	a := newApp(root, e, p)
+	tt := ui.NewTester(a.view, 360, 2400)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		a.close(ctx)
+		tt.Close()
+	})
+	return a, tt
+}
+
+// until draws frames until ok, which posts of other goroutines bring.
+func until(t *testing.T, tt *ui.Tester, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		tt.Frame()
+		if ok() {
+			return
+		}
+	}
+	t.Fatalf("no %s; shown: %q", what, tt.Texts())
+}
+
+func click(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	if err := tt.Click(label); err != nil {
+		t.Fatalf("%s: %v; shown: %q", label, err, tt.Texts())
+	}
+	tt.Frame()
+}
 
 func TestNativeOptions(t *testing.T) {
 	stream := []platform.Stream{{}}
@@ -21,43 +122,241 @@ func TestNativeOptions(t *testing.T) {
 		t.Fatalf("options = %+v", got)
 	}
 }
+
+func TestFirstChoice(t *testing.T) {
+	v := func(id string, class int) planner.Option {
+		return planner.Option{ID: id, Kind: planner.Video, Class: class}
+	}
+	audio := planner.Option{ID: "m4a", Kind: planner.Audio}
+	for want, opts := range map[int][]planner.Option{
+		2: {v("2160", 2160), v("1440", 1440), v("1080", 1080), v("720", 720), audio},
+		0: {v("2160", 2160), audio}, // nothing lower: the user sees its size
+	} {
+		if got := firstChoice(opts); got != want {
+			t.Errorf("choice %d, want %d", got, want)
+		}
+	}
+	if firstChoice([]planner.Option{audio}) != 0 {
+		t.Error("audio only")
+	}
+}
+
 func TestLibrary(t *testing.T) {
-	dir := t.TempDir()
+	root := t.TempDir()
+	dir, _ := storage(root)
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	for name, data := range map[string]string{"video.mp4": "ok", ".partial": "unfinished", "claimed.mp4": ""} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Mkdir(filepath.Join(dir, ".keepin-01"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	a := newApp(dir)
+	a, _ := start(t, root, &fakeEngine{}, &fakePhone{})
 	files := a.files.Peek()
 	if len(files) != 1 || files[0].Name() != "video.mp4" {
 		t.Fatalf("files = %v", files)
 	}
 }
-func TestPhoneInput(t *testing.T) {
-	a := newApp(t.TempDir())
-	tt := ui.NewTester(a.view, 320, 640)
-	defer tt.Close()
-	if err := tt.Click("Cek tautan"); err != nil {
-		t.Fatal(err)
+
+// What an ended process left goes, but nothing a saved job goes on with
+// and no finished file.
+func TestSweep(t *testing.T) {
+	dir := t.TempDir()
+	for _, d := range []string{".keepin-0a1b", ".keepin-ffff", ".keepin-notes"} {
+		if err := os.Mkdir(filepath.Join(dir, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if a.busy.Peek() || a.status.Peek() == "" {
+	for name, data := range map[string]string{"done.mp4": "x", "orphan.mp4": "", "claimed.mp4": ""} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sweep(dir, jobs.Saved{Jobs: []jobs.Record{{Key: "0a1b", Resume: &engine.Checkpoint{Final: filepath.Join(dir, "claimed.mp4")}}}})
+	entries, _ := os.ReadDir(dir)
+	var left []string
+	for _, e := range entries {
+		left = append(left, e.Name())
+	}
+	if got := strings.Join(left, " "); got != ".keepin-0a1b .keepin-notes claimed.mp4 done.mp4" {
+		t.Fatalf("left: %s", got)
+	}
+}
+
+func TestPhoneInput(t *testing.T) {
+	a, tt := start(t, t.TempDir(), &fakeEngine{}, &fakePhone{})
+	click(t, tt, "Cek tautan")
+	if a.looking.Peek() || a.status.Peek() == "" {
 		t.Fatal("missing invalid link feedback")
 	}
 	a.input.Set("https://www.instagram.com/reel/ABC123/")
 	a.check()
-	if a.busy.Peek() || !strings.Contains(a.status.Peek(), "YouTube") {
+	if a.looking.Peek() || !strings.Contains(a.status.Peek(), "YouTube") {
 		t.Fatal(a.status.Peek())
 	}
 }
-func TestStatus(t *testing.T) {
-	if !strings.Contains(progressText(engine.Progress{Done: 1, Total: 4}), "25%") {
+
+// The whole way: a link, a choice, progress, and the file in the list.
+func TestDownload(t *testing.T) {
+	root := t.TempDir()
+	dir, _ := storage(root)
+	step := make(chan struct{})
+	e := &fakeEngine{
+		look: func(context.Context) (*engine.Lookup, error) { return video(), nil },
+		run: func(ctx context.Context, job engine.Job, progress func(engine.Progress)) (*engine.Result, error) {
+			if job.Option.ID != "m4a" {
+				t.Errorf("option %s", job.Option.ID)
+			}
+			progress(engine.Progress{Stage: engine.StageDownloading, Done: 100_000, Total: 400_000})
+			<-step
+			path := filepath.Join(job.Dir, "Video uji.m4a")
+			if err := os.MkdirAll(job.Dir, 0o700); err != nil {
+				return nil, err
+			}
+			return &engine.Result{Path: path, Size: 5}, os.WriteFile(path, []byte("audio"), 0o600)
+		},
+	}
+	p := &fakePhone{gallery: func(name, mime string) (string, error) { return "Music/Keepin", nil }}
+	a, tt := start(t, root, e, p)
+	a.input.Set(watch)
+	click(t, tt, "Cek tautan")
+	until(t, tt, "options", func() bool { return tt.HasText("Pilih format") })
+	click(t, tt, a.lookup.Peek().Options[1].Label()+" · 400 KB")
+	click(t, tt, "Unduh audio")
+	until(t, tt, "progress", func() bool { return tt.HasText("Mengunduh 25%") })
+	until(t, tt, "service", func() bool {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		return len(p.shows) > 0 && p.shows[len(p.shows)-1].Percent == 25
+	})
+	close(step)
+	until(t, tt, "file", func() bool { return tt.HasText("Video uji.m4a") && !tt.HasText("Antrean") })
+	until(t, tt, "service end", func() bool { p.mu.Lock(); defer p.mu.Unlock(); return p.idles == 1 && len(p.finished) == 1 })
+	click(t, tt, "Simpan ke galeri")
+	until(t, tt, "gallery", func() bool { return tt.HasText("Tersimpan di Music/Keepin.") })
+	click(t, tt, "Putar")
+	until(t, tt, "no player", func() bool { return tt.HasText("Tidak ada aplikasi") })
+	click(t, tt, "Lainnya")
+	click(t, tt, "Hapus dari Keepin")
+	if _, err := os.Stat(filepath.Join(dir, "Video uji.m4a")); err != nil {
+		t.Fatal("deleted before the user confirmed")
+	}
+	click(t, tt, "Ya, hapus")
+	until(t, tt, "empty list", func() bool { return tt.HasText("Belum ada unduhan") })
+}
+
+func TestPauseResumeCancel(t *testing.T) {
+	runs := make(chan struct{}, 8)
+	e := &fakeEngine{
+		look: func(context.Context) (*engine.Lookup, error) { return video(), nil },
+		run: func(ctx context.Context, _ engine.Job, progress func(engine.Progress)) (*engine.Result, error) {
+			progress(engine.Progress{Stage: engine.StageDownloading, Done: 1, Total: 2})
+			runs <- struct{}{}
+			<-ctx.Done()
+			return nil, context.Cause(ctx)
+		},
+	}
+	a, tt := start(t, t.TempDir(), e, &fakePhone{})
+	a.input.Set(watch)
+	a.check()
+	until(t, tt, "options", func() bool { return tt.HasText("Unduh video") })
+	click(t, tt, "Unduh video")
+	<-runs
+	until(t, tt, "pause", func() bool { return tt.HasExactText("Jeda") })
+	a.pauseAll() // the notification's button
+	until(t, tt, "paused", func() bool { return tt.HasText("Dijeda") })
+	if w := workOf(a.queue.Snapshot()); w != nil {
+		t.Fatalf("a paused queue keeps the service: %+v", w)
+	}
+	click(t, tt, "Lanjutkan")
+	<-runs
+	until(t, tt, "running", func() bool { return tt.HasExactText("Jeda") })
+	click(t, tt, "Batalkan")
+	until(t, tt, "canceled", func() bool { return tt.HasText("Unduhan dibatalkan.") && !tt.HasText("Antrean") })
+}
+
+// A download cut off as the process ended waits for the user at the next
+// start.
+func TestRestored(t *testing.T) {
+	root := t.TempDir()
+	run := make(chan struct{}, 1)
+	e := &fakeEngine{
+		look: func(context.Context) (*engine.Lookup, error) { return video(), nil },
+		run: func(ctx context.Context, _ engine.Job, _ func(engine.Progress)) (*engine.Result, error) {
+			run <- struct{}{}
+			<-ctx.Done()
+			return nil, context.Cause(ctx)
+		},
+	}
+	first := newApp(root, e, &fakePhone{})
+	if _, err := first.queue.AddChosen(video().Media, video().Options[0], first.dir); err != nil {
+		t.Fatal(err)
+	}
+	<-run
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	first.close(ctx)
+	_, tt := start(t, root, e, &fakePhone{})
+	until(t, tt, "restored job", func() bool { return tt.HasText("Terhenti saat Keepin ditutup") && tt.HasText("Lanjutkan") })
+	click(t, tt, "Lanjutkan")
+	<-run
+}
+
+// An answer that comes after the lookup was canceled or replaced by a
+// shared link is not shown.
+func TestStaleLookup(t *testing.T) {
+	first := make(chan struct{})
+	var n atomic.Int32
+	e := &fakeEngine{look: func(ctx context.Context) (*engine.Lookup, error) {
+		if n.Add(1) == 1 {
+			<-first
+			old := video()
+			old.Media.Title = "Lama"
+			return old, nil
+		}
+		return video(), nil
+	}}
+	a, tt := start(t, t.TempDir(), e, &fakePhone{})
+	a.share("Tonton ini " + watch)
+	until(t, tt, "lookup", func() bool { return tt.HasText("Memeriksa tautan") && n.Load() == 1 })
+	a.share("Tonton ini https://youtu.be/bbbbbbbbbbb")
+	until(t, tt, "second answer", func() bool { return tt.HasText("Video uji") })
+	close(first)
+	time.Sleep(50 * time.Millisecond)
+	tt.Frame()
+	if tt.HasText("Lama") || !tt.HasText("Video uji") {
+		t.Fatalf("shown: %q", tt.Texts())
+	}
+	// A changed link takes the choices of the old one away.
+	a.input.Set("https://youtu.be/ccccccccccc")
+	tt.Frame()
+	if tt.HasText("Pilih format") {
+		t.Fatal("choices of another link")
+	}
+}
+
+func TestGalleryFallback(t *testing.T) {
+	root := t.TempDir()
+	dir, _ := storage(root)
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.mp4"), []byte("v"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := &fakePhone{gallery: func(string, string) (string, error) { return "", errors.ErrUnsupported }}
+	_, tt := start(t, root, &fakeEngine{}, p)
+	click(t, tt, "Simpan ke galeri")
+	until(t, tt, "copy", func() bool { return tt.HasText("Salinan tersimpan.") })
+}
+
+func TestTexts(t *testing.T) {
+	down := jobs.Job{State: jobs.Downloading, Title: "A", Done: 1, Total: 4}
+	if !strings.Contains(jobText(down), "25%") {
 		t.Fatal("incorrect progress")
 	}
-	if strings.Contains(progressText(engine.Progress{Done: 2}), "%") {
+	if strings.Contains(jobText(jobs.Job{State: jobs.Downloading, Done: 2}), "%") {
 		t.Fatal("unknown length has percentage")
 	}
 	if message(context.Canceled) != "Dibatalkan." {
@@ -65,5 +364,17 @@ func TestStatus(t *testing.T) {
 	}
 	if !strings.Contains(message(apperr.NeedTool("yt-dlp", "required")), "Android") {
 		t.Fatal("desktop component prompt")
+	}
+	if workOf(nil) != nil || workOf([]jobs.Job{{State: jobs.Paused}, {State: jobs.Failed}}) != nil {
+		t.Fatal("service without work")
+	}
+	w := workOf([]jobs.Job{{State: jobs.Waiting, Title: "B"}, down})
+	if w == nil || w.Title != "A" || w.Percent != 25 || !strings.Contains(w.Text, "1 lagi") {
+		t.Fatalf("work %+v", w)
+	}
+	for name, want := range map[string]string{"a.MP4": "video/mp4", "a.m4a": "audio/mp4", "a.webm": "audio/webm", "a": "application/octet-stream"} {
+		if got := mimeOf(name); got != want {
+			t.Errorf("%s: %s", name, got)
+		}
 	}
 }

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,8 +10,10 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"keepin.my.id/desktop/internal/apperr"
 	"keepin.my.id/desktop/internal/engine"
 	"keepin.my.id/desktop/internal/i18n"
+	"keepin.my.id/desktop/internal/jobs"
 	"keepin.my.id/desktop/internal/planner"
 	kui "keepin.my.id/desktop/internal/ui"
 )
@@ -23,7 +27,9 @@ var (
 
 func (a *app) view() {
 	c := ui.Current()
-	a.post = c.Post
+	a.setPost(c.Post)
+	// What the queue did before there was a window to tell.
+	c.Post(func() { a.changed(a.queue.Snapshot()) })
 	c.SetThemes(kui.Theme(false), kui.Theme(true))
 	ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(24, 20, 32, 20), s.Gap(20)).Children(func() {
@@ -31,58 +37,45 @@ func (a *app) view() {
 				kui.LogoMark(s.Palette.Text, 32)
 				ui.Text("Keepin").Style(s.FontSize(26), s.FontWeight(s.Semibold))
 			})
-			ui.Column().Style(card).Children(func() {
-				ui.Text("Unduh dari YouTube").Style(heading)
-				ui.TextInput(a.input).Keyboard(ui.KeyboardURL).ReturnKey(ui.ReturnGo).Autocorrect(false).Capitalize(ui.CapitalizeNone).
-					Placeholder("Tempel tautan video atau Shorts").OnSubmit(a.check).Label("Tautan YouTube").
-					Style(s.Width(s.Fill), s.Height(50), s.Radius(12), s.PaddingX(12)).Disabled(a.busy.Get)
-				ui.Dynamic(func() {
-					if a.busy.Get() {
-						ui.ProgressBar(a.progress.Get).Style(s.Width(s.Fill))
-						ui.Button("Batalkan").Style(pill, s.Width(s.Fill)).OnClick(a.stop)
-						return
-					}
-					ui.Row().Style(s.Gap(10), s.Width(s.Fill)).Children(func() {
-						ui.Button("Tempel").Style(pill, s.PaddingX(18)).OnClick(func() {
-							value := strings.TrimSpace(mygo.Clipboard.ReadText())
-							if value == "" {
-								a.status.Set("Tidak ada teks yang bisa ditempel.")
-								return
-							}
-							a.input.Set(value)
-							a.status.Set("")
-						})
-						ui.PrimaryButton("Cek tautan").Style(pill, s.Grow(1)).OnClick(a.check)
-					})
-				})
-				ui.Show(func() bool { return a.status.Get() != "" }, func() { ui.Text(a.status.Get).Style(muted) })
-			})
+			a.linkCard()
 			ui.Effect(func() { _ = a.input.Get(); a.lookup.Set(nil) })
 			ui.Dynamic(func() {
-				if r := a.lookup.Get(); r != nil && !a.busy.Get() {
+				if r := a.lookup.Get(); r != nil {
 					a.options(r)
 				}
 			})
-			ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
-				ui.Text("Unduhan").Style(heading)
-				ui.Dynamic(func() {
-					files := a.files.Get()
-					if len(files) == 0 {
-						ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.Padding(24, 16), s.Align(s.Center), s.Radius(18),
-							s.Background(s.LightDark(s.Hex("#F5F4F2"), s.Hex("#222120")))).Children(func() {
-							kui.LogoMark(s.Palette.TextMuted, 36)
-							ui.Text("Belum ada unduhan").Style(s.FontWeight(s.Semibold))
-							ui.Text("File yang selesai diunduh akan muncul di sini.").Style(muted, s.TextAlign(s.Center))
-						})
+			ui.Show(func() bool { return len(a.jobs.Get()) > 0 }, a.queueSection)
+			a.library()
+		})
+	})
+}
+
+func (a *app) linkCard() {
+	ui.Column().Style(card).Children(func() {
+		ui.Text("Unduh dari YouTube").Style(heading)
+		ui.TextInput(a.input).Keyboard(ui.KeyboardURL).ReturnKey(ui.ReturnGo).Autocorrect(false).Capitalize(ui.CapitalizeNone).
+			Placeholder("Tempel tautan video atau Shorts").OnSubmit(a.check).Label("Tautan YouTube").
+			Style(s.Width(s.Fill), s.Height(50), s.Radius(12), s.PaddingX(12)).Disabled(a.looking.Get)
+		ui.Dynamic(func() {
+			if a.looking.Get() {
+				ui.ProgressBar(-1.0).Style(s.Width(s.Fill))
+				ui.Button("Batalkan").Style(pill, s.Width(s.Fill)).OnClick(a.cancelLookup)
+				return
+			}
+			ui.Row().Style(s.Gap(10), s.Width(s.Fill)).Children(func() {
+				ui.Button("Tempel").Style(pill, s.PaddingX(18)).OnClick(func() {
+					value := strings.TrimSpace(mygo.Clipboard.ReadText())
+					if value == "" {
+						a.status.Set("Tidak ada teks yang bisa ditempel.")
 						return
 					}
-					ui.Text("File ada di Keepin. Simpan salinan agar tetap ada saat aplikasi dihapus.").Style(muted)
-					for _, f := range files {
-						a.fileRow(f)
-					}
+					a.input.Set(value)
+					a.status.Set("")
 				})
+				ui.PrimaryButton("Cek tautan").Style(pill, s.Grow(1)).OnClick(a.check)
 			})
 		})
+		ui.Show(func() bool { return a.status.Get() != "" }, func() { ui.Text(a.status.Get).Style(muted) })
 	})
 }
 
@@ -92,17 +85,7 @@ func (a *app) options(r *engine.Lookup) {
 		ui.Text("Pilih format").Style(muted)
 		for i, opt := range r.Options {
 			active := func() bool { return a.selected.Get() == i }
-			label := opt.Label()
-			if opt.Size > 0 {
-				size := i18n.Size(i18n.ID, opt.Size)
-				if opt.SizeEstimated {
-					size = "≈" + size
-				}
-				label += " · " + size
-			}
-			ui.Button("").Style(s.Width(s.Fill), s.MinHeight(52), s.Padding(10), s.Radius(12), s.BorderWidth(1),
-				s.BorderColor(s.Palette.Border), s.When(active, s.Of(s.BorderColor(s.Palette.Text), s.BorderWidth(2)))).
-				Label(label).OnClick(func() { a.selected.Set(i) }).Children(func() { ui.Text(label).Style(s.FontSize(14), s.Shrink(1)) })
+			choice(opt, active, func() { a.selected.Set(i) })
 		}
 		ui.PrimaryButton(func() string {
 			opt := r.Options[a.selected.Get()]
@@ -117,42 +100,216 @@ func (a *app) options(r *engine.Lookup) {
 	})
 }
 
+func choice(opt planner.Option, active func() bool, pick func()) {
+	label := opt.Label()
+	if opt.Size > 0 {
+		size := i18n.Size(i18n.ID, opt.Size)
+		if opt.SizeEstimated {
+			size = "≈" + size
+		}
+		label += " · " + size
+	}
+	ui.Button("").Style(s.Width(s.Fill), s.MinHeight(52), s.Padding(10), s.Radius(12), s.BorderWidth(1),
+		s.BorderColor(s.Palette.Border), s.When(active, s.Of(s.BorderColor(s.Palette.Text), s.BorderWidth(2)))).
+		Label(label).OnClick(pick).Children(func() { ui.Text(label).Style(s.FontSize(14), s.Shrink(1)) })
+}
+
+func (a *app) queueSection() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+		ui.Text("Antrean").Style(heading)
+		// Keyed by job, so that progress moves inside a card and never takes
+		// a button from under a finger.
+		ui.For(func() []int {
+			var ids []int
+			for _, j := range a.jobs.Get() {
+				ids = append(ids, j.ID)
+			}
+			return ids
+		}, func(id int) int { return id }, a.jobCard)
+	})
+}
+
+// job returns the queue's state of a job, zero once it left.
+func (a *app) job(id int) jobs.Job {
+	for _, j := range a.jobs.Get() {
+		if j.ID == id {
+			return j
+		}
+	}
+	return jobs.Job{}
+}
+
+func (a *app) jobCard(id int) {
+	ui.Column().Style(card).Children(func() {
+		ui.Text(func() string { return a.job(id).Title }).Style(s.FontWeight(s.Semibold), s.MaxLines(2), s.Ellipsis("…"))
+		ui.Text(func() string { return jobText(a.job(id)) }).Style(muted)
+		ui.Show(func() bool { return a.job(id).State.Busy() }, func() {
+			ui.ProgressBar(func() float64 {
+				if j := a.job(id); j.State == jobs.Downloading {
+					return j.Fraction()
+				}
+				return -1
+			}).Style(s.Width(s.Fill)).Label("Progres unduhan")
+		})
+		type face struct {
+			state    jobs.State
+			err      apperr.Code
+			pausable bool
+			choices  int
+		}
+		ui.DynamicOn(func() face {
+			j := a.job(id)
+			return face{j.State, j.Err, j.Pausable, len(j.Options)}
+		}, func(face) { a.jobActions(ui.Untrack(func() jobs.Job { return a.job(id) })) })
+	})
+}
+
+func (a *app) jobActions(j jobs.Job) {
+	q, id := a.queue, j.ID
+	if j.State == jobs.NeedsAction && len(j.Options) > 0 {
+		ui.Text("Pilih format lain").Style(muted)
+		for _, opt := range j.Options {
+			choice(opt, func() bool { return false }, func() { _ = q.Choose(id, opt.ID) })
+		}
+	}
+	ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+		main := func(label string, fn func()) {
+			ui.PrimaryButton(label).Style(pill, s.Grow(1)).OnClick(fn)
+		}
+		switch {
+		case j.State == jobs.Downloading && j.Pausable, j.State == jobs.Waiting, j.State == jobs.Looking:
+			ui.Button("Jeda").Style(pill, s.Grow(1)).OnClick(func() { q.Pause(id) })
+		case j.State == jobs.Paused:
+			main("Lanjutkan", func() { q.Resume(id) })
+		case j.State == jobs.WaitingNetwork:
+			main("Coba sekarang", func() { q.Resume(id) })
+		case j.State == jobs.NeedsAction && j.Silent:
+			main("Simpan tanpa suara", func() { _ = q.AllowNoAudio(id) })
+		case j.State == jobs.NeedsAction && j.Duplicate:
+			main("Tetap unduh", func() { q.Confirm(id) })
+		case j.State == jobs.NeedsAction && j.Err == apperr.DiskFull:
+			main("Coba lagi", func() { q.Resume(id) })
+		case j.State == jobs.NeedsAction && j.Err == apperr.RestartNeeded:
+			main("Unduh dari awal", func() { q.StartOver(id) })
+		case j.State == jobs.Failed:
+			main("Coba lagi", func() { q.Retry(id) })
+		}
+		if j.State == jobs.Failed || j.State == jobs.WaitingTool {
+			ui.Button("Hapus dari antrean").Style(pill, s.Grow(1)).OnClick(func() { q.Remove(id) })
+			return
+		}
+		ui.Button("Batalkan").Style(pill, s.Grow(1)).OnClick(func() { q.Cancel(id) })
+	})
+}
+
+func (a *app) library() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+		ui.Text("Unduhan").Style(heading)
+		ui.Dynamic(func() {
+			files := a.files.Get()
+			if len(files) == 0 {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.Padding(24, 16), s.Align(s.Center), s.Radius(18),
+					s.Background(s.LightDark(s.Hex("#F5F4F2"), s.Hex("#222120")))).Children(func() {
+					kui.LogoMark(s.Palette.TextMuted, 36)
+					ui.Text("Belum ada unduhan").Style(s.FontWeight(s.Semibold))
+					ui.Text("File yang selesai diunduh akan muncul di sini.").Style(muted, s.TextAlign(s.Center))
+				})
+				return
+			}
+			ui.Text("File ada di Keepin. Simpan ke galeri agar tetap ada saat aplikasi dihapus.").Style(muted)
+			for _, f := range files {
+				a.fileRow(f)
+			}
+		})
+	})
+}
+
 func (a *app) fileRow(f os.FileInfo) {
 	name := f.Name()
 	path := filepath.Join(a.dir, name)
 	note := ui.NewSignal("")
+	saving := ui.NewSignal(false)
+	more := ui.NewSignal(false)
 	confirm := ui.NewSignal(false)
+	post := ui.Current().Post
+	// away runs what waits for the phone off the window's thread, and shows
+	// what it says.
+	away := func(fn func() string) {
+		go func() {
+			said := fn()
+			post(func() { note.Set(said) })
+		}()
+	}
+	saveCopy := func() {
+		away(func() string {
+			saved, err := a.phone.SaveCopy(path, name)
+			switch {
+			case err != nil:
+				return "Salinan gagal disimpan."
+			case saved != "":
+				return "Salinan tersimpan."
+			}
+			return ""
+		})
+	}
 	ui.Column().Style(card).Children(func() {
 		ui.Text(name).Style(s.FontWeight(s.Semibold), s.MaxLines(3), s.Ellipsis("…"))
 		ui.Text(i18n.Size(i18n.ID, f.Size()) + " · " + f.ModTime().Format("02/01/2006 15:04")).Style(muted)
+		ui.PrimaryButton("Simpan ke galeri").Style(pill, s.Width(s.Fill)).Disabled(saving.Get).OnClick(func() {
+			saving.Set(true)
+			note.Set("Menyimpan…")
+			go func() {
+				folder, err := a.phone.Gallery(context.Background(), path, name, mimeOf(name))
+				post(func() {
+					saving.Set(false)
+					switch {
+					case errors.Is(err, errors.ErrUnsupported):
+						// Android 8 and 9: the user picks the folder.
+						note.Set("")
+						saveCopy()
+					case err != nil:
+						note.Set("Gagal menyimpan ke galeri. Periksa ruang kosong di HP.")
+					default:
+						note.Set("Tersimpan di " + folder + ".")
+					}
+				})
+			}()
+		})
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-			ui.PrimaryButton("Simpan salinan").Style(pill, s.Grow(1)).OnClick(func() {
-				saved, err := mygo.Dialog.SaveCopy(path, name)
-				switch {
-				case err != nil:
-					note.Set("Salinan gagal disimpan.")
-				case saved != "":
-					note.Set("Salinan tersimpan.")
-				default:
-					note.Set("")
-				}
+			ui.Button("Putar").Style(pill, s.Grow(1)).OnClick(func() {
+				away(func() string {
+					if err := a.phone.Play(path, mimeOf(name)); err != nil {
+						return "Tidak ada aplikasi yang bisa memutar file ini."
+					}
+					return ""
+				})
 			})
-			ui.Button("Bagikan").Style(pill).OnClick(func() {
-				if err := mygo.Share(mygo.ShareOptions{Files: []string{path}}); err != nil {
-					note.Set("File gagal dibagikan.")
-				}
+			ui.Button("Bagikan").Style(pill, s.Grow(1)).OnClick(func() {
+				away(func() string {
+					if err := a.phone.Share(path); err != nil {
+						return "File gagal dibagikan."
+					}
+					return ""
+				})
 			})
+			ui.Button("Lainnya").Style(pill, s.Grow(1)).OnClick(func() { more.Set(!more.Peek()); confirm.Set(false) })
 		})
 		ui.Show(func() bool { return note.Get() != "" }, func() { ui.Text(note.Get).Style(muted) })
 		ui.Dynamic(func() {
-			if !confirm.Get() {
-				ui.Button("Hapus dari Keepin").Style(s.Height(44), s.Width(s.Fill), s.Radius(22)).OnClick(func() { confirm.Set(true) })
+			if !more.Get() {
 				return
 			}
-			ui.Text("Hapus file ini dari Keepin?").Style(muted)
+			if !confirm.Get() {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+					ui.Button("Simpan salinan").Style(pill, s.Grow(1)).OnClick(saveCopy)
+					ui.Button("Hapus").Style(pill, s.Grow(1)).Label("Hapus dari Keepin").OnClick(func() { confirm.Set(true) })
+				})
+				return
+			}
+			ui.Text("Hapus file ini dari Keepin? Salinan di galeri tetap ada.").Style(muted)
 			ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 				ui.Button("Batal").Style(pill, s.Grow(1)).OnClick(func() { confirm.Set(false) })
-				ui.Button("Hapus").Style(pill, s.Grow(1), s.TextColor(s.Palette.Danger)).OnClick(func() {
+				ui.Button("Ya, hapus").Style(pill, s.Grow(1), s.TextColor(s.Palette.Danger)).OnClick(func() {
 					if err := os.Remove(path); err != nil {
 						note.Set("File gagal dihapus.")
 						return

@@ -1,0 +1,496 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"keepin.my.id/desktop/cmd/keepin-mobile/phone"
+	"keepin.my.id/desktop/internal/apperr"
+	"keepin.my.id/desktop/internal/engine"
+	"keepin.my.id/desktop/internal/hostfs"
+	"keepin.my.id/desktop/internal/i18n"
+	"keepin.my.id/desktop/internal/jobs"
+	"keepin.my.id/desktop/internal/link"
+	"keepin.my.id/desktop/internal/planner"
+)
+
+// nativeEngine offers only what Keepin saves by itself: Android runs no
+// yt-dlp or FFmpeg. A job read again after a restart sees the same choices.
+type nativeEngine struct{ *engine.Engine }
+
+func (e nativeEngine) Lookup(ctx context.Context, text string) (*engine.Lookup, error) {
+	r, err := e.Engine.Lookup(ctx, text)
+	if err != nil {
+		return nil, err
+	}
+	if r.Options = available(r.Options); len(r.Options) == 0 {
+		return nil, apperr.New(apperr.NoFormat, "no native formats")
+	}
+	return r, nil
+}
+
+func available(opts []planner.Option) []planner.Option {
+	var out []planner.Option
+	for _, opt := range opts {
+		if opt.Tool == "" && len(opt.Streams) > 0 {
+			out = append(out, opt)
+		}
+	}
+	return out
+}
+
+type app struct {
+	dir     string
+	engine  jobs.Engine
+	queue   *jobs.Manager
+	phone   device
+	service *service
+
+	input, status *ui.Signal[string]
+	looking       *ui.Signal[bool]
+	lookup        *ui.Signal[*engine.Lookup]
+	selected      *ui.Signal[int]
+	jobs          *ui.Signal[[]jobs.Job]
+	files         *ui.Signal[[]os.FileInfo]
+
+	// cancel ends the lookup under way, whose number is turn: an answer of
+	// an earlier one is not shown.
+	cancel context.CancelFunc
+	turn   int
+
+	// post runs fn on the window's thread, once there is one.
+	postMu sync.Mutex
+	post   func(func())
+}
+
+func newApp(root string, eng jobs.Engine, ph device) *app {
+	media, queueFile := storage(root)
+	a := &app{
+		dir: media, engine: eng, phone: ph,
+		input: ui.NewSignal(""), status: ui.NewSignal(""),
+		looking: ui.NewSignal(false),
+		lookup:  ui.NewSignal[*engine.Lookup](nil), selected: ui.NewSignal(0),
+		jobs:  ui.NewSignalFunc[[]jobs.Job](nil, func(_, _ []jobs.Job) bool { return false }),
+		files: ui.NewSignalFunc[[]os.FileInfo](nil, func(_, _ []os.FileInfo) bool { return false }),
+	}
+	a.service = newService(ph)
+	// One transfer at a time: phones have less memory and bandwidth, and
+	// the notification follows one.
+	a.queue = jobs.New(eng, 1)
+	a.queue.OnDone = func(j jobs.Job) { _ = ph.Finished("Unduhan selesai", j.Title) }
+	store := jobs.NewFileStore(queueFile, hostfs.Replace)
+	saved, err := store.Load()
+	if err == nil {
+		sweep(media, saved)
+	} else {
+		a.status.Set("Antrean sebelumnya tidak bisa dibaca.")
+	}
+	a.queue.Store = store
+	a.queue.Restore(saved)
+	a.jobs.Set(a.queue.Snapshot())
+	a.queue.OnChange(a.changed)
+	a.refresh()
+	a.settle(a.queue.Snapshot())
+	return a
+}
+
+var workDir = regexp.MustCompile(`^\.keepin-([0-9a-f]{1,32})$`)
+
+// sweep removes what a process Android ended left in Keepin's private
+// folder and no saved job goes on with: job folders, and names reserved
+// for a result that never came.
+func sweep(dir string, saved jobs.Saved) {
+	keep := map[string]bool{}
+	for _, r := range saved.Jobs {
+		keep[r.Key] = true
+		if r.Resume != nil && r.Resume.Final != "" {
+			keep[filepath.Base(r.Resume.Final)] = true
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if m := workDir.FindStringSubmatch(e.Name()); m != nil && e.IsDir() && !keep[m[1]] {
+			engine.Discard(dir, m[1])
+			continue
+		}
+		if e.Type().IsRegular() && !keep[e.Name()] {
+			if f, err := e.Info(); err == nil && f.Size() == 0 {
+				os.Remove(filepath.Join(dir, e.Name()))
+			}
+		}
+	}
+}
+
+func (a *app) setPost(post func(func())) {
+	a.postMu.Lock()
+	a.post = post
+	a.postMu.Unlock()
+}
+
+func (a *app) onUI(fn func()) {
+	a.postMu.Lock()
+	post := a.post
+	a.postMu.Unlock()
+	if post != nil {
+		post(fn)
+	}
+}
+
+// changed takes in the queue's state, from any goroutine. The service
+// hears of it even while the window draws nothing, in the background.
+func (a *app) changed(js []jobs.Job) {
+	a.service.follow(js)
+	a.onUI(func() {
+		a.jobs.Set(js)
+		a.settle(js)
+	})
+}
+
+// settle takes the jobs that ended off the queue: a finished file is in
+// the list below it.
+func (a *app) settle(js []jobs.Job) {
+	for _, j := range js {
+		switch j.State {
+		case jobs.Done:
+			a.status.Set("Unduhan selesai. File tersimpan di Keepin.")
+			a.refresh()
+			a.queue.Remove(j.ID)
+		case jobs.Canceled:
+			a.status.Set("Unduhan dibatalkan.")
+			a.queue.Remove(j.ID)
+		}
+	}
+}
+
+// Work directories, symlinks and empty reservations are not completed files.
+func (a *app) refresh() {
+	entries, err := os.ReadDir(a.dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		a.status.Set("Penyimpanan Keepin tidak bisa dibuka.")
+		return
+	}
+	var files []os.FileInfo
+	for _, e := range entries {
+		if !e.Type().IsRegular() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		if f, err := e.Info(); err == nil && f.Size() > 0 {
+			files = append(files, f)
+		}
+	}
+	sort.SliceStable(files, func(i, j int) bool { return files[i].ModTime().After(files[j].ModTime()) })
+	a.files.Set(files)
+}
+
+func (a *app) close(ctx context.Context) {
+	a.stopLookup()
+	_ = a.queue.Shutdown(ctx)
+	a.service.close()
+}
+
+func (a *app) stopLookup() {
+	if a.cancel != nil {
+		a.cancel()
+		a.cancel = nil
+	}
+	a.turn++
+	a.looking.Set(false)
+}
+
+// share takes the text another app shared to Keepin: its link is looked up
+// at once, and nothing is downloaded before the user chooses.
+func (a *app) share(text string) {
+	if l, err := link.ParseText(text); err == nil {
+		text = l.URL
+	}
+	a.stopLookup()
+	a.input.Set(strings.TrimSpace(text))
+	a.check()
+}
+
+// pauseAll pauses what transfers or waits its turn, saved bytes kept.
+func (a *app) pauseAll() {
+	// The last first, so that no job waiting its turn takes the place of the
+	// one that stops.
+	js := a.queue.Snapshot()
+	for i := len(js) - 1; i >= 0; i-- {
+		if st := js[i].State; st.Busy() || st == jobs.Waiting || st == jobs.WaitingNetwork {
+			a.queue.Pause(js[i].ID)
+		}
+	}
+}
+
+func message(err error) string {
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, context.Canceled) || apperr.CodeOf(err) == apperr.Canceled:
+		return "Dibatalkan."
+	default:
+		return codeMessage(apperr.CodeOf(err))
+	}
+}
+
+func codeMessage(code apperr.Code) string {
+	switch code {
+	case apperr.ToolRequired:
+		return "Video ini perlu komponen tambahan yang belum tersedia di Android."
+	case apperr.DiskFull:
+		return "Ruang kosong di HP tidak cukup. Kosongkan sebagian, lalu coba lagi."
+	}
+	return i18n.Error(i18n.ID, code)
+}
+
+func (a *app) check() {
+	if a.looking.Peek() {
+		return
+	}
+	a.lookup.Set(nil)
+	l, err := link.ParseText(a.input.Peek())
+	if err != nil {
+		a.status.Set(message(err))
+		return
+	}
+	if l.Platform != link.YouTube {
+		a.status.Set("Versi Android ini baru mendukung YouTube.")
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	a.stopLookup()
+	a.cancel = cancel
+	turn := a.turn
+	a.looking.Set(true)
+	a.status.Set("Memeriksa tautan…")
+	go func() {
+		defer cancel()
+		result, err := a.engine.Lookup(ctx, l.URL)
+		a.onUI(func() {
+			if a.turn != turn {
+				return
+			}
+			a.stopLookup()
+			a.status.Set(message(err))
+			if err == nil {
+				a.selected.Set(firstChoice(result.Options))
+				a.lookup.Set(result)
+			}
+		})
+	}()
+}
+
+// firstChoice is the format chosen until the user picks one: the best up to
+// 1080p, which phones play and have room for, or else the first.
+func firstChoice(opts []planner.Option) int {
+	if best, err := planner.Choose(opts, planner.Up1080); err == nil {
+		for i, o := range opts {
+			if o.ID == best.ID {
+				return i
+			}
+		}
+	}
+	return 0
+}
+
+func (a *app) cancelLookup() {
+	a.stopLookup()
+	a.status.Set("Dibatalkan.")
+}
+
+func (a *app) download() {
+	r, i := a.lookup.Peek(), a.selected.Peek()
+	if r == nil || i < 0 || i >= len(r.Options) {
+		return
+	}
+	opt := r.Options[i]
+	j, err := a.queue.AddChosen(r.Media, opt, a.dir)
+	switch {
+	case errors.Is(err, jobs.ErrDuplicate):
+		a.status.Set("Unduhan ini sudah ada di antrean.")
+		return
+	case err != nil:
+		a.status.Set(message(err))
+		return
+	}
+	if opt.NoAudio {
+		// The button said so: Unduh tanpa suara.
+		_ = a.queue.AllowNoAudio(j.ID)
+	}
+	a.lookup.Set(nil)
+	a.input.Set("")
+	a.status.Set("")
+	go func() { _ = a.phone.AskNotifications(context.Background()) }()
+}
+
+// jobText describes a job in a line.
+func jobText(j jobs.Job) string {
+	switch j.State {
+	case jobs.Waiting:
+		return "Menunggu giliran"
+	case jobs.Looking:
+		return "Memeriksa tautan…"
+	case jobs.Downloading:
+		return progressText(j)
+	case jobs.Muxing:
+		return "Menggabungkan video dan audio…"
+	case jobs.Verifying:
+		return "Memeriksa file…"
+	case jobs.Finalizing:
+		return "Menyimpan file…"
+	case jobs.Paused:
+		s := "Dijeda"
+		if j.Interrupted {
+			s = "Terhenti saat Keepin ditutup"
+		}
+		if j.Done > 0 {
+			s += " · " + i18n.Size(i18n.ID, j.Done) + " tersimpan"
+		}
+		return s
+	case jobs.WaitingNetwork:
+		return "Koneksi terputus. Dilanjutkan otomatis saat tersambung."
+	case jobs.NeedsAction:
+		if j.Silent {
+			return "Video ini tidak memiliki suara."
+		}
+		if j.Duplicate {
+			return "Tautan ini sudah ada di antrean."
+		}
+	}
+	if j.Err != "" {
+		return codeMessage(j.Err)
+	}
+	return ""
+}
+
+func progressText(j jobs.Job) string {
+	s := "Mengunduh · " + i18n.Size(i18n.ID, j.Done)
+	if j.Total > 0 {
+		s = fmt.Sprintf("Mengunduh %.0f%% · %s / %s", 100*j.Fraction(), i18n.Size(i18n.ID, j.Done), i18n.Size(i18n.ID, j.Total))
+	}
+	if j.Speed > 0 {
+		s += " · " + i18n.Speed(i18n.ID, j.Speed)
+	}
+	return s
+}
+
+// mimeOf is the type of a file Keepin saves, by its extension.
+func mimeOf(name string) string {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".mp4":
+		return "video/mp4"
+	case ".m4a":
+		return "audio/mp4"
+	case ".webm":
+		return "audio/webm" // Keepin saves WebM for audio only
+	}
+	return "application/octet-stream"
+}
+
+// service keeps the phone's notification in step with the queue. The
+// phone's calls wait, so one goroutine makes them, for the last state only.
+type service struct {
+	phone device
+	wake  chan struct{}
+	done  chan struct{}
+	once  sync.Once
+
+	mu   sync.Mutex
+	want *phone.Work
+}
+
+// serviceEvery keeps under Android's limit of notification updates.
+const serviceEvery = time.Second
+
+func newService(d device) *service {
+	s := &service{phone: d, wake: make(chan struct{}, 1), done: make(chan struct{})}
+	go s.run()
+	return s
+}
+
+func (s *service) follow(js []jobs.Job) {
+	w := workOf(js)
+	s.mu.Lock()
+	s.want = w
+	s.mu.Unlock()
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (s *service) close() { s.once.Do(func() { close(s.done) }) }
+
+func (s *service) run() {
+	var shown *phone.Work
+	for {
+		select {
+		case <-s.done:
+			if shown != nil {
+				_ = s.phone.Idle()
+			}
+			return
+		case <-s.wake:
+		}
+		s.mu.Lock()
+		w := s.want
+		s.mu.Unlock()
+		switch {
+		case w == nil && shown == nil, w != nil && shown != nil && *w == *shown:
+			continue
+		case w == nil:
+			_ = s.phone.Idle()
+		default:
+			_ = s.phone.Show(*w)
+		}
+		shown = w
+		select {
+		case <-s.done:
+		case <-time.After(serviceEvery):
+		}
+	}
+}
+
+// workOf is what the notification says of the queue, nil when nothing runs:
+// the job that runs, or else the one next to run. A job waiting for the
+// network keeps the service, which Android would not let start again from
+// the background.
+func workOf(js []jobs.Job) *phone.Work {
+	var cur *jobs.Job
+	n := 0
+	for i := range js {
+		j := &js[i]
+		if !j.State.Busy() && j.State != jobs.Waiting && j.State != jobs.WaitingNetwork {
+			continue
+		}
+		n++
+		if cur == nil || j.State.Busy() && !cur.State.Busy() {
+			cur = j
+		}
+	}
+	if cur == nil {
+		return nil
+	}
+	w := &phone.Work{Title: cur.Title, Text: jobText(*cur), Percent: -1, Pausable: true}
+	if f := cur.Fraction(); cur.State == jobs.Downloading && f >= 0 {
+		w.Percent = int(100 * f)
+	}
+	if cur.State.Busy() && cur.State != jobs.Downloading && cur.State != jobs.Looking {
+		w.Pausable = n > 1
+	}
+	if n > 1 {
+		w.Text += fmt.Sprintf(" · %d lagi", n-1)
+	}
+	return w
+}
