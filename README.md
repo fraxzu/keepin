@@ -224,7 +224,7 @@ Settings before you share anything.
 
 ## Build from source
 
-You need Windows 10 or 11 x64 and [Go 1.27.4](https://go.dev/dl/) or later.
+You need Windows 10 or 11 x64 and [Go 1.27.5](https://go.dev/dl/) or later.
 No C compiler is needed.
 
 ```powershell

@@ -8,7 +8,7 @@ list follows `go version -m dist\Keepin.exe`.
 
 | Component | Version | License | In | Used for |
 | --- | --- | --- | --- | --- |
-| [Go standard library](https://go.dev/) | 1.27.4 | BSD-3-Clause | both | Runtime, HTTP, JSON, files |
+| [Go standard library](https://go.dev/) | 1.27.5 | BSD-3-Clause | both | Runtime, HTTP, JSON, files |
 | [github.com/Eyevinn/mp4ff](https://github.com/Eyevinn/mp4ff) | v0.65.0 | MIT | both | Reading and writing MP4 boxes |
 | [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys) | v0.51.0 | BSD-3-Clause | both | Windows APIs (Downloads folder, free space, file moves) |
 | [github.com/egoist/mygo](https://github.com/egoist/mygo) | v1.0.0-beta.13 | MIT | Keepin.exe | Native window, GPU drawing, controls, accessibility |

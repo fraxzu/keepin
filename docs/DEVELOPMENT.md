@@ -8,7 +8,7 @@ changes are made.
 ## Requirements
 
 - Windows 10 or 11, x64.
-- [Go 1.27.4](https://go.dev/dl/) or later. `go.mod` names the exact version.
+- [Go 1.27.5](https://go.dev/dl/) or later. `go.mod` names the exact version.
 - Git.
 
 No C compiler is needed: Keepin builds with `CGO_ENABLED=0`, and MyGo

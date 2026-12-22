@@ -32,11 +32,20 @@ keeps every version there listed here.
 - Source, issues, downloads and release notes now live together at
   [fraxzu/keepin](https://github.com/fraxzu/keepin).
 
+### Security
+
+- Built with Go 1.27.5, which fixes four vulnerabilities in its HTTP and JSON
+  packages that Keepin's code reaches.
+
 ### Fixed
 
 - A download whose network disappears without closing the connection stops
   as offline after 30 seconds without data, and goes on by itself when the
   connection is back. It used to stay at the same percentage.
+- A connection to YouTube that died unnoticed, as when a laptop or phone
+  sleeps, no longer holds a lookup for 70 seconds and ends it as offline.
+- A video whose picture and sound both need a new address asks YouTube once
+  instead of twice.
 - The Windows icon's rounded corners are transparent instead of white.
 
 ## [0.5.0-beta.1] - 2026-12-21
