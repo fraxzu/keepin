@@ -33,6 +33,8 @@ var core = []string{
 	"media/webm",
 	"planner",
 	"platform",
+	"platform/facebook",
+	"platform/tikwm",
 	"platform/youtube",
 	"platform/ytdlp",
 	"settings",

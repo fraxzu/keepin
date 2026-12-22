@@ -29,10 +29,14 @@ const (
 	// SourceRefused: the platform's server explicitly refused to serve
 	// the media or the request to this client (such as a 403 on its media
 	// or a bot verification). Keepin stops and tries no other route.
-	SourceRefused    Code = "source_refused"
-	Unavailable      Code = "unavailable"
-	RateLimited      Code = "rate_limited"
-	NoFormat         Code = "no_format"
+	SourceRefused Code = "source_refused"
+	Unavailable   Code = "unavailable"
+	RateLimited   Code = "rate_limited"
+	NoFormat      Code = "no_format"
+	// NoVideo: the post holds pictures only, such as a slideshow.
+	NoVideo Code = "no_video"
+	// ServiceDown: the server that finds the media does not work now.
+	ServiceDown      Code = "service_down"
 	ToolRequired     Code = "tool_required"
 	ToolIntegrity    Code = "tool_integrity"
 	Offline          Code = "offline"
@@ -57,6 +61,8 @@ var messages = map[Code][2]string{
 	Unavailable:      {"Video tidak tersedia atau sudah dihapus.", "The video is unavailable or was removed."},
 	RateLimited:      {"Platform meminta kita menunggu.", "The platform asks us to wait."},
 	NoFormat:         {"Kualitas yang dipilih tidak tersedia.", "The selected quality is not available."},
+	NoVideo:          {"Postingan ini tidak berisi video.", "This post holds no video."},
+	ServiceDown:      {"Layanan sedang gangguan. Coba lagi nanti.", "The service is down. Try again later."},
 	ToolRequired:     {"Unduhan ini memerlukan komponen tambahan.", "This download needs an additional component."},
 	ToolIntegrity:    {"Berkas komponen gagal diverifikasi dan tidak dipasang.", "The component failed verification and was not installed."},
 	Offline:          {"Koneksi terputus.", "The connection was lost."},

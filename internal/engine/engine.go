@@ -102,6 +102,9 @@ type Engine struct {
 	// YtDlp reads TikTok, Instagram, Facebook and X, and YouTube when its
 	// native route cannot read an answer. Nil: those need yt-dlp.
 	YtDlp *ytdlp.Client
+	// Readers read the public posts of a platform where yt-dlp does not run
+	// (Android). A platform without one goes through yt-dlp.
+	Readers map[link.Platform]Reader
 	// Tools leases installed components (FFmpeg for MP3); Runner runs
 	// them. Nil Tools: MP3 needs FFmpeg.
 	Tools  Tools
@@ -112,6 +115,11 @@ type Engine struct {
 
 	convertOnce sync.Once
 	converting  chan struct{}
+}
+
+// Reader reads the media of one platform's links.
+type Reader interface {
+	Fetch(ctx context.Context, l link.Link) (*platform.Media, error)
 }
 
 // Tools leases installed components.
@@ -203,6 +211,16 @@ func (e *Engine) Lookup(ctx context.Context, text string) (*Lookup, error) {
 				native = &Lookup{Link: l, Media: m, Options: opts}
 			}
 		}
+	}
+	if r := e.Readers[l.Platform]; r != nil && l.Platform != link.YouTube {
+		if m, err = r.Fetch(ctx, l); err != nil {
+			return nil, err
+		}
+		opts := planner.Options(m)
+		if len(opts) == 0 {
+			return nil, apperr.New(apperr.NoFormat, "no format Keepin can save")
+		}
+		return &Lookup{Link: l, Media: m, Options: opts}, nil
 	}
 	// A host without a fallback client (Android) cannot install tools.
 	// Keep native formats when only a better format needs the fallback.
@@ -420,7 +438,8 @@ type Track struct {
 var ErrStopped = errors.New("engine: stopped to continue later")
 
 // keeps reports whether a failed run's saved bytes stay for a later run:
-// stopped to go on later, cut off, out of space, rate limited, refused, or a
+// stopped to go on later, cut off, out of space, rate limited, refused, a
+// service that does not work, or a
 // source that changed, which the user decides on before anything goes
 // (PRD 8.2.4).
 func keeps(ctx context.Context, err error) bool {
@@ -428,7 +447,7 @@ func keeps(ctx context.Context, err error) bool {
 		return true
 	}
 	switch apperr.CodeOf(err) {
-	case apperr.Offline, apperr.DiskFull, apperr.RateLimited, apperr.RestartNeeded, apperr.SourceRefused:
+	case apperr.Offline, apperr.DiskFull, apperr.RateLimited, apperr.ServiceDown, apperr.RestartNeeded, apperr.SourceRefused:
 		return true
 	}
 	return false
@@ -1001,7 +1020,8 @@ func (e *Engine) renewer(m *platform.Media, renewedTo func(*platform.Media)) fun
 		if m.Route == ytdlp.Route && e.YtDlp != nil {
 			return e.ytdlpRefresher(m, s)(ctx)
 		}
-		if m.Route == ytdlp.Route || m.Platform != string(link.YouTube) {
+		read := e.reader(m)
+		if read == nil {
 			return transfer.Source{}, apperr.New(apperr.SourceRefused, "the media server refused the URL, and nothing here renews it")
 		}
 		mu.Lock()
@@ -1018,7 +1038,7 @@ func (e *Engine) renewer(m *platform.Media, renewedTo func(*platform.Media)) fun
 				return src, nil
 			}
 		}
-		got, err := e.YouTube.Fetch(ctx, m.ID)
+		got, err := read(ctx)
 		// A fallback asked for a better format does not matter here: the
 		// stream being saved is looked for in what was read.
 		if err != nil && got == nil {
@@ -1036,6 +1056,22 @@ func (e *Engine) renewer(m *platform.Media, renewedTo func(*platform.Media)) fun
 		}
 		return src, nil
 	}
+}
+
+// reader reads m again the way Keepin itself read it, nil when it did not.
+func (e *Engine) reader(m *platform.Media) func(context.Context) (*platform.Media, error) {
+	switch {
+	case m.Route == ytdlp.Route:
+		return nil
+	case m.Platform == string(link.YouTube):
+		return func(ctx context.Context) (*platform.Media, error) { return e.YouTube.Fetch(ctx, m.ID) }
+	}
+	r := e.Readers[link.Platform(m.Platform)]
+	l, err := link.Parse(m.PageURL)
+	if r == nil || err != nil {
+		return nil
+	}
+	return func(ctx context.Context) (*platform.Media, error) { return r.Fetch(ctx, l) }
 }
 
 // sourceOf finds the same stream as s in m.

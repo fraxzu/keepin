@@ -176,6 +176,12 @@ reach it, and the app you use every day keeps its data. `uiautomator dump`
 fails while progress is moving, so read progress from
 `dumpsys notification --noredact` or a screenshot.
 
+Android does not run yt-dlp. There `Engine.Readers` names what reads each
+other platform: `internal/platform/tikwm` sends the TikTok link to
+tikwm.com, the service Keepin Web uses, and `internal/platform/facebook`
+reads the post's public page. The app only shows platforms that have a
+reader. Windows sets no readers and keeps using yt-dlp.
+
 ## Package layout
 
 The shared core is pure Go and builds for Windows and Android alike. OS
@@ -193,6 +199,8 @@ internal/i18n/            Indonesian and English strings and numbers (core)
 internal/engine/          one job, from link to verified file (core)
 internal/platform/        shared media shape; youtube/ is the native client (core)
 internal/platform/ytdlp/  TikTok, Instagram, Facebook, X and YouTube's fallback (core)
+internal/platform/tikwm/  TikTok through tikwm.com, on Android (core)
+internal/platform/facebook/ public Facebook pages, on Android (core)
 internal/planner/         quality classes and option choice (core)
 internal/transfer/        ranged HTTP download with checks and retries (core)
 internal/media/mp4mux/    fragmented/progressive inputs → progressive MP4 (core)

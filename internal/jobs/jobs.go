@@ -1031,7 +1031,7 @@ func (m *Manager) failLocked(e *entry, err error) {
 		// saved stays until then (PRD 8.2.4, 10.2).
 		e.job.State, e.job.Err, e.job.ErrDetail = NeedsAction, code, err.Error()
 		return
-	case apperr.RateLimited:
+	case apperr.RateLimited, apperr.ServiceDown:
 		// Kept to go on once the wait is over.
 	case apperr.SourceRefused:
 		// A fresh lookup after a restart can be refused before Run even

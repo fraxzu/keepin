@@ -1,0 +1,73 @@
+package engine
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"keepin.my.id/desktop/internal/apperr"
+	"keepin.my.id/desktop/internal/link"
+	"keepin.my.id/desktop/internal/media/mp4test"
+	"keepin.my.id/desktop/internal/platform"
+	"keepin.my.id/desktop/internal/platform/ytdlp"
+)
+
+// reader hands out a new signed URL at every lookup, as TikTok's posts do.
+type reader struct {
+	base string
+	hc   *http.Client
+	n    atomic.Int32
+}
+
+func (r *reader) Fetch(ctx context.Context, l link.Link) (*platform.Media, error) {
+	sig := "old"
+	if r.n.Add(1) > 1 {
+		sig = "new"
+	}
+	return ytdlp.FromPost(ctx, r.hc, l, ytdlp.Post{ID: l.ID, Title: "Klip", Files: []ytdlp.File{{ID: "hd", URL: r.base + "/av.mp4?sig=" + sig}}}, "test")
+}
+
+// Where yt-dlp does not run, a platform's reader finds the media and renews
+// a refused URL, once. A platform without one still asks for yt-dlp.
+func TestReaderFindsAndRenews(t *testing.T) {
+	dir := t.TempDir()
+	v := mp4test.Track{Video: true, Timescale: 12800, Samples: 75, Dur: 512, GOP: 25, SampleSize: 300}
+	a := mp4test.Track{Timescale: 44100, Samples: 130, Dur: 1024, SampleSize: 200, Mark: 1}
+	if err := mp4test.WriteProgressive(filepath.Join(dir, "av.mp4"), true, v, a); err != nil {
+		t.Fatal(err)
+	}
+	var expired atomic.Bool
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if expired.Load() && strings.HasSuffix(r.URL.RawQuery, "old") {
+			http.Error(w, "expired", http.StatusForbidden)
+			return
+		}
+		http.ServeFile(w, r, filepath.Join(dir, "av.mp4"))
+	}))
+	defer srv.Close()
+	r := &reader{base: srv.URL, hc: srv.Client()}
+	e := New(portableStorage{})
+	e.Downloader.HTTP = srv.Client()
+	e.Readers = map[link.Platform]Reader{link.TikTok: r}
+
+	lk, err := e.Lookup(context.Background(), "https://www.tiktok.com/@a/video/7311111111111111111")
+	if err != nil {
+		t.Fatal(err)
+	}
+	expired.Store(true)
+	res, err := e.Run(context.Background(), Job{Media: lk.Media, Option: lk.Options[0], Dir: t.TempDir()}, func(Progress) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Stat(res.Path); err != nil || st.Size() == 0 || r.n.Load() != 2 {
+		t.Errorf("file %v %v, %d lookups", st, err, r.n.Load())
+	}
+	if _, err := e.Lookup(context.Background(), "https://x.com/a/status/1"); !apperr.Is(err, apperr.ToolRequired) {
+		t.Errorf("X: %v", err)
+	}
+}
