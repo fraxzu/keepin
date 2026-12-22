@@ -163,9 +163,10 @@ Without `android.keystore` in `mygo.json` the APK is signed with this
 machine's debug key: for tests only. Keep a release key outside the
 repository.
 
-An ARM64 release APK does not start on an x86_64 emulator: its translator
-lacks an instruction Go reads the processor's features with, which ARM
-phones have. Use the `android/amd64` build there.
+An ARM64 APK does not start on an x86_64 emulator. Its translator lacks an
+instruction Go reads the processor's features with, and does not always
+pass on the variables that name the app's folders. ARM phones have neither
+problem. Use the `android/amd64` build on the emulator.
 
 ## Package layout
 
