@@ -2,10 +2,7 @@
 
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/keepin-mark-dark.svg" />
-  <img src="docs/images/keepin-mark-light.svg" alt="Keepin" width="96" height="96" />
-</picture>
+<img src="docs/images/keepin-mark.svg" alt="Keepin" width="96" height="96" />
 
 # Keepin
 
