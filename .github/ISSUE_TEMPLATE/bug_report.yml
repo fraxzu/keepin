@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in Keepin Desktop does not work as it should.
+description: Something in Keepin does not work as it should.
 labels: ["bug"]
 body:
   - type: markdown
@@ -25,15 +25,16 @@ body:
       options:
         - Installer
         - Portable ZIP
+        - Android APK
         - Built from source
     validations:
       required: true
   - type: input
-    id: windows
+    id: system
     attributes:
-      label: Windows version
-      description: Press Win+R and run `winver`.
-      placeholder: "Windows 11 23H2 (22631)"
+      label: Windows or Android version
+      description: On Windows press Win+R and run `winver`. On Android see Settings → About phone, and add the model.
+      placeholder: "Windows 11 23H2 (22631), or Android 15, Pixel 9"
     validations:
       required: true
   - type: dropdown

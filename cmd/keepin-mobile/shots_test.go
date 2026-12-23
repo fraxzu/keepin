@@ -69,6 +69,7 @@ func TestShots(t *testing.T) {
 		lang  string
 		short bool
 	}{{"kecil", 320, 640, 1, false, "id", true}, {"sedang", 407, 904, 1, true, "id", true}, {"terang", 407, 904, 1, false, "id", false},
+		{"panjang", 407, 1400, 1, true, "id", false},
 		{"besar", 800, 1100, 1, false, "en", false}, {"huruf", 360, 800, 1.5, true, "id", false}} {
 		t.Run(v.name, func(t *testing.T) { shoot(t, out, v.name, v.w, v.h, v.scale, v.dark, v.lang, v.short) })
 	}
@@ -119,7 +120,7 @@ func shoot(t *testing.T, out, name string, w, h, scale float32, dark bool, lang 
 			r.Media.Title, r.Media.Author, r.Media.Duration = "Cara membuat rak dinding sederhana dari kayu bekas", "Bengkel Rumah", 185*time.Second
 			r.Options = nil
 			stream := []platform.Stream{{URL: "https://example.invalid/v"}}
-			for i, c := range []int{2160, 1440, 1080, 720, 480, 360} {
+			for i, c := range []int{2160, 1440, 1080, 720, 480, 360, 240, 144} {
 				o := planner.Option{ID: fmt.Sprint(c), Kind: planner.Video, Container: planner.MP4, Class: c, Width: c * 16 / 9, Height: c, VideoCodec: "avc1.64001f", Streams: stream, Size: int64(420_000_000 >> i)}
 				if i < 2 {
 					o.VideoCodec = "av01.0.12M.08"

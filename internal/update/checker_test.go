@@ -418,12 +418,27 @@ func TestFailedCheckRetriesWithinTheDay(t *testing.T) {
 	if _, err := c.Check(context.Background()); err == nil {
 		t.Fatal("a missing manifest was taken")
 	}
-	if st := c.State(); st.Failure != "offline" || c.Due() {
+	// The server answers: there is only nothing on this channel yet.
+	if st := c.State(); st.Failure != "none" || c.Due() {
 		t.Errorf("%+v due=%v", st, c.Due())
 	}
 	clock = now.Add(retryAfter + time.Minute)
 	if !c.Due() {
 		t.Error("not tried again after an hour")
+	}
+	h.srv.Close()
+	if _, err := c.Check(context.Background()); err == nil || c.State().Failure != "offline" {
+		t.Errorf("a server that is gone: %v, %+v", err, c.State())
+	}
+	// Checks made while the clock was years ahead do not hold up the next.
+	clock = now
+	c.st.FailedAt, c.st.CheckedAt = now.AddDate(4, 0, 0), time.Time{}
+	if !c.Due() {
+		t.Error("a failure in the future stops the checks")
+	}
+	c.st.FailedAt, c.st.CheckedAt = time.Time{}, now.AddDate(4, 0, 0)
+	if !c.Due() {
+		t.Error("a check in the future stops the checks")
 	}
 }
 

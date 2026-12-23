@@ -227,6 +227,12 @@ func maxVideoClass(m *platform.Media) int {
 	return best
 }
 
+// extractors are yt-dlp's readers for each platform. No other may run: a
+// post without media would have it read whatever page the post links to.
+var extractors = map[link.Platform]string{
+	link.YouTube: `youtube.*`, link.TikTok: `(vm\.)?tiktok.*`, link.Instagram: `instagram.*`, link.Facebook: `facebook.*`, link.X: `twitter.*`,
+}
+
 func (c *Client) run(ctx context.Context, exe string, deno *components.Lease, l link.Link, pot POTResult, dialNet string) ([]byte, []byte, error) {
 	timeout := c.Timeout
 	if timeout == 0 {
@@ -268,7 +274,7 @@ func (c *Client) run(ctx context.Context, exe string, deno *components.Lease, l 
 	defer removeRunDir(work)
 	args = append(args, "--cache-dir", filepath.Join(work, "yt-dlp"))
 	env = append(env, "DENO_DIR="+filepath.Join(work, "deno"))
-	args = append(args, "--no-playlist", "--socket-timeout", "30", "-J", "--", l.URL)
+	args = append(args, "--use-extractors", extractors[l.Platform], "--no-playlist", "--socket-timeout", "30", "-J", "--", l.URL)
 	stdout := &tool.Limited{Max: maxJSON}
 	stderr := &tool.Limited{Max: maxStderr}
 	err = c.Runner.Run(ctx, tool.Command{Path: exe, Args: args, Env: env, Stdout: stdout, Stderr: stderr})
@@ -299,6 +305,7 @@ var rules = []struct {
 	code apperr.Code
 	why  string
 }{
+	{regexp.MustCompile(`No suitable extractor`), apperr.NoVideo, "the post holds no media of the platform"},
 	{regexp.MustCompile(`(?i)Unsupported URL`), apperr.Unsupported, "yt-dlp does not support this link"},
 	{regexp.MustCompile(`(?i)IP address is blocked|HTTP Error 403|not a bot|confirm you.re not|captcha|verif`), apperr.SourceRefused, "the platform refused this request"},
 	{regexp.MustCompile(`(?i)HTTP Error 429|Too Many Requests|rate.?limit`), apperr.RateLimited, "the platform asks to wait"},
@@ -1000,15 +1007,13 @@ func (c *Client) reader(s *platform.Stream) mp4probe.ReadRange {
 			b, err := io.ReadAll(io.LimitReader(res.Body, n))
 			return b, total, err
 		case http.StatusOK:
-			// The server ignored the range: read up to what was asked.
-			b := make([]byte, 0, min(n, 1<<20))
-			buf := bytes.NewBuffer(b)
-			io.CopyN(buf, res.Body, off+n)
-			all := buf.Bytes()
-			if int64(len(all)) <= off {
+			// The server ignored the range: what comes before it is read
+			// past, not kept.
+			if _, err := io.CopyN(io.Discard, res.Body, off); err != nil {
 				return nil, res.ContentLength, nil
 			}
-			return all[off:], res.ContentLength, nil
+			b, _ := io.ReadAll(io.LimitReader(res.Body, n))
+			return b, res.ContentLength, nil
 		case http.StatusRequestedRangeNotSatisfiable:
 			return nil, -1, nil
 		}
@@ -1128,7 +1133,12 @@ func (c *Client) Download(ctx context.Context, page, formatID, dst string, progr
 		return err
 	}
 	defer yt.Release()
-	args := []string{"--ignore-config", "--no-plugin-dirs", "--no-js-runtimes", "--no-cache-dir", "--no-playlist"}
+	l, err := link.Parse(page)
+	if err != nil {
+		return err
+	}
+	args := []string{"--ignore-config", "--no-plugin-dirs", "--no-js-runtimes", "--no-cache-dir", "--no-playlist",
+		"--use-extractors", extractors[l.Platform]}
 	if c.CookiesFile != "" {
 		args = append(args, "--cookies", c.CookiesFile)
 	}

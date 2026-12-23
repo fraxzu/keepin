@@ -128,7 +128,8 @@ func TestUpdateFromSettings(t *testing.T) {
 	until(t, tt, "refusal", func() bool { return tt.HasText("Izinkan Keepin memasang aplikasi, lalu ketuk Pasang lagi.") })
 	allowed = true
 	click(t, tt, "Pasang")
-	until(t, tt, "installer", func() bool { return len(given) == 2 && a.updates.doing.Peek() == updIdle })
+	// given is the installer's until the app is idle again.
+	until(t, tt, "installer", func() bool { return a.updates.doing.Peek() == updIdle && len(given) == 2 })
 	if a.updates.problem.Peek() != "" || given[1] != "/data/Keepin-x.apk" {
 		t.Errorf("given %v, says %q", given, a.updates.problem.Peek())
 	}

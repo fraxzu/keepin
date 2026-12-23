@@ -350,6 +350,7 @@ var catalog = map[string][2]string{
 	"update.rolledback.ok":               {"Mengerti", "Got it"},
 	"settings.update.failed":             {"Pembaruan gagal diperiksa atau diunduh. Versi ini tetap dipakai.", "The update could not be checked or downloaded. This version stays in use."},
 	"settings.update.lastfailed.offline": {"Pemeriksaan terakhir gagal (%s): server pembaruan tidak terjangkau. Dicoba lagi nanti.", "The last check failed (%s): the update server could not be reached. It is tried again later."},
+	"settings.update.lastfailed.none":    {"Belum ada rilis di kanal ini (diperiksa %s). Versi ini tetap dipakai.", "No release on this channel yet (checked %s). This version stays in use."},
 	"settings.update.lastfailed.refused": {"Pembaruan terakhir ditolak (%s): manifes tidak lolos verifikasi. Versi ini tetap dipakai.", "The last update was refused (%s): its manifest did not verify. This version stays in use."},
 	"close.title":                        {"Masih ada unduhan yang berjalan", "Downloads are still running"},
 	"close.body":                         {"Antrean disimpan. Saat Keepin dibuka lagi, unduhan dilanjutkan dari posisi terakhir yang tersimpan setelah Anda memilih Lanjutkan. Transfer TikTok, penggabungan dan konversi dimulai ulang.", "The queue is saved. When Keepin opens again, downloads go on from their last saved position once you choose Continue. TikTok transfers, joining and converting start over."},

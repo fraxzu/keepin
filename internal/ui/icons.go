@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"image"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -45,7 +47,23 @@ var (
 // "error", "info", or neutral.
 func StatusColors(kind string) (fg, bg s.Color) { return statusColors(kind) }
 
-// LogoMark shows Keepin's mark in a color, for the host's window icon.
+// AppIcon draws Keepin's icon px pixels wide. Call it outside a window's
+// frame.
+func AppIcon(px int) *image.RGBA {
+	return ui.Render(func() {
+		// Keep the window background out of the rounded icon's corners.
+		theme := ui.LightTheme()
+		theme.Background = s.Transparent
+		ui.Current().SetTheme(theme)
+
+		ui.Column().Style(s.Width(64), s.Height(64), s.Align(s.Center), s.Justify(s.Center),
+			s.Background(s.Hex("#15110C")), s.Radius(16)).Children(func() {
+			LogoMark(s.Hex("#FFFFFF"), 44)
+		})
+	}, 64, 64, float32(px)/64)
+}
+
+// LogoMark shows Keepin's mark in a color.
 func LogoMark(color s.Color, size float32) ui.Element {
 	return ui.Icon(iconLogo).Style(s.Width(size), s.Height(size), s.TextColor(color))
 }

@@ -86,6 +86,16 @@ func run() error {
 	if err := errors.Join(os.MkdirAll(jni, 0o755), os.MkdirAll(srcMain+"assets", 0o755)); err != nil {
 		return err
 	}
+	// The app's own license and the notices go into the APK as well.
+	for _, name := range []string{"LICENSE-MIT", "LICENSE-GPL", "THIRD_PARTY_NOTICES.md"} {
+		b, err := os.ReadFile(name)
+		if err == nil {
+			err = os.WriteFile(srcMain+"assets/"+name, b, 0o644)
+		}
+		if err != nil {
+			return err
+		}
+	}
 
 	code := map[string][]byte{}
 	if err := python(files[0], code); err != nil {

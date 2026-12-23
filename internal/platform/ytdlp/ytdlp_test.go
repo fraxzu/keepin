@@ -171,7 +171,7 @@ func TestTikTokKeepsTheVideosOwnSound(t *testing.T) {
 	}
 	// yt-dlp ran without configuration, plugins or a JavaScript runtime.
 	args := strings.Join(r.calls[0].Args, " ")
-	for _, want := range []string{"--ignore-config", "--no-plugin-dirs", "--no-js-runtimes", "-J", "--no-playlist", "-- https://www.tiktok.com/"} {
+	for _, want := range []string{"--ignore-config", "--no-plugin-dirs", "--no-js-runtimes", "--use-extractors (vm\\.)?tiktok.*", "-J", "--no-playlist", "-- https://www.tiktok.com/"} {
 		if !strings.Contains(args, want) {
 			t.Errorf("args lack %q: %s", want, args)
 		}
@@ -369,6 +369,7 @@ func TestErrorsMapToCodes(t *testing.T) {
 		"ERROR: [TikTok] 6748451240264420610: Your IP address is blocked from accessing this post":                                     apperr.SourceRefused,
 		"ERROR: [facebook] 3676516585958356: No video found. Check if this post is accessible in your browser without being logged-in": apperr.Restricted,
 		"ERROR: Unsupported URL: https://www.tiktok.com/?_r=1":                                                                         apperr.Unsupported,
+		"ERROR: No suitable extractor found for URL https://example.com/login":                                                         apperr.NoVideo,
 		"ERROR: [twitter] 643211948184596480: No video could be found in this tweet":                                                   apperr.Unavailable,
 		"ERROR: [Instagram] Chunk8: Requested content is not available, rate-limit reached or login required":                          apperr.RateLimited,
 		"ERROR: [youtube] x: Sign in to confirm you're not a bot":                                                                      apperr.SourceRefused,
@@ -420,7 +421,7 @@ func TestDownloadOneFormatAlone(t *testing.T) {
 	}
 	args := strings.Join(r.args, " ")
 	for _, want := range []string{"--fixup never", `--ffmpeg-location C:\job\.keepin-1\src0.mp4.no-ffmpeg`, "-f h264_540p-0",
-		`-o C:\job\.keepin-1\src0.mp4`, "--no-playlist", "--ignore-config", "--no-plugin-dirs", "--no-js-runtimes", "--no-part", "-- https://www.tiktok.com/@a/video/1"} {
+		`-o C:\job\.keepin-1\src0.mp4`, "--no-playlist", "--ignore-config", "--no-plugin-dirs", "--no-js-runtimes", "--no-part", "--use-extractors (vm\\.)?tiktok.*", "-- https://www.tiktok.com/@a/video/1"} {
 		if !strings.Contains(args, want) {
 			t.Errorf("args lack %q: %s", want, args)
 		}

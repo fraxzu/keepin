@@ -24,6 +24,7 @@ import (
 	"keepin.my.id/desktop/internal/jobs"
 	"keepin.my.id/desktop/internal/planner"
 	"keepin.my.id/desktop/internal/platform"
+	"keepin.my.id/desktop/internal/settings"
 )
 
 // fakePhone records what the app asks of the phone.
@@ -43,6 +44,7 @@ type fakePhone struct {
 	install    func(path string) (bool, error)
 	bgSnapshot func(interpreterJS, program, globalName string) (string, error)
 	bgMint     func(integrityTokenB64, contentBinding string) (string, error)
+	old        bool // before Android 10
 }
 
 func (p *fakePhone) Dress(theme string, t phone.Texts) {
@@ -75,7 +77,8 @@ func (p *fakePhone) Finished(_, text string) error {
 	p.finished = append(p.finished, text)
 	return nil
 }
-func (p *fakePhone) AskNotifications(context.Context) error { return nil }
+func (p *fakePhone) AskNotifications(context.Context) error   { return nil }
+func (p *fakePhone) HasGallery(context.Context) (bool, error) { return !p.old, nil }
 func (p *fakePhone) Gallery(_ context.Context, _, name, mime string) (string, error) {
 	return p.gallery(name, mime)
 }
@@ -147,6 +150,7 @@ func startEngine(t *testing.T, root string, e jobs.Engine, p *fakePhone) (*app, 
 		defer cancel()
 		a.close(ctx)
 		tt.Close()
+		a.pictures.reads.Wait() // they write into the test's folder
 	})
 	return a, tt
 }
@@ -227,14 +231,18 @@ func TestLibrary(t *testing.T) {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for name, data := range map[string]string{"video.mp4": "ok", ".partial": "unfinished", "claimed.mp4": ""} {
+	for name, data := range map[string]string{"video.mp4": "ok", ".partial": "unfinished", "claimed.mp4": "", "...dan lalu.mp4": "ok"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	a, _ := start(t, root, &fakeEngine{}, &fakePhone{})
 	files := a.files.Peek()
-	if len(files) != 1 || files[0].Name != "video.mp4" {
+	names := map[string]bool{}
+	for _, f := range files {
+		names[f.Name] = true
+	}
+	if len(files) != 2 || !names["video.mp4"] || !names["...dan lalu.mp4"] {
 		t.Fatalf("files = %v", files)
 	}
 }
@@ -875,6 +883,24 @@ func TestGalleryFallback(t *testing.T) {
 	tt.Frame()
 	act(t, tt, "a", "Simpan ke galeri")
 	until(t, tt, "copy", func() bool { return tt.HasText("Salinan tersimpan.") })
+}
+
+// Android 8 and 9 have no gallery Keepin can write to: it is not offered,
+// nor promised by a setting brought along.
+func TestNoGalleryBeforeAndroid10(t *testing.T) {
+	a, tt := start(t, t.TempDir(), &fakeEngine{}, &fakePhone{old: true})
+	a.set(func(p *settings.Settings) { p.Gallery = true })
+	a.page.Set(pageSettings)
+	tt.Frame()
+	const toggle = "Simpan otomatis ke galeri"
+	if !tt.HasText(toggle) || placeText(a.places()) != "Keepin dan galeri" {
+		t.Fatal("not offered while the phone has not answered")
+	}
+	a.askGallery()
+	until(t, tt, "no gallery", func() bool { return !tt.HasText(toggle) })
+	if got := placeText(a.places()); got != "Keepin" {
+		t.Errorf("saved in %q", got)
+	}
 }
 
 func TestRefusalMessages(t *testing.T) {

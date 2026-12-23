@@ -106,3 +106,84 @@ func TestNetworkBackKeepsTheFirstWait(t *testing.T) {
 		t.Fatal("a paused job went on by itself")
 	}
 }
+
+// lookupFails fails the first lookup with err.
+type lookupFails struct {
+	*cpEngine
+	err  error
+	once sync.Once
+}
+
+func (l *lookupFails) Lookup(ctx context.Context, text string) (*engine.Lookup, error) {
+	var err error
+	l.once.Do(func() { err = l.err })
+	if err != nil {
+		return nil, err
+	}
+	return l.cpEngine.Lookup(ctx, text)
+}
+
+// After a restart the link is read again. When that fails, the bytes saved
+// are still there, and the next try goes on from them.
+func TestFailedLookupKeepsTheSavedBytes(t *testing.T) {
+	e := &lookupFails{cpEngine: newCP(), err: apperr.New(apperr.Unavailable, "a passing answer")}
+	opt := optWithURL()
+	m := New(e, 1)
+	defer m.Shutdown(context.Background())
+	m.Restore(Saved{SchemaVersion: 1, NextID: 2, Jobs: []Record{{ID: 1, Key: "abc123", PageURL: "https://youtu.be/lookupfail1", MediaID: "lookupfail1",
+		Platform: "youtube", Dir: t.TempDir(), State: Downloading, Option: &opt, Done: 500, Total: 1000,
+		Resume: &engine.Checkpoint{OptionID: opt.ID, Tracks: []engine.Track{{File: "src0.mp4", Size: 1000, Stored: 500}}}}}})
+	m.Resume(1)
+	js := waitFor(t, m, "failed", func(js []Job) bool { return js[0].State == Failed })
+	if js[0].Err != apperr.Unavailable || js[0].Done != 500 {
+		t.Fatalf("after the lookup: %+v", js[0])
+	}
+	m.Retry(1)
+	e.inRun(t, 1)
+	if cp := e.lastResume(); cp == nil || cp.Tracks[0].Stored != 500 {
+		t.Fatalf("the next try starts from %+v", cp)
+	}
+	e.release <- struct{}{}
+	waitFor(t, m, "done", func(js []Job) bool { return js[0].State == Done })
+}
+
+// While nothing arrives, each wait for the network is longer than the last;
+// a run's start alone is no sign of life.
+func TestNetworkWaitsGrow(t *testing.T) {
+	m := New(nil, 1)
+	e := &entry{}
+	cp := func(stored int64) engine.Checkpoint {
+		return engine.Checkpoint{Tracks: []engine.Track{{Stored: stored}}}
+	}
+	m.checkpoint(e, 0, cp(100))
+	e.netTries = 2
+	m.checkpoint(e, 0, cp(100))
+	if e.netTries != 2 {
+		t.Error("a run that saved nothing begins the waits anew")
+	}
+	m.checkpoint(e, 0, cp(200))
+	if e.netTries != 0 {
+		t.Error("the waits stay long although bytes came")
+	}
+}
+
+// Once Shutdown returned, the queue's file is left alone: the save put off
+// before it does not come after it.
+func TestNoSaveAfterShutdown(t *testing.T) {
+	s := &memStore{}
+	m := New(newCP(), 1)
+	m.Store = s
+	count := func() int { s.mu.Lock(); defer s.mu.Unlock(); return s.n }
+	m.dirty()
+	for end := time.Now().Add(5 * time.Second); count() == 0 && time.Now().Before(end); time.Sleep(time.Millisecond) {
+	}
+	m.dirty() // waits for saveEvery to pass
+	if err := m.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	n := count()
+	time.Sleep(saveEvery + 200*time.Millisecond)
+	if got := count(); n == 0 || got != n {
+		t.Errorf("%d saves, then %d", n, got)
+	}
+}

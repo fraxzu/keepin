@@ -1,6 +1,6 @@
-# Contributing to Keepin Desktop
+# Contributing to Keepin
 
-Thank you for helping. Keepin Desktop is a small, local-first Windows app.
+Thank you for helping. Keepin is a small, local-first app for Windows and Android.
 Each change is judged by whether it keeps Keepin fast, private and correct.
 
 ## Before you start
@@ -86,9 +86,16 @@ is organized.
   `Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>`. Credit
   whoever helped with your change in the same way.
 
+## Translations of the README
+
+`README.md` is the source. The other languages (`README.id.md` and so on) are
+short on purpose: they leave versions, sizes and checksums to the English page
+and the releases, so that they do not go out of date. Corrections and new
+languages are welcome; add a new one to the row at the top of every README.
+
 ## License of contributions
 
-Keepin Desktop is licensed under `MIT OR GPL-3.0-only`. By submitting a
+Keepin is licensed under `MIT OR GPL-3.0-only`. By submitting a
 contribution you agree that it is licensed under **both** licenses, and
 you confirm you have the right to do so, for example with a
 `Signed-off-by:` line as in the

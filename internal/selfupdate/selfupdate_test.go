@@ -408,3 +408,20 @@ func TestAFolderThatTakesNoFilesIsFoundBeforeTheProbe(t *testing.T) {
 		t.Fatalf("failure kept = %q", r.Failed)
 	}
 }
+
+// Installed again by hand, an earlier version takes the same release anew.
+func TestTheSameReleaseAfterADowngrade(t *testing.T) {
+	st := newSetup(t, false)
+	if err := st.updater("0.5.0").Apply(context.Background(), st.ready, st.art); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(st.exe, []byte("old Keepin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.updater("0.5.0").Apply(context.Background(), st.ready, st.art); err != nil {
+		t.Fatal(err)
+	}
+	if !same(t, st.exe, st.ready) {
+		t.Fatal("the release was not put in place")
+	}
+}

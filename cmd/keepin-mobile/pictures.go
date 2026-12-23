@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -51,6 +52,8 @@ type pictures struct {
 	order []string
 	// turns bounds the pictures read at once.
 	turns chan struct{}
+	// reads counts those under way; tests wait for them.
+	reads sync.WaitGroup
 }
 
 // shown is a picture rows show; framed, that a frame was asked for it.
@@ -104,7 +107,9 @@ func (p *pictures) load(id, media string, sig *ui.Signal[*ui.Bitmap]) {
 	if file == "" {
 		return
 	}
+	p.reads.Add(1)
 	go func() {
+		defer p.reads.Done()
 		p.turns <- struct{}{}
 		defer func() { <-p.turns }()
 		data, err := os.ReadFile(file)

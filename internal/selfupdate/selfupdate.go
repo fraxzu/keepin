@@ -283,7 +283,7 @@ func (u *Updater) Apply(ctx context.Context, ready string, a update.Artifact) er
 	u.mu.Lock()
 	r := u.rec
 	u.mu.Unlock()
-	if (r.Phase == Installed || r.Phase == Healthy) && r.SHA256 == a.SHA256 && u.ours(r) {
+	if (r.Phase == Installed || r.Phase == Healthy) && r.SHA256 == a.SHA256 && u.ours(r) && verifyFile(u.cfg.Exe, a) == nil {
 		return nil // already in place: this is the earlier copy, closing late
 	}
 	if err := verifyFile(ready, a); err != nil {

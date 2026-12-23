@@ -241,7 +241,7 @@ func (a *app) preview(r *engine.Lookup) {
 		a.formats(r)
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.TextColor(s.Palette.TextMuted)).Children(func() {
 			glyph(kui.IconFolder, 18)
-			ui.Text(func() string { return tr("Disimpan di ", "Saved in ") + placeText(a.prefs.Get()) }).
+			ui.Text(func() string { return tr("Disimpan di ", "Saved in ") + placeText(a.places()) }).
 				Style(mutedText(), s.Grow(1), s.Shrink(1), s.Basis(0))
 			ui.ButtonBase().Style(s.MinHeight(40), s.PaddingX(10), s.Radius(round), s.TextColor(s.Palette.Text), s.Pressed(s.Background(s.Palette.SurfacePressed))).
 				Label(tr("Ubah lokasi simpan", "Change where files are saved")).OnClick(func() { a.page.Set(pageSettings) }).Children(func() {
@@ -397,38 +397,62 @@ func (a *app) formats(r *engine.Lookup) {
 	})
 }
 
-// choices are the formats of one kind, or of any for "", as tiles.
+// rowsOf shares n tiles out over rows of at most columns, the fuller rows
+// first, so that no row has a gap: 8 are 3, 3 and 2, and 4 are 2 and 2.
+func rowsOf(n, columns int) []int {
+	var rows []int
+	for left := (n + columns - 1) / columns; left > 0; left-- {
+		row := (n + left - 1) / left
+		rows = append(rows, row)
+		n -= row
+	}
+	return rows
+}
+
+// choices are the formats of one kind, or of any for "", as tiles. The tiles
+// of a row share its whole width.
 func choices(opts []planner.Option, k planner.Kind, on func(i int) bool, pick func(i int)) {
 	columns := 3
 	if textScale > 1.25 {
 		columns = 2
 	}
-	ui.Box().Style(s.Width(s.Fill), s.Columns(s.Repeat(columns, s.Fr(1))), s.Gap(8)).Role(ui.RoleRadioGroup).Label(tr("Kualitas", "Quality")).Children(func() {
-		for i, opt := range opts {
-			if k != "" && opt.Kind != k {
-				continue
-			}
-			head, sub := strings.ToUpper(string(opt.Container)), optionSize(opt)
-			if opt.Kind == planner.Video {
-				head = planner.ClassLabel(opt.Class)
-				if opt.FPS > 30 {
-					head += " " + number(opt.FPS)
-				}
-				if planner.IsAV1(opt.VideoCodec) {
-					sub = strings.TrimSuffix("AV1 · "+sub, " · ")
-				}
-			}
-			chosen := func() bool { return on(i) }
-			ui.ButtonBase().Style(s.Width(s.Fill), s.MinHeight(56), s.Padding(8, 4), s.Radius(14), s.Direction(s.Vertical), s.Align(s.Center), s.Justify(s.Center), s.Gap(2),
-				s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Pressed(s.Background(s.Palette.SurfacePressed)),
-				s.When(chosen, s.Of(s.Background(s.Palette.Accent), s.BorderColor(s.Palette.Accent), s.TextColor(s.Palette.AccentText))),
-				ui.Animate(&ui.Transition{Colors: true})).
-				Role(ui.RoleRadio).Checked(chosen).Label(optionLabel(opt)).OnClick(func() { pick(i) }).Children(func() {
-				ui.Text(head).Style(font(14), s.FontWeight(s.Semibold), s.TextAlign(s.Center))
-				if sub != "" {
-					ui.Text(sub).Style(tight(12), s.TextAlign(s.Center), s.TextColor(s.Palette.TextMuted), s.When(chosen, s.Of(s.TextColor(s.Palette.AccentText))))
+	var shown []int // indexes in opts
+	for i, opt := range opts {
+		if k == "" || opt.Kind == k {
+			shown = append(shown, i)
+		}
+	}
+	ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Role(ui.RoleRadioGroup).Label(tr("Kualitas", "Quality")).Children(func() {
+		for _, n := range rowsOf(len(shown), columns) {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Stretch)).Children(func() {
+				for _, i := range shown[:n] {
+					choice(opts[i], func() bool { return on(i) }, func() { pick(i) })
 				}
 			})
+			shown = shown[n:]
+		}
+	})
+}
+
+func choice(opt planner.Option, chosen func() bool, pick func()) {
+	head, sub := strings.ToUpper(string(opt.Container)), optionSize(opt)
+	if opt.Kind == planner.Video {
+		head = planner.ClassLabel(opt.Class)
+		if opt.FPS > 30 {
+			head += " " + number(opt.FPS)
+		}
+		if planner.IsAV1(opt.VideoCodec) {
+			sub = strings.TrimSuffix("AV1 · "+sub, " · ")
+		}
+	}
+	ui.ButtonBase().Style(s.Grow(1), s.Shrink(1), s.Basis(0), s.MinWidth(0), s.MinHeight(56), s.Padding(8, 4), s.Radius(14), s.Direction(s.Vertical), s.Align(s.Center), s.Justify(s.Center), s.Gap(2),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Pressed(s.Background(s.Palette.SurfacePressed)),
+		s.When(chosen, s.Of(s.Background(s.Palette.Accent), s.BorderColor(s.Palette.Accent), s.TextColor(s.Palette.AccentText))),
+		ui.Animate(&ui.Transition{Colors: true})).
+		Role(ui.RoleRadio).Checked(chosen).Label(optionLabel(opt)).OnClick(pick).Children(func() {
+		ui.Text(head).Style(font(14), s.FontWeight(s.Semibold), s.TextAlign(s.Center))
+		if sub != "" {
+			ui.Text(sub).Style(tight(12), s.TextAlign(s.Center), s.TextColor(s.Palette.TextMuted), s.When(chosen, s.Of(s.TextColor(s.Palette.AccentText))))
 		}
 	})
 }

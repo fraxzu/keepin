@@ -20,6 +20,10 @@ import (
 // well within what Windows tools handle.
 const maxNameRunes = 120
 
+// maxNameBytes bounds it too: Android's file systems take names of 255
+// bytes, of which Claim's " (9999)" and the extension need some.
+const maxNameBytes = 240
+
 // reserved are the device names Windows reserves, with or without an
 // extension (https://learn.microsoft.com/windows/win32/fileio/naming-a-file).
 var reserved = map[string]bool{
@@ -61,6 +65,13 @@ func SafeName(title, fallback string) string {
 	if utf8.RuneCountInString(name) > maxNameRunes {
 		runes := []rune(name)
 		name = strings.TrimSpace(string(runes[:maxNameRunes]))
+	}
+	if len(name) > maxNameBytes {
+		cut := maxNameBytes
+		for !utf8.RuneStart(name[cut]) {
+			cut--
+		}
+		name = name[:cut]
 	}
 	name = strings.TrimRight(name, ". ")
 	name = strings.TrimLeft(name, " ")
