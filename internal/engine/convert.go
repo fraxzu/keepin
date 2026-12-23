@@ -88,7 +88,20 @@ func (e *Engine) toMP3(ctx context.Context, ffmpeg *components.Lease, opt planne
 	if err != nil {
 		return "", nil, apperr.Wrap(apperr.MediaInvalid, err, "result check")
 	}
+	if err := syncFile(out); err != nil {
+		return "", nil, muxError(ctx, err)
+	}
 	return out, chk, nil
+}
+
+// syncFile puts a file another writer closed on the disk, so that a power
+// loss after the job is done does not leave it empty.
+func syncFile(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	return errors.Join(f.Sync(), f.Close())
 }
 
 // hostMP3 converts with the host's own converter.
