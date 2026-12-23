@@ -99,14 +99,14 @@ These are the Windows app's; [Android](#android) has its own list below.
 
 ## Download
 
-**[Keepin 0.5.0-beta.3 for Windows and Android](https://github.com/fraxzu/keepin/releases/tag/v0.5.0-beta.3)**
+**[Keepin 0.5.0-beta.4 for Windows and Android](https://github.com/fraxzu/keepin/releases/tag/v0.5.0-beta.4)**
 
 | System | Package | Size | Use it for |
 | --- | --- | ---: | --- |
-| Windows | [`Keepin-0.5.0-beta.3-portable.zip`](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.3/Keepin-0.5.0-beta.3-portable.zip) | 8.35 MB | **Recommended.** Extract to a folder of its own and run `Keepin.exe`. |
-| Windows | [`Keepin-Setup-0.5.0-beta.3.exe`](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.3/Keepin-Setup-0.5.0-beta.3.exe) | 8.12 MB | Installs for your Windows account without administrator rights, with a Start menu entry. |
-| Android | [`keepin-0.5.0-beta.3.apk`](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.3/keepin-0.5.0-beta.3.apk) | 21.0 MB | Phones with Android 8 or later and ARM64. See [Android](#android). |
-| | [`SHA256SUMS`](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.3/SHA256SUMS) | — | Checksums of the packages. |
+| Windows | [`Keepin-0.5.0-beta.4-portable.zip`](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.4/Keepin-0.5.0-beta.4-portable.zip) | 8.36 MB | **Recommended.** Extract to a folder of its own and run `Keepin.exe`. |
+| Windows | [`Keepin-Setup-0.5.0-beta.4.exe`](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.4/Keepin-Setup-0.5.0-beta.4.exe) | 8.13 MB | Installs for your Windows account without administrator rights, with a Start menu entry. |
+| Android | [`keepin-0.5.0-beta.4.apk`](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.4/keepin-0.5.0-beta.4.apk) | 21.0 MB | Phones with Android 8 or later and ARM64. See [Android](#android). |
+| | [`SHA256SUMS`](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.4/SHA256SUMS) | — | Checksums of the packages. |
 
 Both Windows packages contain the same app. [All releases](https://github.com/fraxzu/keepin/releases)
 
@@ -120,14 +120,14 @@ Compare the SHA-256 of the file with `SHA256SUMS`. In PowerShell, in your
 downloads folder:
 
 ```powershell
-Get-FileHash -LiteralPath '.\Keepin-0.5.0-beta.3-portable.zip' -Algorithm SHA256
+Get-FileHash -LiteralPath '.\Keepin-0.5.0-beta.4-portable.zip' -Algorithm SHA256
 ```
 
 | File | SHA-256 |
 | --- | --- |
-| `Keepin-0.5.0-beta.3-portable.zip` | `da6d2790927a85b7f57de7c973a3b60153e611919730bf6eea2b5681d98fe3fa` |
-| `Keepin-Setup-0.5.0-beta.3.exe` | `93b3fff6dac212e32f5a7da92a04e79020e8bf64cd6f099bbe85ffc2f6431939` |
-| `keepin-0.5.0-beta.3.apk` | `138d706434314c238c64e53945316cba3b3e1ad4d01133cfe7d32fa19e0bb4f4` |
+| `Keepin-0.5.0-beta.4-portable.zip` | `a856b76c6279aa0acb157dda660887954ccf7114311d26adad4cce982c1e840a` |
+| `Keepin-Setup-0.5.0-beta.4.exe` | `1d70f8d7db11d8da04b862e251cd26bc4dbb936437976e6de2c235f11d9d9691` |
+| `keepin-0.5.0-beta.4.apk` | `91bb7f92ba445155d510f2ae7ca2dbd71fda8481de6469f773885b452e88f4d3` |
 
 If the values differ, do not run the file.
 
@@ -145,7 +145,7 @@ unrecognized.
 ## Install
 
 - **Portable (recommended).** Extract the ZIP to a new folder and run `Keepin.exe`.
-- **Installer.** Run `Keepin-Setup-0.5.0-beta.3.exe`. Keepin is installed
+- **Installer.** Run `Keepin-Setup-0.5.0-beta.4.exe`. Keepin is installed
   for your account in `%LOCALAPPDATA%\Programs\Keepin` and appears in the
   Start menu.
 - **First start.** *Siapkan Keepin untuk mengunduh* shows yt-dlp's
@@ -243,7 +243,8 @@ once. The screenshots use sample release data.
 - The packages are not Authenticode-signed, so Windows may warn before
   running them.
 - So far Keepin has been tested on Windows 11; Windows 10 is not yet
-  tested. Android was tested on one phone with Android 15.
+  tested. Android was tested on one phone with Android 15 and, for the
+  most part, on an Android 9 emulator.
 - YouTube sometimes asks to verify that you are not a bot, on Windows and
   Android alike. Keepin then tries the video through yt-dlp, without an
   account or cookies. If that is refused too, it stops; try again later. It
