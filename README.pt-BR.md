@@ -55,7 +55,7 @@ Todos os pacotes estão na [página de versões](https://github.com/fraxzu/keepi
 
 ## Android
 
-O aplicativo precisa do Android 8 ou mais recente em um celular ARM64. Os downloads continuam em segundo plano, links podem vir do menu Compartilhar e os arquivos podem ser copiados para a galeria (Android 10 ou mais recente). O APK **ainda não foi publicado**; por enquanto dá para [compilar a partir do código-fonte](docs/DEVELOPMENT.md) (em inglês). Foi testado em apenas um celular com Android 15.
+O aplicativo precisa do Android 8 ou mais recente em um celular ARM64. Os downloads continuam em segundo plano, links podem vir do menu Compartilhar e os arquivos podem ser copiados para a galeria (Android 10 ou mais recente). Para instalar, abra o APK no celular e permita que o navegador ou o gerenciador de arquivos instale aplicativos. Foi testado em apenas um celular com Android 15.
 
 <a id="privacy"></a>
 

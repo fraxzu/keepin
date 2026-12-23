@@ -57,7 +57,7 @@ Keepin 目前处于**公开测试阶段**。安装前请阅读[已知问题](REA
 
 ## Android
 
-Android 应用需要 Android 8 或更高版本以及 ARM64 手机。下载可在后台进行，可通过“分享”菜单接收链接，并可将文件复制到图库（Android 10 及以上）。APK **尚未发布**；目前可以[从源代码构建](docs/DEVELOPMENT.md)（英文）。仅在一部 Android 15 手机上测试过。
+Android 应用需要 Android 8 或更高版本以及 ARM64 手机。下载可在后台进行，可通过“分享”菜单接收链接，并可将文件复制到图库（Android 10 及以上）。安装时，在手机上打开 APK，并允许浏览器或文件管理器安装应用。仅在一部 Android 15 手机上测试过。
 
 <a id="privacy"></a>
 

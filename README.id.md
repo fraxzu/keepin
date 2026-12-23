@@ -57,7 +57,7 @@ Semua paket ada di [halaman rilis](https://github.com/fraxzu/keepin/releases). D
 
 ## Android
 
-Aplikasi Android memerlukan Android 8 atau lebih baru di HP ARM64. Unduhan berjalan di latar belakang, tautan dari aplikasi lain bisa dikirim ke Keepin lewat menu Bagikan, dan hasilnya bisa disalin ke galeri (Android 10 ke atas). APK **belum diterbitkan**; untuk sementara aplikasinya bisa [dibangun dari kode sumber](docs/DEVELOPMENT.md) (Inggris). Baru diuji di satu HP dengan Android 15.
+Aplikasi Android memerlukan Android 8 atau lebih baru di HP ARM64. Unduhan berjalan di latar belakang, tautan dari aplikasi lain bisa dikirim ke Keepin lewat menu Bagikan, dan hasilnya bisa disalin ke galeri (Android 10 ke atas). Untuk memasang, buka APK di HP lalu izinkan peramban atau pengelola file memasang aplikasi. Baru diuji di satu HP dengan Android 15.
 
 <a id="privacy"></a>
 
