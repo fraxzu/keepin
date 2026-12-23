@@ -235,18 +235,27 @@ const saveEvery = 500 * time.Millisecond
 
 func (m *Manager) writer() {
 	for range m.saveCh {
-		m.saveNow()
+		m.saveMu.Lock()
+		if !m.saved { // else Shutdown wrote the last of it
+			m.saveHeld()
+		}
+		m.saveMu.Unlock()
 		time.Sleep(saveEvery)
 	}
 }
 
 // saveNow writes the queue as it is now.
 func (m *Manager) saveNow() {
+	m.saveMu.Lock()
+	defer m.saveMu.Unlock()
+	m.saveHeld()
+}
+
+// saveHeld is saveNow for a caller that holds saveMu.
+func (m *Manager) saveHeld() {
 	if m.Store == nil {
 		return
 	}
-	m.saveMu.Lock()
-	defer m.saveMu.Unlock()
 	m.mu.Lock()
 	q := m.savedLocked()
 	m.mu.Unlock()

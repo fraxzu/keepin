@@ -230,6 +230,7 @@ type Manager struct {
 	saveOnce sync.Once
 	saveCh   chan struct{}
 	saveMu   sync.Mutex
+	saved    bool // for good: every run ended and Shutdown saved the queue
 	saveErr  error
 }
 
@@ -786,7 +787,10 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 	case <-ctx.Done():
 		err = ctx.Err()
 	}
-	m.saveNow()
+	m.saveMu.Lock()
+	defer m.saveMu.Unlock()
+	m.saveHeld()
+	m.saved = err == nil
 	return err
 }
 
