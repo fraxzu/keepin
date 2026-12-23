@@ -138,12 +138,12 @@ func connectionText(c phone.Connection) string {
 		name = "VPN"
 	}
 	if c.Portal {
-		return name + tr(" · Masuk ke jaringan dulu", " · Sign in to the network first")
+		return name + " · " + tr("Masuk ke jaringan dulu", "Sign in to the network first")
 	}
 	if !c.Validated {
-		return name + tr(" · Internet belum terdeteksi", " · No internet detected yet")
+		return name + " · " + tr("Internet belum terdeteksi", "No internet detected yet")
 	}
-	return name + tr(" · Internet tersambung", " · Internet connected")
+	return name + " · " + tr("Internet tersambung", "Internet connected")
 }
 
 // banner is a message near what it is about.
@@ -193,7 +193,7 @@ func (a *app) sourceButton(page string) {
 	if err != nil {
 		return
 	}
-	button("secondary", nil, tr("Buka di ", "Open in ")+l.Platform.Name(), func() {
+	button("secondary", nil, trf("Buka di %s", "Open in %s", l.Platform.Name()), func() {
 		if a.phone.OpenExternal(l.URL) != nil {
 			a.toast(tr("Tautan tidak bisa dibuka.", "The link could not be opened."), "", nil)
 		}
@@ -241,7 +241,7 @@ func (a *app) preview(r *engine.Lookup) {
 		a.formats(r)
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.TextColor(s.Palette.TextMuted)).Children(func() {
 			glyph(kui.IconFolder, 18)
-			ui.Text(func() string { return tr("Disimpan di ", "Saved in ") + placeText(a.places()) }).
+			ui.Text(func() string { return trf("Disimpan di %s", "Saved in %s", placeText(a.places())) }).
 				Style(mutedText(), s.Grow(1), s.Shrink(1), s.Basis(0))
 			ui.ButtonBase().Style(s.MinHeight(40), s.PaddingX(10), s.Radius(round), s.TextColor(s.Palette.Text), s.Pressed(s.Background(s.Palette.SurfacePressed))).
 				Label(tr("Ubah lokasi simpan", "Change where files are saved")).OnClick(func() { a.page.Set(pageSettings) }).Children(func() {
@@ -348,9 +348,7 @@ func optionLabel(opt planner.Option) string {
 	if opt.Container == planner.MP3 {
 		label = "MP3" // its codec has the same name
 	}
-	if english.Load() {
-		label = strings.ReplaceAll(label, "Tanpa audio", "No sound")
-	}
+	label = strings.ReplaceAll(label, "Tanpa audio", tr("Tanpa audio", "No sound"))
 	if size := optionSize(opt); size != "" {
 		label += " · " + size
 	}
@@ -369,9 +367,9 @@ func (a *app) formats(r *engine.Lookup) {
 		if len(kinds) > 1 {
 			segments(tr("Jenis file", "Kind of file"), []planner.Kind{planner.Video, planner.Audio}, func(k planner.Kind) string {
 				if k == planner.Audio {
-					return "Audio"
+					return tr("Audio", "Audio")
 				}
-				return "Video"
+				return tr("Video", "Video")
 			}, kind, func(k planner.Kind) {
 				if kind() == k {
 					return

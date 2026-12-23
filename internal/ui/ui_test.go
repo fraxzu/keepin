@@ -464,9 +464,7 @@ func TestSettingsScreenAndLanguage(t *testing.T) {
 	h.tt.Key(ui.Cmd, ui.KeyComma)
 	h.until("settings", func() bool { return h.tt.HasText("Pekerjaan aktif bersamaan") })
 	h.shot("09-pengaturan-terang")
-	if err := h.tt.Click("English"); err != nil {
-		t.Fatal(err)
-	}
+	h.pickLanguage("Bahasa", "English")
 	h.until("english", func() bool { return h.tt.HasText("Jobs at once") && h.tt.HasText("Download") })
 	h.tt.Key(ui.Cmd, ui.KeyH)
 	h.until("history", func() bool { return h.tt.HasText("Finished downloads will appear here.") })

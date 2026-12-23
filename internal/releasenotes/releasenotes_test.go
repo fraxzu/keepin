@@ -116,6 +116,9 @@ func TestLinesAndCopies(t *testing.T) {
 	if got := r.Lines("id"); len(got) != 1 || got[0] != "English only" {
 		t.Errorf("Indonesian falls back to English: %q", got)
 	}
+	if got := r.Lines("zh-CN"); len(got) != 1 || got[0] != "English only" {
+		t.Errorf("a further language falls back to English: %q", got)
+	}
 	r.Notes["en"][0] = "changed"
 	if again, _ := Get("1.0.0"); again.Notes["en"][0] != "English only" {
 		t.Error("a caller changed the shipped notes")

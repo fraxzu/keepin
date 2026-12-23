@@ -43,13 +43,16 @@ func View(d Deps, onReady func(*App), onQuit func()) func() {
 			if d.Appearance != nil {
 				d.Appearance(theme) // the title bar and menus follow too
 			}
+			light, dark := Theme(false), Theme(true)
+			light.Font = fontFor(m.lang.Get())
+			dark.Font = light.Font
 			switch theme {
 			case settings.ThemeLight:
-				c.SetTheme(Theme(false))
+				c.SetTheme(light)
 			case settings.ThemeDark:
-				c.SetTheme(Theme(true))
+				c.SetTheme(dark)
 			default:
-				c.SetThemes(Theme(false), Theme(true))
+				c.SetThemes(light, dark)
 			}
 		})
 		// The choice follows the tab, and each tab keeps its last choice
@@ -75,15 +78,17 @@ func View(d Deps, onReady func(*App), onQuit func()) func() {
 		// Tetap di sini is the default, last, with the focus and Enter: the
 		// safe choice (PRD 4.4). Quitting saves the queue, so nothing is
 		// lost and it is not shown as destructive.
-		ui.AlertDialog(m.askClose, m.t("close.title"), m.t("close.body"),
-			ui.AlertButton{Label: m.now("close.quit"), OnClick: func() {
-				m.askClose.Set(false)
-				if onQuit != nil {
-					onQuit()
-				}
-			}},
-			ui.AlertButton{Label: m.now("close.stay"), OnClick: func() { m.askClose.Set(false) }},
-		)
+		m.perLanguage(func() {
+			ui.AlertDialog(m.askClose, m.t("close.title"), m.t("close.body"),
+				ui.AlertButton{Label: m.now("close.quit"), OnClick: func() {
+					m.askClose.Set(false)
+					if onQuit != nil {
+						onQuit()
+					}
+				}},
+				ui.AlertButton{Label: m.now("close.stay"), OnClick: func() { m.askClose.Set(false) }},
+			)
+		})
 		whatsNewDialog(m)
 	}
 }

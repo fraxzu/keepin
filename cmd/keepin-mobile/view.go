@@ -6,6 +6,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
+	"keepin.my.id/desktop/internal/i18n"
 	"keepin.my.id/desktop/internal/jobs"
 	kui "keepin.my.id/desktop/internal/ui"
 )
@@ -69,8 +70,8 @@ func (a *app) view() {
 	c.Post(func() { a.changed(a.queue.Snapshot()) })
 	ui.Effect(a.inputChanged)
 	type look struct {
-		english bool
-		scale   float32
+		lang  i18n.Lang
+		scale float32
 	}
 	// Another language or text size makes the interface anew; the pages keep
 	// what is the app's: the page shown, the link, the choices.
@@ -79,7 +80,7 @@ func (a *app) view() {
 		if scale <= 0 || math.IsNaN(float64(scale)) {
 			scale = 1
 		}
-		return look{a.prefs.Get().Language == "en", min(max(scale, 0.8), 2)}
+		return look{i18n.Parse(a.prefs.Get().Language), min(max(scale, 0.8), 2)}
 	}, func(l look) {
 		textScale = l.scale
 		light, dark := kui.Theme(false), kui.Theme(true)
@@ -190,7 +191,7 @@ func (a *app) navigation() ui.Element {
 					Role(ui.RoleTab).Checked(on).OnClick(func() { a.page.Set(i) })
 				el.Label(func() string {
 					if n := active(a.jobs.Get()); i == pageQueue && n > 0 {
-						return it.label + ", " + countText(n)
+						return it.label + i18n.T(lang(), "list.comma") + countText(n)
 					}
 					return it.label
 				})
@@ -206,7 +207,7 @@ func (a *app) navigation() ui.Element {
 							})
 						}
 					})
-					ui.Text(it.label).Style(tight(12), s.NoWrap(true), s.FontWeight(s.Medium), s.When(on, s.Of(s.FontWeight(s.Semibold))))
+					ui.Text(it.label).Style(tight(12), s.MaxWidth(s.Fill), s.MaxLines(1), s.Ellipsis("…"), s.FontWeight(s.Medium), s.When(on, s.Of(s.FontWeight(s.Semibold))))
 				})
 			}
 		})

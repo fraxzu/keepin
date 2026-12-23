@@ -78,6 +78,7 @@ var messages = map[Code][2]string{
 }
 
 // Message returns the user-facing sentence for code in lang ("id" or "en").
+// i18n.Error has it in every language of the interface.
 func Message(code Code, lang string) string {
 	m, ok := messages[code]
 	if !ok {
@@ -87,6 +88,15 @@ func Message(code Code, lang string) string {
 		return m[1]
 	}
 	return m[0]
+}
+
+// Codes returns every error code that has a sentence.
+func Codes() []Code {
+	out := make([]Code, 0, len(messages))
+	for c := range messages {
+		out = append(out, c)
+	}
+	return out
 }
 
 // Error is an error with a stable code. Detail is a diagnostic description

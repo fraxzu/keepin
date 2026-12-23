@@ -198,9 +198,7 @@ func TestFailedSaveOverNewerSettingsGoesBack(t *testing.T) {
 	t.Cleanup(h.tt.Close)
 	h.tt.Key(ui.Cmd, ui.KeyComma)
 	h.until("settings", func() bool { return h.tt.HasText("Pekerjaan aktif bersamaan") })
-	if err := h.tt.Click("English"); err != nil {
-		t.Fatal(err)
-	}
+	h.pickLanguage("Bahasa", "English")
 	h.until("message", func() bool {
 		return h.tt.HasText("Perubahan belum tersimpan. Pengaturan kembali ke nilai yang tersimpan.")
 	})

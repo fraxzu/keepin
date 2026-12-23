@@ -66,7 +66,7 @@ retry, duplicates and a choice when the preferred quality is missing.
 `internal/settings` keeps the settings in a versioned JSON file written
 atomically (temporary file, sync, read back, replace); a damaged file
 gives the defaults and an error to show, and a newer schema is never
-overwritten. `internal/i18n` holds the Indonesian and English strings and
+overwritten. `internal/i18n` holds the interface's strings in every language and
 number formats. `internal/link` splits pasted text into lines for bulk
 paste. None of these import MyGo, so Android can reuse them.
 

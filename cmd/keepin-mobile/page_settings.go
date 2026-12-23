@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui/mobile"
 	"keepin.my.id/desktop/internal/diag"
 	"keepin.my.id/desktop/internal/hostfs"
+	"keepin.my.id/desktop/internal/i18n"
 	"keepin.my.id/desktop/internal/planner"
 	"keepin.my.id/desktop/internal/settings"
 	kui "keepin.my.id/desktop/internal/ui"
@@ -34,11 +35,11 @@ func (a *app) places() settings.Settings {
 func placeText(p settings.Settings) string {
 	switch folder := p.CopyToName; {
 	case p.Gallery && p.CopyTo != "":
-		return tr("Keepin, galeri, dan folder ", "Keepin, the gallery and the folder ") + folder
+		return trf("Keepin, galeri, dan folder %s", "Keepin, the gallery and the folder %s", folder)
 	case p.Gallery:
 		return tr("Keepin dan galeri", "Keepin and the gallery")
 	case p.CopyTo != "":
-		return tr("Keepin dan folder ", "Keepin and the folder ") + folder
+		return trf("Keepin dan folder %s", "Keepin and the folder %s", folder)
 	}
 	return "Keepin"
 }
@@ -140,7 +141,7 @@ func (a *app) downloadSettings() {
 	group(tr("Unduhan", "Downloads"), func() {
 		press(tr("Lokasi simpan", "Where files are saved"), func() string {
 			if p := a.prefs.Get(); p.CopyTo != "" {
-				return tr("Di Keepin, dan disalin ke folder ", "In Keepin, and copied to the folder ") + p.CopyToName
+				return trf("Di Keepin, dan disalin ke folder %s", "In Keepin, and copied to the folder %s", p.CopyToName)
 			}
 			return tr("Di Keepin", "In Keepin")
 		}, false, a.askPlace)
@@ -159,13 +160,13 @@ func (a *app) downloadSettings() {
 			segments(tr("Format bawaan", "Default format"), kinds, func(k string) string {
 				switch planner.Preference(k) {
 				case planner.PrefM4A:
-					return "Audio M4A"
+					return trf("Audio %s", "Audio %s", "M4A")
 				case planner.PrefMP3:
-					return "Audio MP3"
+					return trf("Audio %s", "Audio %s", "MP3")
 				case planner.PrefOpus:
-					return "Audio WebM"
+					return trf("Audio %s", "Audio %s", "WebM")
 				}
-				return "Video MP4"
+				return trf("Video %s", "Video %s", "MP4")
 			}, kind, func(k string) {
 				if k == kind() {
 					return
@@ -204,7 +205,7 @@ func (a *app) askPlace() {
 				"Keepin always keeps files in its own folder, so that History and Play work. Choose another folder to get a copy there by itself.")).Style(mutedText())
 		})
 		if a.prefs.Peek().CopyTo != "" {
-			a.sheet.action(kui.IconCheck, tr("Di Keepin saja", "In Keepin only"), tr("Berhenti menyalin ke folder ", "Stop copying to the folder ")+a.prefs.Peek().CopyToName, false, func() {
+			a.sheet.action(kui.IconCheck, tr("Di Keepin saja", "In Keepin only"), trf("Berhenti menyalin ke folder %s", "Stop copying to the folder %s", a.prefs.Peek().CopyToName), false, func() {
 				a.set(func(p *settings.Settings) { p.CopyTo, p.CopyToName = "", "" })
 			})
 		}
@@ -232,10 +233,33 @@ func (a *app) lookSettings() {
 			}, func() string { return a.prefs.Get().Theme }, func(t string) { a.set(func(p *settings.Settings) { p.Theme = t }) })
 		})
 		rule()
-		choose(tr("Bahasa", "Language"), nil, func() {
-			segments(tr("Bahasa", "Language"), []string{"id", "en"}, func(l string) string {
-				return map[string]string{"id": "Indonesia", "en": "English"}[l]
-			}, func() string { return a.prefs.Get().Language }, func(l string) { a.set(func(p *settings.Settings) { p.Language = l }) })
+		press(tr("Bahasa", "Language"), fixed(i18n.Name(lang())), false, a.askLanguage)
+	})
+}
+
+// askLanguage chooses the language, each named in itself.
+func (a *app) askLanguage() {
+	a.sheet.show(tr("Bahasa", "Language"), func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(4, 10, 8, 10)).Children(func() { section(tr("Bahasa", "Language")) })
+		ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Role(ui.RoleRadioGroup).Label(tr("Bahasa", "Language")).Children(func() {
+			for _, l := range i18n.Languages() {
+				on := l.Lang == lang()
+				ui.ButtonBase().Style(s.Width(s.Fill), s.MinHeight(52), s.Padding(8, 10), s.Gap(14), s.Radius(14), s.Align(s.Center), s.Justify(s.Start),
+					s.Hover(s.Background(s.Palette.SurfaceHover)), s.Pressed(s.Background(s.Palette.SurfacePressed))).
+					Role(ui.RoleRadio).Checked(on).Label(l.Name).OnClick(func() {
+					a.sheet.close()
+					a.set(func(p *settings.Settings) { p.Language = string(l.Lang) })
+				}).Children(func() {
+					weight := s.Medium
+					if on {
+						weight = s.Semibold
+					}
+					ui.Text(l.Name).Style(font(sizeBody), s.FontWeight(weight), s.Grow(1), s.Shrink(1))
+					if on {
+						glyph(kui.IconCheck, 20)
+					}
+				})
+			}
 		})
 	})
 }
@@ -253,15 +277,15 @@ func (a *app) privacySettings(shown func() bool) {
 			var kept int64
 			n := 0
 			a.pictures.each(func(_ string, size int64) { kept += size; n++ })
-			text := size(total) + " · " + number(len(files)) + tr(" file", " files")
+			text := size(total) + " · " + trf("%d file", "%d files", len(files))
 			if free, ferr := hostfs.FreeSpace(a.root); ferr == nil {
-				text += " · " + size(int64(free)) + tr(" kosong di HP", " free on the phone")
+				text += " · " + trf("%s kosong di HP", "%s free on the phone", size(int64(free)))
 			}
 			a.onUI(func() {
 				if err == nil {
 					usage.Set(text)
 				}
-				pics.Set(size(kept) + " · " + number(n) + tr(" gambar", " pictures"))
+				pics.Set(size(kept) + " · " + trf("%d gambar", "%d pictures", n))
 			})
 		}()
 	}
@@ -276,7 +300,7 @@ func (a *app) privacySettings(shown func() bool) {
 			func(p settings.Settings) bool { return p.KeepHistory() }, func(p *settings.Settings, on bool) { p.History = &on })
 		rule()
 		press(tr("Hapus semua riwayat", "Clear all history"), func() string {
-			return number(len(a.listed.Get())) + tr(" catatan. File tidak ikut dihapus.", " entries. No file is deleted.")
+			return trf("%d catatan. File tidak ikut dihapus.", "%d entries. No file is deleted.", len(a.listed.Get()))
 		}, false, a.askClear).Disabled(func() bool { return len(a.listed.Get()) == 0 })
 		rule()
 		press(tr("Penyimpanan terpakai", "Storage used"), usage.Get, false, func() { a.page.Set(pageHistory) })
@@ -403,7 +427,7 @@ func (a *app) aboutKeepin() {
 			kui.LogoMark(s.Palette.Text, 40)
 			ui.Column().Style(s.Grow(1), s.Shrink(1), s.Gap(2)).Children(func() {
 				ui.Text("Keepin").Style(font(sizeHead), s.FontWeight(s.Semibold))
-				ui.Text(tr("Versi ", "Version ") + a.appVersion() + " · Android").Style(mutedText())
+				ui.Text(trf("Versi %s", "Version %s", a.appVersion()) + " · Android").Style(mutedText())
 			})
 		})
 		rule()

@@ -594,6 +594,12 @@ func (m *Model) now(key string, args ...any) string {
 	return i18n.F(m.lang.Peek(), key, args...)
 }
 
+// perLanguage makes fn's elements anew as the language changes: for those
+// MyGo gives fixed labels, which fn reads with now.
+func (m *Model) perLanguage(fn func()) {
+	ui.DynamicOn(m.lang.Get, func(i18n.Lang) { fn() })
+}
+
 // dir returns the destination folder in effect.
 func (m *Model) dir() string {
 	if f := m.folder.Get(); f != "" {
@@ -1084,14 +1090,6 @@ func (m *Model) focusInput() {
 	if m.hasInput {
 		m.inputEl.Focus()
 	}
-}
-
-// displayDir shortens a folder for display: "Downloads › Keepin".
-func displayDir(dir, def string) string {
-	if dir == def {
-		return "Unduhan › Keepin"
-	}
-	return dir
 }
 
 // fmtSize returns an option's size as the format rows show it.

@@ -61,7 +61,7 @@ func (a *app) loadSettings() {
 		}
 	}
 	a.prefs.Set(a.settings.Current())
-	english.Store(a.prefs.Peek().Language == "en")
+	setLang(a.prefs.Peek().Language)
 }
 
 // set changes the settings, saves them and applies them at once.
@@ -74,7 +74,7 @@ func (a *app) set(edit func(*settings.Settings)) {
 	}
 	a.queue.SetMaxActive(now.MaxActive)
 	if now.Language != was.Language {
-		english.Store(now.Language == "en")
+		setLang(now.Language)
 		a.say("")
 	}
 	a.prefs.Set(now)
@@ -357,7 +357,7 @@ func (a *app) toGallery(r row) {
 		case err != nil:
 			return tr("Gagal menyimpan ke galeri. Periksa ruang kosong di HP.", "Could not save to the gallery. Check the phone's free space.")
 		}
-		return tr("Tersimpan di ", "Saved in ") + folder + "."
+		return trf("Tersimpan di %s.", "Saved in %s.", folder)
 	})
 }
 

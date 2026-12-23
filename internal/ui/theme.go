@@ -16,6 +16,8 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"keepin.my.id/desktop/internal/i18n"
 )
 
 //go:embed fonts/Figtree-Regular.ttf
@@ -33,7 +35,8 @@ var fontsOnce sync.Once
 func FontRegular() []byte { return figtreeRegular }
 
 // RegisterFonts registers Figtree (SIL OFL 1.1), Keepin Web's typeface.
-// Characters Figtree lacks fall back to the system's (Segoe UI).
+// Characters Figtree lacks fall back to the system's: Segoe UI for
+// Cyrillic, Nirmala UI for Devanagari (see fontFor for Chinese).
 func RegisterFonts() error {
 	var err error
 	fontsOnce.Do(func() {
@@ -44,6 +47,17 @@ func RegisterFonts() error {
 		}
 	})
 	return err
+}
+
+// fontFor is the font of an interface in lang. Chinese names its own:
+// Windows falls back by its regional format, and outside China draws one
+// sentence in a Japanese font with the characters that one lacks in
+// another of another weight.
+func fontFor(lang i18n.Lang) string {
+	if lang == i18n.ZH {
+		return "Figtree, Microsoft YaHei UI"
+	}
+	return "Figtree"
 }
 
 // Keepin's colors by role (PRD 5.7). Each pair is light, dark.
