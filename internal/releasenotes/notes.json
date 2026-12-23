@@ -1,5 +1,19 @@
 [
   {
+    "version": "0.5.0-beta.4",
+    "date": "2026-12-23",
+    "notes": {
+      "en": [
+        "On Windows, a banner on the Download screen tells of a newer Keepin.",
+        "On older Android versions, the link field follows the dark theme and more recordings can be saved as MP3."
+      ],
+      "id": [
+        "Di Windows, banner di layar Unduh memberi tahu saat ada Keepin versi baru.",
+        "Di Android versi lama, kolom tautan mengikuti tema gelap dan lebih banyak rekaman bisa disimpan sebagai MP3."
+      ]
+    }
+  },
+  {
     "version": "0.5.0-beta.3",
     "date": "2026-12-23",
     "notes": {
