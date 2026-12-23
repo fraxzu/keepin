@@ -48,7 +48,7 @@ plays everywhere. No account, no ads, no telemetry.
 - **Small and native.** One Go program that draws its own window on the
   GPU with [MyGo](https://github.com/egoist/mygo). There is no browser
   engine inside it. The Windows executable is about 21 MB, and it idles near
-  0 % CPU. The APK is about 20 MB.
+  0 % CPU. The APK is about 21 MB.
 - **Careful with your files.** Keepin removes only the files it can prove
   it made. Your media is never deleted, including when you uninstall.
 - **Free and open source,** under the MIT license or the GPL 3.0.
@@ -99,14 +99,14 @@ These are the Windows app's; [Android](#android) has its own list below.
 
 ## Download
 
-**[Keepin 0.5.0-beta.2 for Windows and Android](https://github.com/fraxzu/keepin/releases/tag/v0.5.0-beta.2)**
+**[Keepin 0.5.0-beta.3 for Windows and Android](https://github.com/fraxzu/keepin/releases/tag/v0.5.0-beta.3)**
 
 | System | Package | Size | Use it for |
 | --- | --- | ---: | --- |
-| Windows | [`Keepin-0.5.0-beta.2-portable.zip`](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.2/Keepin-0.5.0-beta.2-portable.zip) | 8.34 MB | **Recommended.** Extract to a folder of its own and run `Keepin.exe`. |
-| Windows | [`Keepin-Setup-0.5.0-beta.2.exe`](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.2/Keepin-Setup-0.5.0-beta.2.exe) | 8.12 MB | Installs for your Windows account without administrator rights, with a Start menu entry. |
-| Android | [`keepin-0.5.0-beta.2.apk`](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.2/keepin-0.5.0-beta.2.apk) | 20.4 MB | Phones with Android 8 or later and ARM64. See [Android](#android). |
-| | [`SHA256SUMS`](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.2/SHA256SUMS) | — | Checksums of the packages. |
+| Windows | [`Keepin-0.5.0-beta.3-portable.zip`](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.3/Keepin-0.5.0-beta.3-portable.zip) | 8.35 MB | **Recommended.** Extract to a folder of its own and run `Keepin.exe`. |
+| Windows | [`Keepin-Setup-0.5.0-beta.3.exe`](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.3/Keepin-Setup-0.5.0-beta.3.exe) | 8.12 MB | Installs for your Windows account without administrator rights, with a Start menu entry. |
+| Android | [`keepin-0.5.0-beta.3.apk`](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.3/keepin-0.5.0-beta.3.apk) | 21.0 MB | Phones with Android 8 or later and ARM64. See [Android](#android). |
+| | [`SHA256SUMS`](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.3/SHA256SUMS) | — | Checksums of the packages. |
 
 Both Windows packages contain the same app. [All releases](https://github.com/fraxzu/keepin/releases)
 
@@ -120,14 +120,14 @@ Compare the SHA-256 of the file with `SHA256SUMS`. In PowerShell, in your
 downloads folder:
 
 ```powershell
-Get-FileHash -LiteralPath '.\Keepin-0.5.0-beta.2-portable.zip' -Algorithm SHA256
+Get-FileHash -LiteralPath '.\Keepin-0.5.0-beta.3-portable.zip' -Algorithm SHA256
 ```
 
 | File | SHA-256 |
 | --- | --- |
-| `Keepin-0.5.0-beta.2-portable.zip` | `29be5f86903948e0ec52f2ca8787794ec389ed5c2fb2e78ba1487490466726b0` |
-| `Keepin-Setup-0.5.0-beta.2.exe` | `9a35c52c0875640b603f6cf6abcc75d680e2f9a79f269cd27172e2ec3c8cb5f0` |
-| `keepin-0.5.0-beta.2.apk` | `5158fa08269f2b33eba8a59f4d3f00df63d6841d063d0543557d7c745413d9ef` |
+| `Keepin-0.5.0-beta.3-portable.zip` | `da6d2790927a85b7f57de7c973a3b60153e611919730bf6eea2b5681d98fe3fa` |
+| `Keepin-Setup-0.5.0-beta.3.exe` | `93b3fff6dac212e32f5a7da92a04e79020e8bf64cd6f099bbe85ffc2f6431939` |
+| `keepin-0.5.0-beta.3.apk` | `138d706434314c238c64e53945316cba3b3e1ad4d01133cfe7d32fa19e0bb4f4` |
 
 If the values differ, do not run the file.
 
@@ -145,7 +145,7 @@ unrecognized.
 ## Install
 
 - **Portable (recommended).** Extract the ZIP to a new folder and run `Keepin.exe`.
-- **Installer.** Run `Keepin-Setup-0.5.0-beta.2.exe`. Keepin is installed
+- **Installer.** Run `Keepin-Setup-0.5.0-beta.3.exe`. Keepin is installed
   for your account in `%LOCALAPPDATA%\Programs\Keepin` and appears in the
   Start menu.
 - **First start.** *Siapkan Keepin untuk mengunduh* shows yt-dlp's
@@ -199,7 +199,7 @@ Android 15; Android 8 to 14 are untested.
 
 ## Updates
 
-**0.5.0-beta.1 does not check for updates:** install 0.5.0-beta.2 by hand
+**0.5.0-beta.1 does not check for updates:** install a newer version by hand
 once. The screenshots use sample release data.
 
 - **Stable and Beta channels.** Stable gets tested releases. Beta gets
