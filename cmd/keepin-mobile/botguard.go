@@ -305,7 +305,8 @@ func (b *botGuard) post(ctx context.Context, path string, header map[string]stri
 }
 
 func decodeCreateBlob(encoded string) ([]byte, error) {
-	s := strings.TrimRight(encoded, "=")
+	// Google answers in the standard alphabet; the URL one is read too.
+	s := strings.NewReplacer("+", "-", "/", "_").Replace(strings.TrimRight(encoded, "="))
 	b, err := base64.RawURLEncoding.DecodeString(s)
 	if err != nil {
 		return nil, fmt.Errorf("botguard: base64 decode: %w", err)

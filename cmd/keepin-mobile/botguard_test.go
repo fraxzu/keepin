@@ -28,12 +28,33 @@ import (
 	"keepin.my.id/desktop/internal/tool"
 )
 
+// encodeCreateBlob scrambles a challenge as Google sends it.
 func encodeCreateBlob(challenge any) string {
 	b, _ := json.Marshal(challenge)
 	for i := range b {
 		b[i] = byte((int(b[i]) - 97 + 256) & 0xff)
 	}
-	return base64.RawURLEncoding.EncodeToString(b)
+	return base64.StdEncoding.EncodeToString(b)
+}
+
+// The answer comes in base64's standard alphabet: read as the URL one only,
+// no token was ever made, and yt-dlp ran without.
+func TestCreateBlobAlphabets(t *testing.T) {
+	want := `["ÿþ???>>>"]`
+	raw := []byte(want)
+	for i := range raw {
+		raw[i] -= 97
+	}
+	raw = append(raw, 0xff-97+1, 0xfb, 0xff, 0xbf) // "+" and "/" for certain
+	std := base64.StdEncoding.EncodeToString(raw)
+	if !strings.Contains(std, "+") || !strings.Contains(std, "/") {
+		t.Fatalf("%q has neither + nor /", std)
+	}
+	for _, enc := range []string{std, strings.TrimRight(std, "="), base64.URLEncoding.EncodeToString(raw)} {
+		if got, err := decodeCreateBlob(enc); err != nil || !strings.HasPrefix(string(got), want) {
+			t.Errorf("%q: %q, %v", enc, got, err)
+		}
+	}
 }
 
 func TestExtractVisitorID(t *testing.T) {
