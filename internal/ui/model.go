@@ -99,6 +99,10 @@ type Deps struct {
 	ChooseFolder func(current string) (string, error)
 	// Reveal selects a file in File Explorer.
 	Reveal func(path string) error
+	// Play opens a saved file in the user's player; nil offers no Putar.
+	Play func(path string) error
+	// Pictures keeps the videos' pictures; nil shows none.
+	Pictures Pictures
 	// Writable checks that a folder takes files.
 	Writable func(dir string) error
 	// Appearance gives the window's own parts, which the view does not
@@ -287,6 +291,17 @@ type Model struct {
 	diagNote   *ui.Signal[string]
 	checks     int // the missing-file checks started, on the window's thread
 
+	// layout is how the queue and the history are laid out, preview the key
+	// of the video shown large ("" for none), playErr whether its file
+	// could not be opened. pics holds the pictures in memory, oldest first
+	// in picOrder, and picKeys what the queue and the history name.
+	layout   *ui.Signal[string]
+	preview  *ui.Signal[string]
+	playErr  *ui.Signal[bool]
+	pics     map[string]*ui.Signal[*ui.Bitmap]
+	picOrder []string
+	picKeys  map[string]bool
+
 	inputEl  ui.Element
 	hasInput bool
 	gen      int
@@ -362,6 +377,10 @@ func newModel(d Deps) *Model {
 		dirErr:      ui.NewSignal(""),
 		starting:    map[components.Name]bool{},
 		held:        map[components.Name]bool{},
+		layout:      ui.NewSignal(st.Layout),
+		preview:     ui.NewSignal(""),
+		playErr:     ui.NewSignal(false),
+		pics:        map[string]*ui.Signal[*ui.Bitmap]{},
 	}
 	if d.LoadErr != nil {
 		m.loadErr.Set(d.LoadErr.Error())
@@ -377,6 +396,7 @@ func newModel(d Deps) *Model {
 	for _, j := range m.jobs.Peek() {
 		m.known[j.ID] = j.State // put back: not new
 	}
+	m.watchPictures()
 	c := m.ctx
 	if d.History != nil {
 		// Read again after each change, whoever made it (second review of
@@ -920,6 +940,7 @@ func (m *Model) inQueue(opt planner.Option) bool {
 // jobsChanged takes a snapshot of the jobs, and announces each job's
 // arrival at done or failed once, never every byte (PRD 5.8).
 func (m *Model) jobsChanged(js []jobs.Job) {
+	left := len(js) != len(m.jobs.Peek())
 	m.jobs.Set(js)
 	m.queueErr.Set(queueErrText(cmp.Or(m.d.Jobs.SaveErr(), m.d.QueueErr))) // a load notice stays
 	if !slices.ContainsFunc(js, func(j jobs.Job) bool {
@@ -930,9 +951,14 @@ func (m *Model) jobsChanged(js []jobs.Job) {
 	for _, j := range js {
 		if prev, seen := m.known[j.ID]; j.State == jobs.Done && (!seen || prev != jobs.Done) {
 			m.reloadHistory() // a new entry, unless history is off
+			left = false      // tidied with it
 			break
 		}
 	}
+	if left {
+		m.tidyPictures()
+	}
+	m.closePreview()
 	// Jobs that start waiting for a component now are a new need: with
 	// consent given, it installs once for all of them (review P3-02).
 	var need []components.Name
@@ -989,6 +1015,7 @@ func (m *Model) save() {
 	st, err := m.d.Settings.Update(func(s *settings.Settings) {
 		s.Language = string(m.lang.Peek())
 		s.Theme = m.theme.Peek()
+		s.Layout = m.layout.Peek()
 		s.Folder = m.folder.Peek()
 		s.Quality = m.quality.Peek()
 		s.MaxActive = m.maxActive.Peek()
@@ -1000,6 +1027,7 @@ func (m *Model) save() {
 		if lerr == nil || errors.Is(lerr, settings.ErrNewer) {
 			m.lang.Set(i18n.Parse(back.Language))
 			m.theme.Set(back.Theme)
+			m.layout.Set(back.Layout)
 			m.folder.Set(back.Folder)
 			m.quality.Set(back.Quality)
 			m.maxActive.Set(back.MaxActive)
@@ -1213,6 +1241,8 @@ func (m *Model) reloadHistory() {
 	}
 	entries := m.d.History.Entries()
 	m.hist.Set(entries)
+	m.tidyPictures()
+	m.closePreview()
 	if m.d.Exists == nil {
 		return
 	}

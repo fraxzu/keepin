@@ -275,19 +275,14 @@ func jobRow(m *Model, id int, summary bool, compact func() bool) {
 	get := func() jobs.Job { j, _ := jobByID(m, id); return j }
 	ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center), s.Wrap(true)).Group().
 		Label(func() string { return jobName(get()) }).Children(func() {
+		if !summary {
+			thumb(m, func() string { return get().Key }, func() string { return jobName(get()) },
+				func() bool { return audioFile(get()) }, rowThumb(m)...)
+		}
 		ui.Column().Style(s.Grow(1), s.Gap(6), s.MinWidth(220), s.Basis(0)).Children(func() {
 			ui.Text(func() string { return jobName(get()) }).Style(s.FontSize(sizeBody), s.FontWeight(s.Medium),
 				s.TextColor(s.Palette.Text), s.MaxLines(1), s.Ellipsis("…")).Tooltip(func() string { return jobName(get()) })
-			ui.Show(func() bool { return get().State == jobs.Downloading || get().State.Busy() }, func() {
-				ui.ProgressBar(func() float64 {
-					j := get()
-					if j.State != jobs.Downloading {
-						return -1 // joining or checking: activity, no false percentage
-					}
-					return j.Fraction()
-				}).Label(m.tf("queue.progress", func() []any { return []any{jobName(get())} })).
-					Style(s.Width(s.Fill), s.Height(6), s.Radius(3), s.Background(trackColor))
-			})
+			jobProgress(m, get)
 			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 				statusDot(func() string { return stateKind(get()) })
 				ui.Text(func() string { return m.jobLine(get()) }).Style(numText, s.MaxLines(2))
@@ -296,25 +291,84 @@ func jobRow(m *Model, id int, summary bool, compact func() bool) {
 		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 			jobActions(m, id, get)
 			if !summary {
-				button("ghost", nil, m.t("job.detail"), func() {
-					if m.detail.Peek() == id {
-						m.detail.Set(0)
-					} else {
-						m.detail.Set(id)
-					}
-				}).Style(smallPill).Label(m.tf("job.detail.of", func() []any { return []any{jobName(get())} })).
-					Expanded(func() bool { return m.detail.Get() == id })
-				// Off the list: a finished job, or one waiting on the user.
-				ui.Show(func() bool {
-					st := get().State
-					return st.Finished() || st.Attention() || st == jobs.Paused || st == jobs.WaitingNetwork
-				}, func() {
-					button("ghost", iconClose, m.t("job.remove"), func() { m.d.Jobs.Remove(id) }).Style(smallPill, s.PaddingX(10)).
-						Label(m.tf("job.remove.of", func() []any { return []any{jobName(get())} })).Tooltip(m.t("job.remove"))
-				})
+				jobDetailButton(m, id, get)
+				jobRemove(m, id, get)
 			}
 		})
 	})
+}
+
+// jobDetailButton opens a job's details below it.
+func jobDetailButton(m *Model, id int, get func() jobs.Job) {
+	button("ghost", nil, m.t("job.detail"), func() {
+		if m.detail.Peek() == id {
+			m.detail.Set(0)
+		} else {
+			m.detail.Set(id)
+		}
+	}).Style(smallPill).Label(m.tf("job.detail.of", func() []any { return []any{jobName(get())} })).
+		Expanded(func() bool { return m.detail.Get() == id })
+}
+
+// jobRemove takes a finished job, or one waiting on the user, off the list.
+func jobRemove(m *Model, id int, get func() jobs.Job) {
+	ui.Show(func() bool {
+		st := get().State
+		return st.Finished() || st.Attention() || st == jobs.Paused || st == jobs.WaitingNetwork
+	}, func() {
+		removeButton(m, "job.remove", func() { m.d.Jobs.Remove(id) }).
+			Label(m.tf("job.remove.of", func() []any { return []any{jobName(get())} })).Tooltip(m.t("job.remove"))
+	})
+}
+
+// jobCard is a job of the gallery: its picture large, then the same name,
+// stage, numbers and actions as a row.
+func jobCard(m *Model, id int) {
+	get := func() jobs.Job { j, _ := jobByID(m, id); return j }
+	tile().Role(ui.RoleListItem).Label(func() string { return jobName(get()) }).Children(func() {
+		thumb(m, func() string { return get().Key }, func() string { return jobName(get()) },
+			func() bool { return audioFile(get()) }, cardThumb...)
+		ui.Column().Style(s.Width(s.Fill), s.Gap(8), s.Padding(12)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Center), s.MinHeight(32)).Children(func() {
+				ui.Text(func() string { return jobName(get()) }).Style(s.FontSize(sizeBody), s.FontWeight(s.Medium), s.Grow(1), s.Basis(0),
+					s.TextColor(s.Palette.Text), s.MaxLines(2), s.Ellipsis("…")).Tooltip(func() string { return jobName(get()) })
+				jobRemove(m, id, get)
+			})
+			jobProgress(m, get)
+			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Start)).Children(func() {
+				ui.Column().Style(s.PaddingTop(5), s.NoShrink(true)).Children(func() {
+					statusDot(func() string { return stateKind(get()) })
+				})
+				ui.Text(func() string { return m.jobLine(get()) }).Style(numText, s.MaxLines(3), s.Grow(1), s.Basis(0))
+			})
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Wrap(true)).Children(func() {
+				jobActions(m, id, get)
+				jobDetailButton(m, id, get)
+			})
+			jobDetail(m, id)
+		})
+	})
+}
+
+// jobProgress is the bar of a job at work, and of one that stopped with a
+// part saved: where it goes on from.
+func jobProgress(m *Model, get func() jobs.Job) {
+	ui.Show(func() bool { j := get(); return j.State == jobs.Downloading || j.State.Busy() || stoppedPart(j) }, func() {
+		ui.ProgressBar(func() float64 {
+			j := get()
+			if j.State != jobs.Downloading && !stoppedPart(j) {
+				return -1 // joining or checking: activity, no false percentage
+			}
+			return j.Fraction()
+		}).Label(m.tf("queue.progress", func() []any { return []any{jobName(get())} })).
+			Style(s.Width(s.Fill), s.Height(6), s.Radius(3), s.Background(trackColor),
+				s.When(func() bool { return stoppedPart(get()) }, s.Of(s.Opacity(0.5))))
+	})
+}
+
+// stoppedPart reports a job that stopped with a known part of its file.
+func stoppedPart(j jobs.Job) bool {
+	return (j.State == jobs.Paused || j.State == jobs.WaitingNetwork || j.State == jobs.NeedsAction) && j.Done > 0 && j.Total > 0
 }
 
 // jobActions are the buttons a job's state allows. Jeda shows only where
@@ -532,6 +586,7 @@ func jobPausable(j jobs.Job) bool {
 
 // mainLayout is the navigation and the screens.
 func mainLayout(m *Model, root ui.Element) {
+	previewDialog(m)
 	wide := ui.NewMemo(func() bool { return root.Size().Get().Width >= narrowWidth || root.Size().Get().Width == 0 })
 	ui.Show(wide, func() { sideNav(m) })
 	ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0)).Children(func() {

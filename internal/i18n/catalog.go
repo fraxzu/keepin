@@ -365,4 +365,19 @@ var catalog = map[string][2]string{
 	"error.code":                         {"Kode: %s", "Code: %s"},
 	"error.restart":                      {"Unduh dari awal", "Download from the start"},
 	"error.retryin":                      {"Coba lagi setelah %d detik.", "Try again after %d seconds."},
+
+	// Pictures, the preview and the layouts of the queue and the history
+	"preview.of":                   {"Pratinjau %s", "Preview of %s"},
+	"preview.open":                 {"Lihat pratinjau", "Show preview"},
+	"preview.play":                 {"Putar", "Play"},
+	"preview.play.failed":          {"File ini tidak bisa dibuka. Coba lewat Buka folder.", "This file could not be opened. Try Open folder."},
+	"preview.close":                {"Tutup", "Close"},
+	"settings.layout":              {"Tata letak", "Layout"},
+	"settings.layout.note":         {"Tampilan Antrean dan Riwayat.", "How the queue and the history look."},
+	"settings.layout.calm":         {"Tenang", "Calm"},
+	"settings.layout.calm.note":    {"Baris lega dengan gambar.", "Roomy rows with pictures."},
+	"settings.layout.compact":      {"Ringkas", "Compact"},
+	"settings.layout.compact.note": {"Lebih banyak video sekaligus.", "More videos at once."},
+	"settings.layout.gallery":      {"Galeri", "Gallery"},
+	"settings.layout.gallery.note": {"Kartu dengan gambar besar.", "Cards with large pictures."},
 }

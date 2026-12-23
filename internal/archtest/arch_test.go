@@ -31,6 +31,7 @@ var core = []string{
 	"media/mp4probe",
 	"media/mp4test",
 	"media/webm",
+	"pictures",
 	"planner",
 	"platform",
 	"platform/facebook",

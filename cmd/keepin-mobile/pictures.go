@@ -1,13 +1,11 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"image"
-	"image/jpeg"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,11 +14,10 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"golang.org/x/image/draw"
-	_ "golang.org/x/image/webp" // TikTok serves its covers as WebP
 	"keepin.my.id/desktop/cmd/keepin-mobile/phone"
 	"keepin.my.id/desktop/internal/fsutil"
 	"keepin.my.id/desktop/internal/hostfs"
+	pics "keepin.my.id/desktop/internal/pictures"
 )
 
 const (
@@ -30,8 +27,6 @@ const (
 	previewSide = 1080
 	keptSide    = 480
 	rowSide     = 400
-	// maxPixels refuses an image that would not fit a phone's memory.
-	maxPixels = 40_000_000
 	// shownPictures is how many pictures of rows stay in memory.
 	shownPictures = 40
 )
@@ -224,7 +219,7 @@ func (p *pictures) clear() {
 // decode reads a platform's picture. What Go has no decoder for, such as
 // HEIC and AVIF, Android reads.
 func (p *pictures) decode(ctx context.Context, data []byte) (image.Image, error) {
-	img, err := decodeImage(data)
+	img, err := pics.Decode(data)
 	if err == nil {
 		return img, nil
 	}
@@ -249,37 +244,5 @@ func (p *pictures) decode(ctx context.Context, data []byte) (image.Image, error)
 	if rerr != nil {
 		return nil, err
 	}
-	return decodeImage(b)
-}
-
-func decodeImage(data []byte) (image.Image, error) {
-	head, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil {
-		return nil, err
-	}
-	if head.Width <= 0 || head.Height <= 0 || head.Width > maxPixels/head.Height {
-		return nil, errors.New("picture too large")
-	}
-	img, _, err := image.Decode(bytes.NewReader(data))
-	return img, err
-}
-
-// fit returns img no longer than side.
-func fit(img image.Image, side int) image.Image {
-	b := img.Bounds()
-	long := max(b.Dx(), b.Dy())
-	if long <= side {
-		return img
-	}
-	out := image.NewRGBA(image.Rect(0, 0, max(b.Dx()*side/long, 1), max(b.Dy()*side/long, 1)))
-	draw.BiLinear.Scale(out, out.Bounds(), img, b, draw.Src, nil)
-	return out
-}
-
-func encode(img image.Image) []byte {
-	var buf bytes.Buffer
-	if jpeg.Encode(&buf, img, &jpeg.Options{Quality: 85}) != nil {
-		return nil
-	}
-	return buf.Bytes()
+	return pics.Decode(b)
 }

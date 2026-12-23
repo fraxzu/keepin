@@ -506,6 +506,7 @@ Menghapus komponen mencabut izin pemasangan otomatis. Pemasangan ulang dan perub
     settings.json       Preferensi dan izin per komponen
     history.json        Hasil berhasil yang masih disimpan
     queue.json          Pekerjaan belum selesai dan titik pemulihan
+    pictures\           Gambar kecil video di antrean dan riwayat
     components.json     Versi, penerbit, nama aset dan hash terverifikasi
     bin\                Komponen terpasang per versi
     owned.json          Catatan berkas yang dikelola Keepin
@@ -523,9 +524,10 @@ Gunakan lokasi folder Unduhan yang diberikan Windows, termasuk bila pengguna mem
 
 | Berkas | Isi minimum | Masa simpan |
 | --- | --- | --- |
-| `settings.json` | Versi skema, bahasa, tema, folder, preferensi kualitas, batas aktif, riwayat, pembaruan, izin masing-masing alat | Sampai diubah pengguna atau data aplikasi dihapus. |
+| `settings.json` | Versi skema, bahasa, tema, tata letak, folder, preferensi kualitas, batas aktif, riwayat, pembaruan, izin masing-masing alat | Sampai diubah pengguna atau data aplikasi dihapus. |
 | `history.json` | ID pekerjaan, judul, platform, format, ukuran, jalur akhir dan waktu selesai | Usulan 500 hasil terakhir. Bersihkan per entri atau seluruhnya. Mematikan riwayat menghentikan pencatatan baru. |
 | `queue.json` | ID, kelompok tempelan, nomor baris, identitas media, tautan publik minimum untuk pemulihan, opsi, tujuan, percobaan, status dan posisi tiap trek | Sampai pekerjaan selesai atau dibuang. Data pemulihan dijelaskan terpisah dari riwayat. |
+| `pictures\` | Gambar JPEG paling panjang 640 piksel, dinamai menurut ID pekerjaan. Tanpa alamat atau judul. | Dihapus saat pekerjaan atau entri riwayatnya dihapus. Tidak diambil ulang dari jaringan sebelum pengguna melanjutkan pekerjaan. |
 | `components.json` | Nama, versi, penerbit, ukuran, jalur relatif, hash dan status pemasangan | Sampai dihapus atau diganti. Izin tetap dikelola melalui pengaturan. |
 | `owned.json` | Versi skema, jalur relatif dan status penulisan. Untuk berkas selesai, simpan ukuran dan SHA-256. | Perbarui secara atomik. Hapus catatan saat berkas keluar dari pengelolaan Keepin. Saat pengguna memilih hapus data, proses catatan ini terakhir. |
 | `staging\` | Paket komponen, bagian yang dapat dilanjutkan dan catatan pemulihan | Simpan selama diperlukan untuk pemasangan atau pemulihan. Bersihkan hanya bagian yang terbukti milik Keepin. |

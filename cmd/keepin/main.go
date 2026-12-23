@@ -31,7 +31,9 @@ import (
 	"keepin.my.id/desktop/internal/hostfs"
 	"keepin.my.id/desktop/internal/jobs"
 	"keepin.my.id/desktop/internal/owned"
+	"keepin.my.id/desktop/internal/pictures"
 	"keepin.my.id/desktop/internal/planner"
+	"keepin.my.id/desktop/internal/platform"
 	"keepin.my.id/desktop/internal/platform/ytdlp"
 	"keepin.my.id/desktop/internal/releasenotes"
 	"keepin.my.id/desktop/internal/selfupdate"
@@ -178,6 +180,16 @@ func main() {
 	if dataDir != "" {
 		ledger = owned.Open(dataDir, hostfs.Replace)
 	}
+	// The pictures of the queue and the history, kept beside them.
+	var pics *pictures.Store
+	if ledger != nil {
+		pics = pictures.New(ledger, hostfs.Replace)
+		mgr.Found = func(j jobs.Job, media *platform.Media) {
+			pics.Fetch(j.Key, func(ctx context.Context, accept func([]byte) error) ([]byte, error) {
+				return eng.Picture(ctx, media, accept)
+			})
+		}
+	}
 	var comps *components.Manager
 	// Why yt-dlp cannot be set up, when no component manager can be made:
 	// search and downloads then stay held (PRD 4.3).
@@ -272,6 +284,7 @@ func main() {
 			return paths[0], nil
 		},
 		Reveal:     hostfs.Reveal,
+		Play:       hostfs.Play,
 		Writable:   writable,
 		Appearance: appearance,
 		Version:    version,
@@ -289,6 +302,9 @@ func main() {
 	}
 	if hist != nil {
 		deps.History = hist
+	}
+	if pics != nil {
+		deps.Pictures = pics
 	}
 	if diagLog != nil {
 		deps.Diag = diagLog

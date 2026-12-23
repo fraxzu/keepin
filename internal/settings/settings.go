@@ -31,6 +31,13 @@ const (
 	ThemeDark   = "dark"
 )
 
+// Layout choices.
+const (
+	LayoutCalm    = ""
+	LayoutCompact = "compact"
+	LayoutGallery = "gallery"
+)
+
 // Settings are the user's preferences.
 type Settings struct {
 	SchemaVersion int `json:"schemaVersion"`
@@ -38,6 +45,9 @@ type Settings struct {
 	Language string `json:"language"`
 	// Theme is system, light or dark.
 	Theme string `json:"theme"`
+	// Layout is how the queue and the history are laid out: "" for the calm
+	// rows, "compact" or "gallery". A newer member of schema 1.
+	Layout string `json:"layout,omitempty"`
 	// Folder is the destination; empty means Downloads\Keepin.
 	Folder string `json:"folder,omitempty"`
 	// Quality is the queue preference (planner.Preference).
@@ -126,6 +136,9 @@ func (s Settings) Normalize() Settings {
 	case ThemeSystem, ThemeLight, ThemeDark:
 	default:
 		s.Theme = d.Theme
+	}
+	if s.Layout != LayoutCompact && s.Layout != LayoutGallery {
+		s.Layout = LayoutCalm
 	}
 	if _, err := planner.ParsePreference(s.Quality); err != nil {
 		s.Quality = d.Quality

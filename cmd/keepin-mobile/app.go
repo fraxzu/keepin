@@ -23,6 +23,7 @@ import (
 	"keepin.my.id/desktop/internal/i18n"
 	"keepin.my.id/desktop/internal/jobs"
 	"keepin.my.id/desktop/internal/link"
+	pics "keepin.my.id/desktop/internal/pictures"
 	"keepin.my.id/desktop/internal/planner"
 	"keepin.my.id/desktop/internal/platform"
 	"keepin.my.id/desktop/internal/platform/youtube"
@@ -679,9 +680,9 @@ func (a *app) loadThumb(m *platform.Media) {
 		})
 		var bm *ui.Bitmap
 		if err == nil {
-			img = fit(img, previewSide)
+			img = pics.Fit(img, previewSide)
 			bm = ui.NewBitmap(img)
-			now.small = encode(fit(img, keptSide))
+			now.small = pics.Encode(pics.Fit(img, keptSide))
 		} else {
 			log.Printf("keepin: picture of a %s post: %v", m.Platform, err)
 		}

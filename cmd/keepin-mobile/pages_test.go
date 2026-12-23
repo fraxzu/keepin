@@ -23,6 +23,7 @@ import (
 	"keepin.my.id/desktop/internal/history"
 	"keepin.my.id/desktop/internal/jobs"
 	"keepin.my.id/desktop/internal/link"
+	pics "keepin.my.id/desktop/internal/pictures"
 	"keepin.my.id/desktop/internal/platform/youtube"
 	"keepin.my.id/desktop/internal/settings"
 )
@@ -33,7 +34,7 @@ func jpegOf(w, h int) []byte {
 		img.Pix[i] = 200
 	}
 	img.Set(0, 0, color.Black)
-	return encode(img)
+	return pics.Encode(img)
 }
 
 func files(t *testing.T, root string, names ...string) string {
@@ -87,7 +88,7 @@ func TestDecodePictures(t *testing.T) {
 	if left, _ := os.ReadDir(p.dir); len(left) != 0 {
 		t.Fatalf("left %d files", len(left))
 	}
-	if b := fit(image.NewRGBA(image.Rect(0, 0, 1080, 1920)), 480).Bounds(); b.Dx() != 270 || b.Dy() != 480 {
+	if b := pics.Fit(image.NewRGBA(image.Rect(0, 0, 1080, 1920)), 480).Bounds(); b.Dx() != 270 || b.Dy() != 480 {
 		t.Fatalf("a tall picture became %v", b)
 	}
 }

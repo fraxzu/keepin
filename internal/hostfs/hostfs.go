@@ -7,9 +7,12 @@
 package hostfs
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"keepin.my.id/desktop/internal/fsutil"
 )
@@ -52,6 +55,25 @@ func webAddress(u string) error {
 	p, err := url.Parse(u)
 	if err != nil || p.Scheme != "https" || p.Host == "" || p.User != nil {
 		return fmt.Errorf("hostfs: not an HTTPS address: %q", u)
+	}
+	return nil
+}
+
+// mediaFile reports whether path is a media file as Keepin saves them, still
+// there. Nothing else is handed to the system to open: a path of the history
+// must never start a program.
+func mediaFile(path string) error {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".mp4", ".m4a", ".webm", ".mp3":
+	default:
+		return errors.New("hostfs: not a media file")
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if !filepath.IsAbs(path) || !st.Mode().IsRegular() {
+		return errors.New("hostfs: not a media file")
 	}
 	return nil
 }

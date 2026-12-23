@@ -66,6 +66,13 @@ func settingsScreen(m *Model) {
 						m.save()
 					})
 				})
+				ui.Column().Style(s.Width(s.Fill), s.Gap(10), s.PaddingY(6)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+						ui.Text(m.t("settings.layout")).Style(bodyText)
+						ui.Text(m.t("settings.layout.note")).Style(metaText)
+					})
+					layoutPicker(m)
+				})
 			})
 
 			group(m.t("settings.components"), func() { componentsGroup(m) })

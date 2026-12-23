@@ -215,6 +215,7 @@ type harness struct {
 	jobs   *fakeJobs
 	app    *App
 	quit   bool
+	store  *settings.Store
 }
 
 func newHarness(t *testing.T, w, h float32, dark bool, st settings.Settings) *harness {

@@ -9,6 +9,7 @@ import (
 
 	"keepin.my.id/desktop/internal/i18n"
 	"keepin.my.id/desktop/internal/jobs"
+	"keepin.my.id/desktop/internal/settings"
 )
 
 // queueScreen is the full queue with its filters (PRD 5.4). Rows keep the
@@ -54,7 +55,7 @@ func queueScreen(m *Model) {
 						})
 					})
 				})
-				ui.For(func() []int {
+				ids := func() []int {
 					var ids []int
 					for _, j := range m.jobs.Get() {
 						if inFilter(j, m.filter.Get()) {
@@ -62,11 +63,18 @@ func queueScreen(m *Model) {
 						}
 					}
 					return ids
-				}, func(id int) int { return id }, func(id int) {
-					ui.Column().Style(s.Width(s.Fill), s.PaddingY(14), s.BorderWidth(s.Pad(0, 0, 1, 0)), s.BorderColor(hairline)).
-						Role(ui.RoleListItem).Children(func() {
-						jobRow(m, id, false, func() bool { return false })
-						jobDetail(m, id)
+				}
+				same := func(id int) int { return id }
+				ui.Show(func() bool { return m.layout.Get() == settings.LayoutGallery }, func() {
+					ui.Column().Style(s.Width(s.Fill), s.Columns(s.RepeatAutoFill(s.Fr(1).Min(cardWidth))), s.Gap(16), s.Align(s.Start)).
+						Children(func() { ui.For(ids, same, func(id int) { jobCard(m, id) }) })
+				}, func() {
+					ui.For(ids, same, func(id int) {
+						ui.Column().Style(s.Width(s.Fill), s.PaddingY(rowPad(m, 14, 6)), s.BorderWidth(s.Pad(0, 0, 1, 0)), s.BorderColor(hairline)).
+							Role(ui.RoleListItem).Children(func() {
+							jobRow(m, id, false, func() bool { return false })
+							jobDetail(m, id)
+						})
 					})
 				})
 			})

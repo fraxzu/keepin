@@ -223,6 +223,9 @@ type Manager struct {
 	// OnDone is called once for each job that saved its file, outside the
 	// lock: the history's entry (PRD 10.2).
 	OnDone func(Job)
+	// Found is called, outside the lock, when a job's media was read: by the
+	// choice that made it, or by its own lookup. Its picture is kept then.
+	Found func(Job, *platform.Media)
 	// NetWaits are the waits before each new try of a job waiting for the
 	// network, the last repeating.
 	NetWaits []time.Duration
@@ -318,10 +321,18 @@ func (m *Manager) AddChosen(media *platform.Media, opt planner.Option, dir strin
 		m.waitToolLocked(e)
 	}
 	j := e.job
+	m.foundLocked(e, media)
 	m.mu.Unlock()
 	m.notify(true)
 	m.schedule()
 	return j, nil
+}
+
+// foundLocked tells Found of a job's media, without holding up the queue.
+func (m *Manager) foundLocked(e *entry, media *platform.Media) {
+	if m.Found != nil {
+		go m.Found(e.job, media)
+	}
 }
 
 // AddLines queues every usable line of a bulk paste, in order, with the
@@ -902,6 +913,7 @@ func (m *Manager) lookup(ctx context.Context, e *entry, gen int) {
 	}
 	e.media = lk.Media
 	e.job.describe(lk.Media)
+	m.foundLocked(e, lk.Media)
 	if e.job.HasOption {
 		// Read again to go on: the format chosen before, if still offered.
 		if opt, ok := planner.Find(lk.Options, e.job.OptionID); ok {

@@ -11,6 +11,15 @@ keeps every version there listed here.
 
 ## [Unreleased]
 
+### Added
+
+- On Windows, the queue and the history show each video's picture. Press it
+  for a large preview, and *Play* once the file is saved. The pictures are
+  kept on your computer and go with their entry.
+- On Windows, a layout for the queue and the history, in Settings >
+  Appearance: *Calm*, *Compact* or *Gallery*.
+- On Windows, a paused download shows how far it got.
+
 ## [0.5.0-beta.4] - 2026-12-23
 
 ### Added
