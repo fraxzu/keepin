@@ -98,15 +98,27 @@ func statusDot(kind func() string) ui.Element {
 // (Astryx Banner). The alert is named by its title, which UI Automation
 // shows as the group's name.
 func banner(kind string, title func() string, desc func() string, actions func()) ui.Element {
+	return bannerAs(kind, iconAlert, ui.RoleAlert, title, desc, actions)
+}
+
+// notice is a banner of news that asks for nothing now: an information
+// mark, and a named region in place of an alert, which screen readers
+// would read out again with every number that changes in it. An empty desc
+// takes no room.
+func notice(title func() string, desc func() string, actions func()) ui.Element {
+	return bannerAs(kindInfo, iconInfo, ui.RoleRegion, title, desc, actions)
+}
+
+func bannerAs(kind string, mark *ui.SVG, role ui.AccessRole, title func() string, desc func() string, actions func()) ui.Element {
 	fg, bg := statusColors(kind)
 	b := ui.Row().Style(s.Width(s.Fill), s.Background(bg), s.Radius(16), s.Padding(16), s.Gap(12),
-		s.Align(s.Center), s.Wrap(true)).Role(ui.RoleAlert).Label(title)
+		s.Align(s.Center), s.Wrap(true)).Role(role).Label(title)
 	b.Children(func() {
-		ui.Icon(iconAlert).Style(s.Width(20), s.Height(20), s.TextColor(fg), s.NoShrink(true))
+		ui.Icon(mark).Style(s.Width(20), s.Height(20), s.TextColor(fg), s.NoShrink(true))
 		ui.Column().Style(s.Grow(1), s.Gap(2), s.MinWidth(200)).Children(func() {
 			ui.Text(title).Style(s.FontSize(sizeBody), s.FontWeight(s.Semibold), s.TextColor(fg))
 			if desc != nil {
-				ui.Text(desc).Style(s.FontSize(sizeMeta), s.TextColor(fg))
+				ui.Text(desc).Style(s.FontSize(sizeMeta), s.TextColor(fg)).Hidden(func() bool { return desc() == "" })
 			}
 		})
 		if actions != nil {

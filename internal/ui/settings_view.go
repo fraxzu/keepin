@@ -142,9 +142,13 @@ func settingsScreen(m *Model) {
 					})
 				})
 			})
-			group(m.t("settings.updates"), func() {
+			updates := group(m.t("settings.updates"), func() {
 				updatesGroup(m)
 			})
+			if m.toUpdates {
+				m.toUpdates = false
+				updates.ScrollIntoView(ui.ScrollIntoViewOptions{Align: s.Start})
+			}
 			group(m.t("settings.shortcuts"), func() {
 				ui.Text(m.t("settings.shortcuts.detail")).Style(mutedText)
 			})
@@ -161,8 +165,8 @@ func settingsScreen(m *Model) {
 	})
 }
 
-func group(title func() string, fn func()) {
-	ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Role(ui.RoleGroup).Label(title).Children(func() {
+func group(title func() string, fn func()) ui.Element {
+	return ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Role(ui.RoleGroup).Label(title).Children(func() {
 		sectionTitle(title)
 		fn()
 	})

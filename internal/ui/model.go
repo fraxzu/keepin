@@ -270,6 +270,13 @@ type Model struct {
 	updBusy *ui.Signal[string]
 	updErr  *ui.Signal[string]
 	autoUpd *ui.Signal[bool]
+	// updClosed is the version whose update banner was closed, "" for
+	// none; updBanner is that banner while it shows, and toUpdates asks
+	// Settings to open at Pembaruan. updTold is the version last announced.
+	updClosed *ui.Signal[string]
+	updTold   string
+	updBanner ui.Element
+	toUpdates bool
 	// updChannel is the release channel followed; whatsNew whether What's
 	// New shows, and whatsNewOf the notes it shows.
 	updChannel *ui.Signal[string]
@@ -345,6 +352,7 @@ func newModel(d Deps) *Model {
 		updBusy:     ui.NewSignal(""),
 		updErr:      ui.NewSignal(""),
 		autoUpd:     ui.NewSignal(st.AutoUpdates()),
+		updClosed:   ui.NewSignal(st.UpdateDismissed),
 		updChannel:  ui.NewSignal(""),
 		whatsNew:    ui.NewSignal(len(d.WhatsNew) > 0),
 		whatsNewOf:  d.WhatsNew,
@@ -360,6 +368,7 @@ func newModel(d Deps) *Model {
 	}
 	if d.Updates != nil && d.Updates.On() {
 		m.updChannel.Set(d.Updates.Channel())
+		m.upd.Set(d.Updates.State()) // what an earlier run found; in memory
 	}
 	m.jobs.Set(d.Jobs.Snapshot())
 	m.queueErr.Set(queueErrText(cmp.Or(d.Jobs.SaveErr(), d.QueueErr)))
@@ -1417,7 +1426,12 @@ func (m *Model) checkUpdate(download bool) {
 		stage := "check"
 		if err == nil && a != nil && download {
 			stage = "fetch"
-			c.Post(func() { m.updBusy.Set("settings.update.downloading") })
+			// Shown as found at once, not only once it is downloaded.
+			st := m.d.Updates.State()
+			c.Post(func() {
+				m.setUpd(st)
+				m.updBusy.Set("settings.update.downloading")
+			})
 			dctx, dcancel := context.WithTimeout(context.Background(), 30*time.Minute)
 			_, err = m.d.Updates.Download(dctx, m.updProgress)
 			dcancel()
@@ -1440,6 +1454,87 @@ func (m *Model) downloadUpdate() {
 		_, err := m.d.Updates.Download(ctx, m.updProgress)
 		c.Post(func() { m.updEnded(err, "fetch") })
 	}()
+}
+
+// updOffer is the newer Keepin the update banner tells of: found, not
+// downloaded yet, and newer than the one whose banner was closed; nil for
+// none. A closed version that cannot be read counts as none.
+func (m *Model) updOffer() *update.Artifact {
+	st := m.upd.Get()
+	if st.Available == nil || st.Ready != "" {
+		return nil
+	}
+	if d := m.updClosed.Get(); d != "" {
+		if c, err := update.CompareVersions(st.Available.Version, d); err == nil && c <= 0 {
+			return nil
+		}
+	}
+	return st.Available
+}
+
+// updTitle is the update banner's title: the version and its size.
+func updTitle(l i18n.Lang, a *update.Artifact) string {
+	if a == nil {
+		return ""
+	}
+	return i18n.F(l, "update.banner.title", a.Version, i18n.Size(l, a.Size))
+}
+
+// setUpd shows an update state. The banner goes by itself once the update
+// is ready, which is announced: a keyboard focus in it moves to the link
+// field.
+func (m *Model) setUpd(st update.State) {
+	before := m.updOffer()
+	focused := m.updBanner.FocusWithin()
+	m.upd.Set(st)
+	if m.updOffer() != nil {
+		m.tellUpdate()
+		return
+	}
+	if before != nil && focused {
+		m.inputEl.Focus()
+	}
+	if before != nil && st.Available != nil && st.Ready != "" {
+		m.ctx.Announce(m.now("settings.update.ready", st.Available.Version))
+	}
+}
+
+// tellUpdate announces the version the banner tells of, once (PRD 5.8).
+func (m *Model) tellUpdate() {
+	if a := m.updOffer(); a != nil && a.Version != m.updTold {
+		m.updTold = a.Version
+		m.ctx.Announce(updTitle(m.lang.Peek(), a))
+	}
+}
+
+// dismissUpdate closes the update banner for the version it tells of
+// (Tutup), kept in settings.json; not saved, which is announced and told
+// in Settings, it stays closed for this run.
+// A download goes on, and Settings offers the update as before.
+func (m *Model) dismissUpdate() {
+	a := m.updOffer()
+	if a == nil {
+		return
+	}
+	m.updClosed.Set(a.Version)
+	if m.hasInput {
+		m.inputEl.Focus()
+	}
+	if m.d.Settings == nil {
+		return
+	}
+	if _, err := m.d.Settings.Update(func(s *settings.Settings) { s.UpdateDismissed = a.Version }); err != nil {
+		m.saveErr.Set(m.now("settings.savefailed"))
+		m.ctx.Announce(m.saveErr.Peek())
+		return
+	}
+	m.saveErr.Set("")
+}
+
+// seeUpdate opens Settings at Pembaruan, where the download's progress is.
+func (m *Model) seeUpdate() {
+	m.toUpdates = true
+	m.goTo(scrSettings)
 }
 
 // setChannel follows another release channel: saved in settings.json,
@@ -1469,8 +1564,12 @@ func (m *Model) openNotes(url string) {
 	if m.d.OpenURL == nil || url == "" {
 		return
 	}
+	const failed = "settings.update.notes.failed"
 	if err := m.d.OpenURL(url); err != nil {
-		m.updErr.Set("settings.update.notes.failed")
+		m.updErr.Set(failed)
+		m.ctx.Announce(m.now(failed))
+	} else if m.updErr.Peek() == failed {
+		m.updErr.Set("")
 	}
 }
 
@@ -1501,6 +1600,7 @@ func (m *Model) setAutoUpdate(on bool) {
 // lets Keepin check by itself; the host calls it once the window shows,
 // so it never holds up the start (PRD 9.4).
 func (a *App) AutoCheck(due bool) {
+	a.m.tellUpdate() // one found by an earlier run
 	if a.m.autoUpd.Peek() && due {
 		a.m.checkUpdate(true)
 	}
@@ -1520,11 +1620,14 @@ func (m *Model) updProgress(done, total int64) {
 func (m *Model) updEnded(err error, stage string) {
 	m.updBusy.Set("")
 	m.updDone.Set(-1)
-	m.upd.Set(m.d.Updates.State())
+	m.setUpd(m.d.Updates.State())
 	if err == nil {
 		return
 	}
 	m.updErr.Set("settings.update.failed")
+	if stage == "fetch" && m.updOffer() != nil {
+		m.ctx.Announce(m.now("settings.update.failed"))
+	}
 	if m.d.Diag != nil {
 		_ = m.d.Diag.Record(diag.Event{Kind: "update", Code: "update_failed", Platform: "keepin", Stage: stage, Version: m.d.Version})
 	}

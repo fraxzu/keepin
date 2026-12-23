@@ -2,6 +2,8 @@ package ui
 
 import (
 	"fmt"
+	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -96,8 +98,10 @@ func optionSpoken(l i18n.Lang, o planner.Option) string {
 // it, which scroll on their own (PRD 5.1).
 func downloadScreen(m *Model, root ui.Element) {
 	compact := func() bool { w := root.Size().Get().Width; return w > 0 && w < compactWidth }
-	ui.Column().Style(fill, s.MinHeight(0)).Children(func() {
+	screen := ui.Column()
+	screen.Style(fill, s.MinHeight(0)).Children(func() {
 		ui.Column().Style(s.Width(s.Fill), s.PaddingX(contentPad), s.PaddingTop(contentPad), s.PaddingBottom(12), s.Gap(16)).Children(func() {
+			updateBanner(m, screen, compact)
 			ui.Show(func() bool { st := m.state.Get(); return st == lkIdle || st == lkBulk }, func() {
 				ui.Text(m.t("download.title")).Style(titleText).Role(ui.RoleHeading).Level(1)
 			})
@@ -122,6 +126,69 @@ func downloadScreen(m *Model, root ui.Element) {
 				ui.Show(func() bool { return m.state.Get() == lkTool }, func() { toolState(m) })
 			})
 		})
+	})
+}
+
+// updateBanner tells of a newer Keepin at the top of the screen: its
+// version and size, how its download goes or why it failed, and what to do
+// (PRD 9.4). It goes once the update is ready to be put in place, or when
+// closed for that version. The link and its result come first: in a low
+// window the banner gives way to them, and shows only where what is under
+// it still fits.
+func updateBanner(m *Model, screen ui.Element, compact func() bool) {
+	fits := ui.NewMemo(func() bool {
+		h := screen.Size().Get().Height
+		if st := m.state.Get(); st == lkIdle || st == lkBulk {
+			return h == 0 || h >= bannerRoomIdle
+		}
+		return h == 0 || h >= bannerRoom
+	})
+	ui.Show(func() bool { return m.updOffer() != nil && fits.Get() }, func() {
+		downloading := func() bool { return m.updBusy.Get() == "settings.update.downloading" }
+		m.updBanner = notice(func() string { return updTitle(m.lang.Get(), m.updOffer()) }, func() string {
+			l := m.lang.Get()
+			var parts []string
+			b, failed := m.updBusy.Get(), m.updErr.Get()
+			if b != "" {
+				parts = append(parts, i18n.T(l, b))
+			}
+			if b == "settings.update.downloading" && m.updDone.Get() >= 0 {
+				parts = append(parts, i18n.Percent(int64(m.updDone.Get()*1000), 1000))
+			}
+			if failed != "" {
+				parts = append(parts, i18n.T(l, failed))
+			}
+			return strings.Join(parts, " ")
+		}, func() {
+			// One button, so the focus stays on it as the download starts.
+			// The rest of a double click, or of Enter held down, must not
+			// go on to Settings.
+			var pressed time.Time
+			button("primary", nil, func() string {
+				if downloading() {
+					return i18n.T(m.lang.Get(), "update.banner.progress")
+				}
+				return i18n.T(m.lang.Get(), "settings.update.download")
+			}, func() {
+				again := time.Since(pressed) < 600*time.Millisecond
+				pressed = time.Now()
+				switch {
+				case m.updBusy.Peek() != "settings.update.downloading":
+					m.downloadUpdate()
+				case !again:
+					m.seeUpdate()
+				}
+			}).Style(smallPill)
+			ui.Show(func() bool { a := m.updOffer(); return a != nil && a.Notes != "" && m.d.OpenURL != nil }, func() {
+				button("ghost", nil, m.t("settings.update.notes"), func() {
+					if a := m.updOffer(); a != nil {
+						m.openNotes(a.Notes)
+					}
+				}).Style(smallPill)
+			})
+			button("ghost", nil, m.t("update.banner.close"), m.dismissUpdate).Style(smallPill).Label(m.t("update.banner.close.label"))
+		})
+		m.updBanner.Style(s.When(compact, s.Of(s.PaddingX(12), s.PaddingY(10), s.Gap(8))))
 	})
 }
 
