@@ -7,6 +7,7 @@
 
 #if __has_include("lame.h")
 
+#include <android/api-level.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <media/NdkMediaCodec.h>
@@ -80,6 +81,14 @@ static int open_media(conversion *c, const char *in) {
            the AAC decoder's, the second every decoder's since Android 12L. */
         AMediaFormat_setInt32(f, "aac-max-output-channel_count", 2);
         AMediaFormat_setInt32(f, "max-output-channel-count", 2);
+        /* Android 9 reads the start in the track's edit list in the movie's
+           timescale, not the track's, and its decoder then drops seconds of
+           sound as the encoder's delay. Told of none, it gives the whole
+           recording, with the few hundredths of a second encoders add. */
+        if (android_get_device_api_level() < 29) {
+            AMediaFormat_setInt32(f, "encoder-delay", 0);
+            AMediaFormat_setInt32(f, "encoder-padding", 0);
+        }
         if (s == AMEDIA_OK && c->codec) s = AMediaCodec_configure(c->codec, f, NULL, NULL, 0);
         AMediaFormat_delete(f);
         if (!c->codec) return fail(c, "no decoder for the sound", 0);

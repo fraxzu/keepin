@@ -95,6 +95,9 @@ class KeepinPlugin : MyGoPlugin {
                 KeepinTexts.working = args.getString("working")
                 KeepinTexts.done = args.getString("done")
                 field?.texts()
+                // They come with the theme too, whose change no view hears of
+                // below Android 12.
+                field?.colors()
                 reply.success(null)
             }
             "picture" -> away(reply, "Picture") {

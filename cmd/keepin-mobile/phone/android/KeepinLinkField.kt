@@ -31,7 +31,7 @@ internal class KeepinLinkField(context: Context, private val viewId: Long, font:
         if (font.isNotEmpty()) runCatching { typeface = Typeface.createFromFile(font) }
         gravity = Gravity.CENTER_VERTICAL or Gravity.START
         setPadding(0, 0, 0, 0)
-        colors(resources.configuration)
+        colors()
         doAfterTextChanged { if (!updating) send(false) }
         setOnEditorActionListener { _, action, event ->
             if (action == EditorInfo.IME_ACTION_GO ||
@@ -54,8 +54,11 @@ internal class KeepinLinkField(context: Context, private val viewId: Long, font:
         colors(config)
     }
 
-    private fun colors(config: Configuration) {
-        val dark = (config.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    fun colors(config: Configuration = resources.configuration) {
+        // Below Android 12 MyGo keeps the theme chosen in Keepin by itself:
+        // the configurations Android sends do not have it.
+        val night = if (HostImpl.nightMode != 0) HostImpl.nightMode else config.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        val dark = night == Configuration.UI_MODE_NIGHT_YES
         setTextColor(Color.parseColor(if (dark) "#EDE8DF" else "#15110C"))
         setHintTextColor(Color.parseColor(if (dark) "#A8A29A" else "#5F5A53"))
         // The fill of the box MyGo draws around the field, with its icon and

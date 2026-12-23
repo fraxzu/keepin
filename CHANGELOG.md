@@ -18,6 +18,15 @@ keeps every version there listed here.
   update*, *Release notes* and *Close*. Closing it hides it until a newer
   version comes; Settings still offers the update.
 
+### Fixed
+
+- On Android 8 to 11, the link field follows the dark theme chosen in Keepin.
+  It stayed white.
+- On Android 8 and 9, the splash shows at the start, and the menu of a long
+  press on the link is dark in the dark theme.
+- On Android 9, recordings whose sound starts later than their picture are
+  saved as MP3. They ended in an error.
+
 ## [0.5.0-beta.3] - 2026-12-23
 
 ### Changed
