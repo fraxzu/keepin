@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -479,5 +480,19 @@ func TestReportInEnglish(t *testing.T) {
 	defer english.Store(false)
 	if got := reportText(report); got != "Visitor session used again\nSession · HTTP/2.0 200\nPlayer · no answer\nConnection used again" {
 		t.Errorf("%q", got)
+	}
+}
+
+// The formats fill every row: none ends in a gap, nor in one tile alone
+// while another arrangement avoids it.
+func TestRowsOf(t *testing.T) {
+	for _, c := range []struct {
+		n, columns int
+		want       []int
+	}{{0, 3, nil}, {1, 3, []int{1}}, {2, 3, []int{2}}, {3, 3, []int{3}}, {4, 3, []int{2, 2}}, {5, 3, []int{3, 2}}, {6, 3, []int{3, 3}},
+		{7, 3, []int{3, 2, 2}}, {8, 3, []int{3, 3, 2}}, {10, 3, []int{3, 3, 2, 2}}, {4, 2, []int{2, 2}}, {5, 2, []int{2, 2, 1}}} {
+		if got := rowsOf(c.n, c.columns); !slices.Equal(got, c.want) {
+			t.Errorf("%d in %d columns: %v, want %v", c.n, c.columns, got, c.want)
+		}
 	}
 }

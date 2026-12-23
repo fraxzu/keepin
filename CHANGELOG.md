@@ -11,6 +11,10 @@ keeps every version there listed here.
 
 ## [Unreleased]
 
+### Changed
+
+- On Android, the format tiles fill every row, so none ends in a gap.
+
 ## [0.5.0-beta.2] - 2026-12-23
 
 Second public beta for Windows, and the first for Android 8 and later (ARM64).
