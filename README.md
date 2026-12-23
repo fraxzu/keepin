@@ -51,7 +51,7 @@ plays everywhere. No account, no ads, no telemetry.
 - **Small and native.** One Go program that draws its own window on the
   GPU with [MyGo](https://github.com/egoist/mygo). There is no browser
   engine inside it. The Windows executable is about 21 MB, and it idles near
-  0 % CPU. The APK is about 20 MB.
+  0 % CPU. The APK is about 21 MB.
 - **Careful with your files.** Keepin removes only the files it can prove
   it made. Your media is never deleted, including when you uninstall.
 - **Free and open source,** under the MIT license or the GPL 3.0.
@@ -106,9 +106,9 @@ These are the Windows app's; [Android](#android) has its own list below.
 
 | System | Package | Size | Use it for |
 | --- | --- | ---: | --- |
-| Windows | [`Keepin-0.5.0-beta.3-portable.zip`](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.3/Keepin-0.5.0-beta.3-portable.zip) | 8.34 MB | **Recommended.** Extract to a folder of its own and run `Keepin.exe`. |
+| Windows | [`Keepin-0.5.0-beta.3-portable.zip`](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.3/Keepin-0.5.0-beta.3-portable.zip) | 8.35 MB | **Recommended.** Extract to a folder of its own and run `Keepin.exe`. |
 | Windows | [`Keepin-Setup-0.5.0-beta.3.exe`](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.3/Keepin-Setup-0.5.0-beta.3.exe) | 8.12 MB | Installs for your Windows account without administrator rights, with a Start menu entry. |
-| Android | [`keepin-0.5.0-beta.3.apk`](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.3/keepin-0.5.0-beta.3.apk) | 20.4 MB | Phones with Android 8 or later and ARM64. See [Android](#android). |
+| Android | [`keepin-0.5.0-beta.3.apk`](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.3/keepin-0.5.0-beta.3.apk) | 21.0 MB | Phones with Android 8 or later and ARM64. See [Android](#android). |
 | | [`SHA256SUMS`](https://github.com/fraxzu/keepin/releases/download/v0.5.0-beta.3/SHA256SUMS) | — | Checksums of the packages. |
 
 Both Windows packages contain the same app. [All releases](https://github.com/fraxzu/keepin/releases)
@@ -128,9 +128,9 @@ Get-FileHash -LiteralPath '.\Keepin-0.5.0-beta.3-portable.zip' -Algorithm SHA256
 
 | File | SHA-256 |
 | --- | --- |
-| `Keepin-0.5.0-beta.3-portable.zip` | `010762e840ccaaf67ff6016e1c70f1417e2bd28631b1b784498a1f7d2bb320e3` |
-| `Keepin-Setup-0.5.0-beta.3.exe` | `5a48b0810cc6292d04bf27d2e9584c7ecbdb7591ff7a3278ec438086b913be96` |
-| `keepin-0.5.0-beta.3.apk` | `875736ded53d2adbf8a9b9268c68bbcc68ff2aa2397b7c1153948426b119c468` |
+| `Keepin-0.5.0-beta.3-portable.zip` | `da6d2790927a85b7f57de7c973a3b60153e611919730bf6eea2b5681d98fe3fa` |
+| `Keepin-Setup-0.5.0-beta.3.exe` | `93b3fff6dac212e32f5a7da92a04e79020e8bf64cd6f099bbe85ffc2f6431939` |
+| `keepin-0.5.0-beta.3.apk` | `138d706434314c238c64e53945316cba3b3e1ad4d01133cfe7d32fa19e0bb4f4` |
 
 If the values differ, do not run the file.
 
@@ -248,7 +248,9 @@ once. The screenshots use sample release data.
 - So far Keepin has been tested on Windows 11; Windows 10 is not yet
   tested. Android was tested on one phone with Android 15.
 - YouTube sometimes asks to verify that you are not a bot, on Windows and
-  Android alike. Keepin then stops. Try again later.
+  Android alike. Keepin then tries the video through yt-dlp, without an
+  account or cookies. If that is refused too, it stops; try again later. It
+  cannot get past a block of your whole network address.
 - If Keepin is ended abruptly (a crash, a power loss, or ending it in Task
   Manager) while it downloads a component, that download starts over.
   Closing Keepin normally keeps it.

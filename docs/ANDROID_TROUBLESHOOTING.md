@@ -33,7 +33,14 @@ and YouTube publishes none. What Keepin controls is how often it asks: since
 0.2.5 one check serves every format of a video until its addresses expire,
 and a network Android merely reports again no longer discards it.
 
-After a refusal, stop. The queue retains any saved checkpoint. A manual
+On that bot check Keepin reads the video through the bundled yt-dlp
+instead, with yt-dlp-ejs, QuickJS-NG and a PO token made by an offline
+WebView, without an account or cookies. It tries the default route, then
+IPv4, then IPv6, and the connection details list these steps. If that is
+refused too, Keepin stops and says so. It cannot get past a block of the
+whole network address.
+
+After that, or any other refusal, stop. The queue retains any saved checkpoint. A manual
 retry validates the current source before appending data. In 0.2.4 the
 Android link form remembers the last verification in memory so sharing
 that video again does not silently retry it. An explicit check remains

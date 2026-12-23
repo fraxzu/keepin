@@ -38,7 +38,9 @@ is organized.
   made (`internal/owned`). Code that deletes, trims or overwrites a file
   goes through that ledger.
 - **Respect platform restrictions.** Keepin does not try other routes
-  around a platform's restrictions, sign-ins or refusals.
+  around a platform's restrictions, sign-ins or refusals. The one exception
+  is YouTube's bot check, which may go to the yt-dlp fallback, without an
+  account or cookies.
 - **Product decisions.** They are recorded in [PRD.md](PRD.md), written in
   Indonesian. Propose a change of direction in an issue first.
 

@@ -1,9 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Merged into the app's manifest. The history, the queue and the diagnostics
      stay on the phone, as the app says: no backup to an account and no copy to
-     another device. -->
+     another device. Keepin's one WebView, which answers YouTube's check
+     without a network of its own, sends Google no usage statistics. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application
         android:allowBackup="false"
-        android:dataExtractionRules="@xml/keepin_data_extraction" />
+        android:dataExtractionRules="@xml/keepin_data_extraction">
+        <meta-data
+            android:name="android.webkit.WebView.MetricsOptOut"
+            android:value="true" />
+    </application>
 </manifest>

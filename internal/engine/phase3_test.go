@@ -360,8 +360,9 @@ func TestCancelEndsConversion(t *testing.T) {
 	}
 }
 
-// The native YouTube route runs no tool; a refusal tries no other route;
-// only a technical incompatibility falls back to yt-dlp (PRD U09, 6.1).
+// The native YouTube route runs no tool; age/login restrictions try no other
+// route; bot verification and technical incompatibilities fall back to yt-dlp
+// (PRD U09, 6.1).
 func TestYouTubeRoutes(t *testing.T) {
 	f := newFake(t)
 	ft := &fakeTools{ytdlp: map[string]string{}}
@@ -374,15 +375,19 @@ func TestYouTubeRoutes(t *testing.T) {
 	if ft.ytRuns != 0 {
 		t.Errorf("the native route ran yt-dlp %d times", ft.ytRuns)
 	}
+	f.status, f.reason = "LOGIN_REQUIRED", "Sign in to confirm your age"
+	if _, err := e.Lookup(context.Background(), "https://youtu.be/"+videoID); !apperr.Is(err, apperr.Restricted) || ft.ytRuns != 0 {
+		t.Errorf("restricted refusal: %v, yt-dlp runs %d", err, ft.ytRuns)
+	}
 	f.status, f.reason = "LOGIN_REQUIRED", "Sign in to confirm you're not a bot"
-	if _, err := e.Lookup(context.Background(), "https://youtu.be/"+videoID); !apperr.Is(err, apperr.SourceRefused) || ft.ytRuns != 0 {
-		t.Errorf("refusal: %v, yt-dlp runs %d", err, ft.ytRuns)
+	if _, err := e.Lookup(context.Background(), "https://youtu.be/"+videoID); apperr.RefusalOf(err) != apperr.VerifyHuman || ft.ytRuns != 1 {
+		t.Errorf("bot verification: %v, yt-dlp runs %d", err, ft.ytRuns)
 	}
 	f.status, f.reason, f.noFormats = "OK", "", true
 	page := "https://www.youtube.com/watch?v=" + videoID
 	ft.ytdlp[page] = `{"_type":"video","id":"` + videoID + `","webpage_url":"` + page + `","duration":4,"formats":[]}`
 	_, err := e.Lookup(context.Background(), "https://youtu.be/"+videoID)
-	if ft.ytRuns != 1 {
+	if ft.ytRuns != 2 {
 		t.Fatalf("fallback: yt-dlp runs %d (%v)", ft.ytRuns, err)
 	}
 	// Without yt-dlp, the fallback asks for it.

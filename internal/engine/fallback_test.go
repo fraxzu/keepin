@@ -3,6 +3,10 @@ package engine
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,6 +16,7 @@ import (
 	"keepin.my.id/desktop/internal/planner"
 	"keepin.my.id/desktop/internal/platform"
 	"keepin.my.id/desktop/internal/platform/ytdlp"
+	"keepin.my.id/desktop/internal/tool"
 )
 
 // hdCiphered makes the native route lose its HD: 1080p needs a signature
@@ -180,5 +185,79 @@ func TestDenoMissingKeepsTheNativeFormats(t *testing.T) {
 	}
 	if lk.Needs != "deno" || top(lk.Options) != 360 || lk.Media.Route == ytdlp.Route {
 		t.Fatalf("needs %q, top %dp, route %q; want deno named and native 360p", lk.Needs, top(lk.Options), lk.Media.Route)
+	}
+}
+
+type botRunner struct {
+	stderr string
+	code   int
+}
+
+func (r *botRunner) Run(_ context.Context, c tool.Command) error {
+	if c.Stderr != nil && r.stderr != "" {
+		fmt.Fprint(c.Stderr, r.stderr)
+	}
+	return &tool.ExitError{Code: r.code}
+}
+
+func TestVerifyHumanFallsBackToYtDlp(t *testing.T) {
+	f := newFake(t)
+	f.status, f.reason = "LOGIN_REQUIRED", "Sign in to confirm you're not a bot"
+	page := "https://www.youtube.com/watch?v=" + videoID
+	ytOut := `{"_type":"video","id":"` + videoID + `","webpage_url":"` + page + `","title":"Fallback OK","duration":4,"formats":[` +
+		`{"format_id":"18","url":"https://rr1.googlevideo.com/18","protocol":"https","ext":"mp4","vcodec":"avc1.42001E","acodec":"mp4a.40.2","width":640,"height":360,"filesize":100000}]}`
+	ft := &fakeTools{ytdlp: map[string]string{page: ytOut}}
+
+	e := newEngine(f)
+	e.Runner, e.Tools = ft, tools{components.YtDlp: true}
+	e.YtDlp = &ytdlp.Client{Runner: ft, Tools: e.Tools.(tools)}
+
+	lk, err := e.Lookup(context.Background(), "https://youtu.be/"+videoID)
+	if err != nil {
+		t.Fatalf("VerifyHuman fallback failed: %v", err)
+	}
+	if ft.ytRuns != 1 || lk.Media.Route != ytdlp.Route || top(lk.Options) != 360 {
+		t.Fatalf("runs=%d route=%q top=%dp, want yt-dlp 360p fallback", ft.ytRuns, lk.Media.Route, top(lk.Options))
+	}
+
+	// ToolRequired or non-refusal from fallback preserves VerifyHuman.
+	e.YtDlp.Tools = tools{}
+	if _, err := e.Lookup(context.Background(), "https://youtu.be/"+videoID); apperr.RefusalOf(err) != apperr.VerifyHuman {
+		t.Fatalf("missing tool after VerifyHuman: %v, want VerifyHuman", err)
+	}
+	e.YtDlp.Tools = tools{components.YtDlp: true}
+	e.YtDlp.Runner = &botRunner{stderr: "ERROR: [youtube] x: timed out\n", code: 1}
+	if _, err := e.Lookup(context.Background(), "https://youtu.be/"+videoID); apperr.RefusalOf(err) != apperr.VerifyHuman {
+		t.Fatalf("offline fallback after VerifyHuman: %v, want VerifyHuman", err)
+	}
+	// VerifyHuman from fallback propagates cleanly.
+	e.YtDlp.Runner = &botRunner{stderr: "ERROR: [youtube] x: Sign in to confirm you're not a bot\n", code: 1}
+	if _, err := e.Lookup(context.Background(), "https://youtu.be/"+videoID); apperr.RefusalOf(err) != apperr.VerifyHuman {
+		t.Fatalf("fallback VerifyHuman: %v, want VerifyHuman", err)
+	}
+}
+
+func TestNetworkChangedResetsVisitor(t *testing.T) {
+	var visitors atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/visitor_id") {
+			fmt.Fprintf(w, `{"responseContext":{"visitorData":"v-%d"}}`, visitors.Add(1))
+			return
+		}
+		fmt.Fprint(w, `{"playabilityStatus":{"status":"LOGIN_REQUIRED","reason":"Sign in to confirm you're not a bot"}}`)
+	}))
+	defer srv.Close()
+
+	e := New(portableStorage{})
+	e.YouTube.BaseURL = srv.URL
+	_, _ = e.YouTube.VisitorData(context.Background())
+	_, _ = e.YouTube.VisitorData(context.Background())
+	if visitors.Load() != 1 {
+		t.Fatalf("expected cached visitor, got %d requests", visitors.Load())
+	}
+	e.NetworkChanged()
+	_, _ = e.YouTube.VisitorData(context.Background())
+	if visitors.Load() != 2 {
+		t.Fatalf("NetworkChanged did not reset visitorData: %d requests", visitors.Load())
 	}
 }
