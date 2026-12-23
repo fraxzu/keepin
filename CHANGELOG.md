@@ -75,6 +75,8 @@ Second public beta for Windows, and the first for Android 8 and later (ARM64).
 - On Android, no thin line in the link field on screens where its
   edge falls between two pixels, and the history shows the same length as the
   preview.
+- `Keepin.exe` and its installer carry Keepin's icon, so Windows shows it in
+  the Start menu, search and Explorer.
 - The Windows icon's rounded corners are transparent instead of white.
 
 ## [0.5.0-beta.1] - 2026-12-21

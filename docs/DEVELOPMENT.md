@@ -242,6 +242,7 @@ code lives in adapters.
 ```
 cmd/keepin/               Keepin.exe, the Windows app (a host)
 cmd/keepin-engine/        command-line test tool (a host)
+cmd/keepin/winres/        writes the icon of Keepin.exe and its installer
 cmd/keepin-mobile/        the Android app (a host); phone/ is its Kotlin side,
                           python/ the Python that runs yt-dlp there, mp3/ the
                           MP3 converter, fetch/ gets what the APK carries
