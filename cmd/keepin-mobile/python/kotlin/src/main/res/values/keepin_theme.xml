@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- What Theme.MyGo is made of below Android 10: light here, dark in
+         values-night. -->
+    <style name="Theme.Keepin.Old" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar" />
+</resources>

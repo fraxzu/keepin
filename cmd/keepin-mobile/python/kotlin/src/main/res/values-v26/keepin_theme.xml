@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- MyGo's theme has Theme.DeviceDefault.DayNight for its parent, which
+         came with Android 10. On older versions its number is that of some
+         other style, and Android fails to show the splash. The items are
+         MyGo's; values-v29 has its own theme again. -->
+    <style name="Theme.MyGo" parent="Theme.Keepin.Old">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowActionBar">false</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>
