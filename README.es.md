@@ -57,7 +57,7 @@ Todos los paquetes están en la [página de versiones](https://github.com/fraxzu
 
 ## Android
 
-La aplicación necesita Android 8 o posterior en un teléfono ARM64. Las descargas siguen en segundo plano; la aplicación admite enlaces desde el menú Compartir y puede copiar los archivos a la galería (Android 10 o posterior). El APK **aún no se ha publicado**; mientras tanto se puede [compilar desde el código fuente](docs/DEVELOPMENT.md) (en inglés). Solo se ha probado en un teléfono con Android 15.
+La aplicación necesita Android 8 o posterior en un teléfono ARM64. Las descargas siguen en segundo plano; la aplicación admite enlaces desde el menú Compartir y puede copiar los archivos a la galería (Android 10 o posterior). Para instalarla, abre el APK en el teléfono y permite que el navegador o el gestor de archivos instale aplicaciones. Solo se ha probado en un teléfono con Android 15.
 
 <a id="privacy"></a>
 
