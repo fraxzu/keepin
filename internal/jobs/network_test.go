@@ -166,3 +166,24 @@ func TestNetworkWaitsGrow(t *testing.T) {
 		t.Error("the waits stay long although bytes came")
 	}
 }
+
+// Once Shutdown returned, the queue's file is left alone: the save put off
+// before it does not come after it.
+func TestNoSaveAfterShutdown(t *testing.T) {
+	s := &memStore{}
+	m := New(newCP(), 1)
+	m.Store = s
+	count := func() int { s.mu.Lock(); defer s.mu.Unlock(); return s.n }
+	m.dirty()
+	for end := time.Now().Add(5 * time.Second); count() == 0 && time.Now().Before(end); time.Sleep(time.Millisecond) {
+	}
+	m.dirty() // waits for saveEvery to pass
+	if err := m.Shutdown(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	n := count()
+	time.Sleep(saveEvery + 200*time.Millisecond)
+	if got := count(); n == 0 || got != n {
+		t.Errorf("%d saves, then %d", n, got)
+	}
+}
