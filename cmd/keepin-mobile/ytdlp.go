@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strings"
 
 	"keepin.my.id/desktop/cmd/keepin-mobile/python"
 	"keepin.my.id/desktop/internal/apperr"
@@ -38,6 +40,17 @@ func newYtDlp() *ytdlpTool {
 
 func (t *ytdlpTool) exe() string { return filepath.Join(t.libs, "libkeepinpy.so") }
 
+func (t *ytdlpTool) jsRuntimes() []string {
+	if t == nil {
+		return nil
+	}
+	qjs := filepath.Join(filepath.Dir(t.exe()), "libqjs.so")
+	if _, err := os.Stat(qjs); err != nil {
+		return nil
+	}
+	return []string{"quickjs:" + qjs}
+}
+
 var versionLine = regexp.MustCompile(`(?m)^__version__ = ['"]([0-9.]+)['"]`)
 
 func (t *ytdlpTool) version() string {
@@ -70,6 +83,9 @@ func (t *ytdlpTool) Run(ctx context.Context, c tool.Command) error {
 	modules := filepath.Join(code, "modules")
 	c.Args = append([]string{"-m", "yt_dlp"}, c.Args...)
 	c.Env = append(c.Env, "LD_LIBRARY_PATH="+t.libs, "PYTHONHOME="+code, "PYTHONSAFEPATH=1",
-		"PYTHONPATH="+code+string(os.PathListSeparator)+modules, "HOME="+code, "TMPDIR="+os.TempDir())
+		"PYTHONPATH="+code+string(os.PathListSeparator)+modules, "HOME="+code)
+	if !slices.ContainsFunc(c.Env, func(v string) bool { return strings.HasPrefix(v, "TMPDIR=") }) {
+		c.Env = append(c.Env, "TMPDIR="+os.TempDir())
+	}
 	return hostexec.Runner{}.Run(ctx, c)
 }

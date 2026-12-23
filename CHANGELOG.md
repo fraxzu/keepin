@@ -16,11 +16,18 @@ keeps every version there listed here.
 ### Changed
 
 - On Android, the format tiles fill every row, so none ends in a gap.
+- When YouTube asks to verify that you are not a bot, Keepin now reads the
+  video through yt-dlp instead of stopping, without a sign-in, on Windows and
+  Android. Other refusals still stop.
+- The connection details on Android list the steps of that fallback and how
+  each ended.
 - On Android, each pre-release has a version code of its own, higher than the
   one before, as the system's installer expects of an update.
 
 ### Fixed
 
+- Bytes already saved of a YouTube video count whichever way Keepin reads it
+  when the download goes on.
 - The queue is no longer saved once more in the moment after Keepin closed.
 
 ## [0.5.0-beta.2] - 2026-12-23

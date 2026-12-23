@@ -9,6 +9,8 @@ import (
 	"net/http/httptrace"
 	"strings"
 	"sync"
+
+	"keepin.my.id/desktop/internal/apperr"
 )
 
 type diagnosticKey struct{}
@@ -20,6 +22,7 @@ type Diagnostics struct {
 	session  string
 	status   string
 	requests []*requestInfo
+	steps    []string // of the fallback route, in order
 }
 
 type requestInfo struct {
@@ -67,6 +70,43 @@ func (d *Diagnostics) player(status string) {
 	default:
 		d.status = "tidak dikenal"
 	}
+}
+
+// Step names a stage of the fallback route in the report.
+type Step string
+
+const (
+	StepBotGuard Step = "BotGuard"
+	StepYtDlp    Step = "yt-dlp"
+	StepYtDlpV4  Step = "yt-dlp IPv4"
+	StepYtDlpV6  Step = "yt-dlp IPv6"
+)
+
+// NoteStep adds how a stage of the fallback route ended to ctx's observer,
+// if it has one. Of err only its kind is kept, never its text.
+func NoteStep(ctx context.Context, step Step, err error) {
+	d := diagnostics(ctx)
+	if d == nil {
+		return
+	}
+	how := "gagal"
+	switch {
+	case err == nil:
+		how = "berhasil"
+	case ctx.Err() != nil:
+		how = "dibatalkan"
+	case apperr.RefusalOf(err) == apperr.VerifyHuman:
+		how = "diminta verifikasi"
+	case apperr.Is(err, apperr.SourceRefused):
+		how = "ditolak"
+	case apperr.Is(err, apperr.RateLimited):
+		how = "diminta menunggu"
+	case apperr.Is(err, apperr.Offline):
+		how = "tidak tersambung"
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.steps = append(d.steps, string(step)+" · "+how)
 }
 
 func (d *Diagnostics) observe(req *http.Request, endpoint string) (*http.Request, *requestInfo) {
@@ -129,7 +169,7 @@ func (d *Diagnostics) received(r *requestInfo, res *http.Response) {
 func (d *Diagnostics) String() string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if len(d.requests) == 0 {
+	if len(d.requests) == 0 && len(d.steps) == 0 {
 		return ""
 	}
 	var lines []string
@@ -151,5 +191,6 @@ func (d *Diagnostics) String() string {
 	if d.status != "" {
 		lines = append(lines, "YouTube · "+d.status)
 	}
+	lines = append(lines, d.steps...)
 	return strings.Join(lines, "\n")
 }

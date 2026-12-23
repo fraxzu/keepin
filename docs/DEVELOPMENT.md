@@ -180,21 +180,25 @@ fails while progress is moving, so read progress from
 `internal/platform/tikwm` sends the TikTok link to tikwm.com, the service
 Keepin Web uses, and `internal/platform/facebook` reads the post's public
 page. Instagram and X go through yt-dlp. Android runs only programs that
-came with the app, so the APK carries Python, yt-dlp and certifi, and LAME
-for MP3, which are not in this repository. Fetch them before building; each
-is of a fixed version and checked against its SHA-256, and LAME is compiled
-from its source with the NDK:
+came with the app, so the APK carries Python, yt-dlp, yt-dlp-ejs 0.9.0,
+QuickJS-NG v0.18.0 and certifi, and LAME for MP3, which are not in this
+repository. Fetch them before building; each is of a fixed version and
+checked against its SHA-256, and QuickJS-NG (as `libqjs.so`) and LAME are
+compiled from their source with the NDK:
 
 ```powershell
 go run ./cmd/keepin-mobile/fetch
 ```
 
-A build without them leaves out MP3, and Instagram and X. An x86_64 emulator
-has MP3 but no Python, which leaves Instagram and X out:
-the app only shows platforms that have a reader. YouTube never goes through
-yt-dlp on Android. Windows sets no readers and keeps using the yt-dlp
-component. To move to another yt-dlp, change its URL and SHA-256 in
-`cmd/keepin-mobile/fetch/main.go`.
+A build without them leaves out MP3, Instagram and X, and the YouTube
+fallback. An x86_64 emulator has MP3 but no Python, which leaves out
+Instagram, X and the fallback: the app only shows platforms that have a
+reader. YouTube goes through yt-dlp on Android only after the native route
+is answered with the bot check or has a technical mismatch. Windows sets no
+readers and keeps using the yt-dlp component. To move to another yt-dlp,
+change its URL and SHA-256 in `cmd/keepin-mobile/fetch/main.go`, and
+`bgWebVersion` in `cmd/keepin-mobile/botguard.go` to the version of its "web"
+client.
 
 `cmd/keepin-mobile/mp3` has a test that converts real recordings on a device,
 from a shell and without the app. Build it with the NDK's compiler and give it

@@ -332,7 +332,7 @@ Gunakan [Astryx by Meta](https://astryx.atmeta.com/) untuk memilih pola tata let
 
 | Platform | Bentuk tautan sasaran | Jalur utama | Ketentuan |
 | --- | --- | --- | --- |
-| YouTube | `youtube.com`, `youtu.be`, Shorts, tautan video di domain seluler atau musik | Go → player API, klien `visionos` | yt-dlp hanya cadangan bila jalur Go tidak kompatibel. Deno hanya jika cadangan membutuhkan runtime JavaScript. |
+| YouTube | `youtube.com`, `youtu.be`, Shorts, tautan video di domain seluler atau musik | Go → player API, klien `visionos` | yt-dlp dipakai sebagai cadangan bila jalur Go tidak kompatibel atau YouTube meminta verifikasi bot. Deno hanya jika cadangan membutuhkan runtime JavaScript. |
 | TikTok | `tiktok.com` termasuk `vm` dan `vt` | yt-dlp | Ambil audio dari video yang dipilih. Hindari mengganti suaranya dengan lagu katalog. |
 | Instagram | `instagram.com`, Reel dan pos satu video | yt-dlp | Hentikan jika diperlukan login atau pos tidak berisi satu video yang dapat diidentifikasi. |
 | Facebook | `facebook.com` dan `fb.watch` | yt-dlp | Tangani tautan pendek. Jika dimensi tidak diketahui, gunakan label sumber yang tersedia. |
@@ -340,7 +340,7 @@ Gunakan [Astryx by Meta](https://astryx.atmeta.com/) untuk memilih pola tata let
 
 Terima URL HTTP atau HTTPS yang mengarah ke domain yang dikenali dan gunakan HTTPS saat mengaksesnya. Periksa batas nama domain, bentuk tautan dan setiap pengalihan tautan pendek. Pisahkan alamat halaman platform dari alamat media sementara yang diberikan pengambil metadata. Tolak tautan berisi kredensial, port tak lazim, berkas lokal, domain tiruan, dan alamat jaringan privat. Jangan gunakan pengambil generik untuk domain lain.
 
-Referensi [alur audio MixMusic](https://github.com/fzn0x/mixmusic/blob/main/docs/streams.md) menjelaskan pilihan profil `visionos`. Ketersediaan video, resolusi, audio, dan durasi keluaran Keepin perlu dibuktikan di Phase 1. Jalur cadangan dipakai bila format atau respons teknis tidak dapat diproses. Jika platform menolak akses, meminta login atau verifikasi, memberlakukan pembatasan, atau media berproteksi, hentikan pekerjaan terkait dan jelaskan alasannya. Jangan mencoba jalur lain untuk melewati pembatasan.
+Referensi [alur audio MixMusic](https://github.com/fzn0x/mixmusic/blob/main/docs/streams.md) menjelaskan pilihan profil `visionos`. Ketersediaan video, resolusi, audio, dan durasi keluaran Keepin perlu dibuktikan di Phase 1. Jalur cadangan dipakai bila format atau respons teknis tidak dapat diproses, atau bila YouTube meminta verifikasi bot (`source_refused` dengan `VerifyHuman`), tanpa akun dan cookie. Jika diperlukan login, video privat atau dibatasi usia, ada penolakan 401/403 lain, atau media berproteksi, hentikan pekerjaan terkait dan jelaskan alasannya. Jika jalur cadangan juga ditolak, berhenti dan jelaskan.
 
 ### 6.2 Memilih format
 
@@ -389,7 +389,7 @@ Semua jalur → Validasi → Tetapkan nama akhir → Catat jika diizinkan
             → Tampilkan Selesai dan Buka folder
 ```
 
-Pemeriksaan yt-dlp berlaku di lapisan aplikasi dan penjadwal sebelum pencarian serta transfer, termasuk pekerjaan dari hasil tersimpan. Engine YouTube tetap mengambil metadata dari Go melalui `visionos`. Jika jalur native sudah memadai, jangan memulai proses yt-dlp. Gunakan yt-dlp untuk cadangan teknis sesuai bagian 6.1 dan sebagai pengambil utama di empat platform lain. Pemeriksaan komponen opsional berlaku tepat sebelum tahap yang membutuhkannya.
+Pemeriksaan yt-dlp berlaku di lapisan aplikasi dan penjadwal sebelum pencarian serta transfer, termasuk pekerjaan dari hasil tersimpan. Engine YouTube tetap mengambil metadata dari Go melalui `visionos`. Jika jalur native sudah memadai, jangan memulai proses yt-dlp. Gunakan yt-dlp untuk cadangan sesuai bagian 6.1 dan sebagai pengambil utama di empat platform lain. Pemeriksaan komponen opsional berlaku tepat sebelum tahap yang membutuhkannya.
 
 | Lapisan | Pilihan | Tanggung jawab |
 | --- | --- | --- |
@@ -459,7 +459,7 @@ EXE, ZIP portable dan installer tidak menyertakan ketiga komponen. Saat pembukaa
 
 | Komponen | Kapan diperlukan | Bukti integritas yang diterima |
 | --- | --- | --- |
-| yt-dlp | **Wajib** untuk pencarian dan unduhan di semua platform. Prosesnya berjalan untuk empat platform selain YouTube dan cadangan teknis YouTube. | `yt-dlp.exe` Windows x64 dari [rilis proyek](https://github.com/yt-dlp/yt-dlp/releases). Cocokkan nama dan SHA-256 dengan `SHA2-256SUMS` pada tag yang sama. Verifikasi tanda tangan resmi daftar hash memakai kunci penerbit yang disetujui. |
+| yt-dlp | **Wajib** untuk pencarian dan unduhan di semua platform. Prosesnya berjalan untuk empat platform selain YouTube dan cadangan YouTube. | `yt-dlp.exe` Windows x64 dari [rilis proyek](https://github.com/yt-dlp/yt-dlp/releases). Cocokkan nama dan SHA-256 dengan `SHA2-256SUMS` pada tag yang sama. Verifikasi tanda tangan resmi daftar hash memakai kunci penerbit yang disetujui. |
 | FFmpeg | Hanya ketika pengguna memilih MP3 | [FFmpeg](https://ffmpeg.org/download.html) menyediakan sumber dan merujuk penyedia build Windows. Pilih satu penerbit yang disetujui pemilik. Wajib ada SHA-256 resmi untuk arsip persis pada rilis penerbit itu. Jangan pasang bila tidak tersedia. |
 | Deno | Hanya jika cadangan yt-dlp untuk YouTube memerlukan runtime JavaScript menurut [dokumentasi EJS](https://github.com/yt-dlp/yt-dlp/wiki/EJS) | Arsip Windows x64 dan `.sha256sum` yang sesuai dari [rilis Deno](https://github.com/denoland/deno/releases). |
 
@@ -660,8 +660,8 @@ Kasus deterministik memakai berkas contoh lokal dan layanan simulasi. Uji platfo
 | U05 · F02 | Pilih M4A, Opus dan MP3 pada media yang sesuai. | Wadah cocok, audio yang benar dapat diputar. Hanya MP3 yang menjalankan FFmpeg. |
 | U06 · F03 | Simpan dua judul sama secara bersamaan, lalu uji judul Unicode, `CON`, folder ditolak dan disk penuh. | Nama aman dan unik. Tidak ada penimpaan, keluaran parsial atau pesan sukses palsu. |
 | U07 · F04 | Uji dua bahasa, tema sistem, terang, gelap, DPI tinggi, jendela sempit dan Narrator. | Semua aksi dapat dicapai. Teks tetap terbaca, fokus terjaga, dan ringkasan antrean terlihat. |
-| U08 · F05 | Uji sampel kelima platform, termasuk URL pendek, tautan privat, hilang, dan playlist. | Rute sesuai matriks. Penolakan akses menghentikan tugas terkait serta menjelaskan penyebab yang diketahui. |
-| U09 · F05 | Simulasikan respons teknis YouTube yang tidak kompatibel, lalu kebutuhan runtime pada jalur cadangan. Ulangi dengan `source_refused`. | Cadangan memakai yt-dlp yang telah diverifikasi. Deno diminta hanya ketika dibutuhkan. Penolakan akses menghentikan pekerjaan tanpa percobaan jalur alternatif. |
+| U08 · F05 | Uji sampel kelima platform, termasuk URL pendek, tautan privat, hilang, dan playlist. | Rute sesuai matriks. Penolakan akses menghentikan tugas terkait serta menjelaskan penyebab yang diketahui, kecuali verifikasi bot YouTube yang boleh memakai cadangan (U09). |
+| U09 · F05 | Simulasikan respons teknis YouTube yang tidak kompatibel, lalu kebutuhan runtime pada jalur cadangan. Ulangi dengan `source_refused`. | Cadangan memakai yt-dlp yang telah diverifikasi, hanya saat jalur utama tidak kompatibel atau terkena `source_refused` dengan `VerifyHuman`. `source_refused` lain menghentikan pekerjaan. Deno diminta hanya ketika dibutuhkan. |
 | U10 · F06 | Tolak pemasangan, buka ulang, lalu setujui di Pengaturan. Jalankan beberapa tugas dengan kebutuhan sama. | Keputusan diingat, ukuran terlihat sebelum pemasangan, satu transaksi dan satu progres bersama. |
 | U11 · F06 | Hilangkan checksum, ubah satu byte arsip, atau putuskan jaringan saat memperbarui. | Paket tidak diaktifkan atau dijalankan. Versi sebelumnya yang valid tetap dapat digunakan. |
 | U12 · F06 | Pasang, perbarui dan hapus masing-masing komponen. | Operasi terpisah. Penghapusan menunggu proses aktif dan tidak memicu instalasi ulang diam-diam. |

@@ -15,6 +15,7 @@ import (
 type renewing struct {
 	mu   sync.Mutex
 	urls []string
+	dial []string
 	ran  chan int
 }
 
@@ -25,12 +26,13 @@ func (r *renewing) Lookup(context.Context, string) (*engine.Lookup, error) {
 func (r *renewing) Run(ctx context.Context, job engine.Job, _ func(engine.Progress)) (*engine.Result, error) {
 	r.mu.Lock()
 	r.urls = append(r.urls, job.Option.Streams[0].URL)
+	r.dial = append(r.dial, job.Option.Streams[0].DialNetwork)
 	n := len(r.urls)
 	r.mu.Unlock()
 	r.ran <- n
 	if n == 1 {
 		s := job.Option.Streams[0]
-		s.URL = "https://renewed.invalid/"
+		s.URL, s.DialNetwork = "https://renewed.invalid/", "tcp4"
 		job.Renewed(&platform.Media{Streams: []platform.Stream{s}})
 		return nil, apperr.New(apperr.Offline, "cut off")
 	}
@@ -68,6 +70,9 @@ func TestRenewedURLsServeTheNextRun(t *testing.T) {
 	defer r.mu.Unlock()
 	if r.urls[0] != old || r.urls[1] != "https://renewed.invalid/" {
 		t.Fatalf("URLs %q", r.urls)
+	}
+	if r.dial[0] != "" || r.dial[1] != "tcp4" {
+		t.Fatalf("IP families %q", r.dial)
 	}
 	if opt.Streams[0].URL != old {
 		t.Fatal("the caller's option changed")

@@ -198,7 +198,7 @@ func main() {
 			compsErr = nil
 			comps = c
 			eng.Tools, eng.Runner = comps, runner
-			eng.YtDlp = &ytdlp.Client{Runner: runner, Tools: comps, HTTP: eng.HTTP}
+			eng.YtDlp = &ytdlp.Client{Runner: runner, Tools: comps, HTTP: eng.HTTP, RetryIPFamilies: true}
 			mgr.Missing = func(tool string) bool {
 				return !comps.Status(components.Name(tool)).Usable()
 			}

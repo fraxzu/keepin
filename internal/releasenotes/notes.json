@@ -4,10 +4,12 @@
     "date": "2026-12-23",
     "notes": {
       "en": [
-        "The Android app lays out a video's formats without gaps. On Windows this version brings a small fix to how the queue is saved."
+        "When YouTube asks to verify that you are not a bot, Keepin now tries the video through yt-dlp, without a sign-in.",
+        "The Android app lays out a video's formats without gaps."
       ],
       "id": [
-        "Aplikasi Android menata pilihan format tanpa ruang kosong. Di Windows, versi ini membawa perbaikan kecil pada penyimpanan antrean."
+        "Saat YouTube meminta verifikasi bahwa kamu bukan bot, Keepin kini mencoba videonya lewat yt-dlp, tanpa login.",
+        "Aplikasi Android menata pilihan format tanpa ruang kosong."
       ]
     }
   },
