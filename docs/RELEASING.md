@@ -73,8 +73,11 @@ bytes. Never point the manifest at an installer or ZIP.
 ## Android
 
 The APK follows channels of its own, `android-stable` and `android-beta`,
-signed with the same update keys. Raise `version` in `mygo.json`, fetch what
-the APK carries, and pass the public key to the build:
+signed with the same update keys. Raise `version` and `android.versionCode` in
+`mygo.json`, fetch what the APK carries, and pass the public key to the build.
+The code is two digits each for minor, patch and pre-release after the major,
+the final release being 99: 0.5.0-beta.3 is 50003 and 0.5.0 is 50099. A test
+holds the two together.
 
 ```powershell
 go run ./cmd/keepin-mobile/fetch
