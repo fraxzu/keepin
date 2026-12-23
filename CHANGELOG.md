@@ -11,13 +11,24 @@ keeps every version there listed here.
 
 ## [Unreleased]
 
+## [0.5.0-beta.3] - 2026-12-23
+
 ### Changed
 
 - On Android, the format tiles fill every row, so none ends in a gap.
 - When YouTube asks to verify that you are not a bot, Keepin now reads the
-  video through yt-dlp instead of stopping, on Android without a sign-in.
-  Other refusals still stop.
-- The connection details list the steps of that fallback and how each ended.
+  video through yt-dlp instead of stopping, without a sign-in, on Windows and
+  Android. Other refusals still stop.
+- The connection details on Android list the steps of that fallback and how
+  each ended.
+- On Android, each pre-release has a version code of its own, higher than the
+  one before, as the system's installer expects of an update.
+
+### Fixed
+
+- Bytes already saved of a YouTube video count whichever way Keepin reads it
+  when the download goes on.
+- The queue is no longer saved once more in the moment after Keepin closed.
 
 ## [0.5.0-beta.2] - 2026-12-23
 
@@ -116,6 +127,7 @@ First public beta for Windows 10 and 11 (x64).
 - This build does not check for updates.
 - See the release's `KNOWN-ISSUES.md` for the full list.
 
-[Unreleased]: https://github.com/fraxzu/keepin/compare/v0.5.0-beta.2...HEAD
+[Unreleased]: https://github.com/fraxzu/keepin/compare/v0.5.0-beta.3...HEAD
+[0.5.0-beta.3]: https://github.com/fraxzu/keepin/compare/v0.5.0-beta.2...v0.5.0-beta.3
 [0.5.0-beta.2]: https://github.com/fraxzu/keepin/compare/v0.5.0-beta.1...v0.5.0-beta.2
 [0.5.0-beta.1]: https://github.com/fraxzu/keepin/releases/tag/v0.5.0-beta.1
