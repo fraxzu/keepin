@@ -1,9 +1,10 @@
 // Command fetch puts what the Android app carries of others into its sources:
-// Python, yt-dlp and its certificates, and LAME for MP3. Run it before mygo
-// build: go run ./cmd/keepin-mobile/fetch
+// Python, yt-dlp, yt-dlp-ejs, QuickJS-NG, certifi, and LAME for MP3. Run it
+// before mygo build: go run ./cmd/keepin-mobile/fetch
 //
-// Each file is of a fixed version and checked against its SHA-256. LAME is
-// compiled, and Python's launcher linked, with the NDK found in the Android SDK.
+// Each file is of a fixed version and checked against its SHA-256. LAME and
+// QuickJS-NG are compiled, and Python's launcher linked, with the NDK found in
+// the Android SDK.
 package main
 
 import (
@@ -33,8 +34,10 @@ import (
 var sources = []struct{ url, sum string }{
 	{"https://www.python.org/ftp/python/3.14.11/python-3.14.11-aarch64-linux-android.tar.gz", "7d4ee7897a964d7045a4f0938d19491583a5e747165d69ad25dfa038189e8ab4"},
 	{"https://files.pythonhosted.org/packages/c8/b0/648ddb4e9c0a03af66f85e363f8034def1ca281c48e73118238e00676299/yt_dlp-2026.12.12-py3-none-any.whl", "76b13e5485f34841bf10807be1103bb9d8e0551c0aef9aedbfd0e8eb69d9d974"},
+	{"https://files.pythonhosted.org/packages/96/5b/283da7401a1450e3da44781dc95c6877ffb66769094e4cccf2a3f5443a66/yt_dlp_ejs-0.9.0-py3-none-any.whl", "26645e3c6ef8cf9fe1ecd99fbbc56c4e2571ee00d0e405bf042b8ceeed55659b"},
 	{"https://files.pythonhosted.org/packages/6d/39/5eec3296860b94ac20bb8ed807725b88f6adfab3f343df592afd975f5f86/certifi-2026.11.20-py3-none-any.whl", "7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f"},
 	{lameURL, "9e429838b6f7d222c1c8b13aba22adf51a3dbb5e85ef835a1a9dc3d17967bb11"},
+	{"https://github.com/quickjs-ng/quickjs/archive/refs/tags/v0.18.0.tar.gz", "28bcd89aa3683fd2a946537e5ce3f11cc46b5cbf3383c7561aaef3df5ff9f1dd"},
 }
 
 const lameURL = "https://downloads.sourceforge.net/project/lame/lame/4.1/lame-4.1.tar.gz"
@@ -88,7 +91,7 @@ func run() error {
 	if err := python(files[0], code); err != nil {
 		return err
 	}
-	for _, wheel := range files[1:3] {
+	for _, wheel := range files[1:4] {
 		z, err := zip.NewReader(bytes.NewReader(wheel), int64(len(wheel)))
 		if err != nil {
 			return err
@@ -116,7 +119,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	return errors.Join(launcher(clang), lame(clang, files[3]))
+	return errors.Join(launcher(clang), lame(clang, files[4]), quickjs(clang, files[5]))
 }
 
 // python writes the libraries of the release in tgz, and adds its standard
@@ -344,6 +347,74 @@ func lame(clang string, tgz []byte) error {
 	}
 	// Last: the package converts once this header is there.
 	return os.WriteFile(dst+"lame.h", header, 0o644)
+}
+
+// quickjs compiles the QuickJS-NG CLI into jniLibs/arm64-v8a/libqjs.so for
+// yt-dlp's YouTube EJS solver.
+func quickjs(clang string, tgz []byte) error {
+	dir, err := os.MkdirTemp("", "keepin-qjs-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	gz, err := gzip.NewReader(bytes.NewReader(tgz))
+	if err != nil {
+		return err
+	}
+	for t := tar.NewReader(gz); ; {
+		h, err := t.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		_, name, _ := strings.Cut(path.Clean(h.Name), "/")
+		if h.Typeflag != tar.TypeReg {
+			continue
+		}
+		if name == "LICENSE" {
+			b, err := io.ReadAll(t)
+			if err == nil {
+				err = os.WriteFile(srcMain+"assets/QUICKJS-LICENSE.txt", b, 0o644)
+			}
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		if ext := path.Ext(name); ext != ".c" && ext != ".h" {
+			continue
+		}
+		b, err := io.ReadAll(t)
+		if err != nil {
+			return err
+		}
+		file := filepath.Join(dir, filepath.FromSlash(name))
+		if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o755), os.WriteFile(file, b, 0o644)); err != nil {
+			return err
+		}
+	}
+	args := []string{
+		"--target=aarch64-linux-android26",
+		"-std=gnu11", "-O2", "-s", "-pie", "-fPIE", "-funsigned-char",
+		"-DQUICKJS_NG_BUILD", "-D_GNU_SOURCE", "-DQJS_BUILD_LIBC",
+		"-I.",
+		"-Wl,-z,max-page-size=16384",
+		"-o", "libqjs.so",
+		"dtoa.c", "libregexp.c", "libunicode.c", "quickjs.c", "quickjs-libc.c",
+		"gen/repl.c", "gen/standalone.c", "qjs.c",
+		"-lm", "-ldl", "-pthread",
+	}
+	if err := compile(clang, dir, args...); err != nil {
+		return fmt.Errorf("QuickJS-NG: %w", err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "libqjs.so"))
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s: %d bytes\n", jni+"libqjs.so", len(b))
+	return os.WriteFile(jni+"libqjs.so", b, 0o755)
 }
 
 // download returns the file at url, from the cache when it was fetched

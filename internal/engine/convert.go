@@ -210,7 +210,7 @@ func (e *Engine) ytdlpRefresher(m *platform.Media, s platform.Stream) transfer.R
 		}
 		for _, f := range fresh.Streams {
 			if f.ID == s.ID {
-				return transfer.Source{URL: f.URL, Header: f.Header, Size: f.Size, Identity: f.Identity}, nil
+				return transfer.Source{URL: f.URL, Header: f.Header, Size: f.Size, Identity: f.Identity, DialNetwork: f.DialNetwork}, nil
 			}
 		}
 		return transfer.Source{}, apperr.New(apperr.RestartNeeded, "the format is no longer offered")

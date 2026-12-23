@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -47,6 +48,14 @@ type Tools interface {
 	Acquire(name components.Name) (*components.Lease, error)
 }
 
+// POTResult holds YouTube BotGuard Proof-of-Origin tokens and the
+// visitorData session they belong to.
+type POTResult struct {
+	VisitorData  string
+	StreamingPOT string
+	PlayerPOT    string
+}
+
 // Client reads media through yt-dlp.
 type Client struct {
 	Runner tool.Runner
@@ -60,6 +69,21 @@ type Client struct {
 	TempRoot string
 	// Timeout bounds one yt-dlp run.
 	Timeout time.Duration
+	// JSRuntimes overrides Deno auto-acquire with explicit --js-runtimes
+	// specs (for example, "quickjs:/path/to/libqjs.so").
+	JSRuntimes []string
+	// POTProvider mints YouTube BotGuard PO tokens per video when set.
+	POTProvider func(ctx context.Context, videoID string) (POTResult, error)
+	// YouTubeClients overrides YouTube player_client when non-empty.
+	YouTubeClients string
+	// CookiesFile optionally passes --cookies <path> to yt-dlp.
+	CookiesFile string
+	// RetryIPFamilies retries YouTube runs with -4 and -6 on refusal or
+	// network failure, pinning matching streams to the winning IP family.
+	RetryIPFamilies bool
+
+	httpMu      sync.Mutex
+	httpClients map[string]*http.Client
 }
 
 // Route marks media read through yt-dlp (platform.Media.Route).
@@ -87,25 +111,46 @@ func (c *Client) Fetch(ctx context.Context, l link.Link) (*platform.Media, error
 		}
 	}
 	var deno *components.Lease
+	var pot POTResult
 	if l.Platform == link.YouTube {
-		// Deno is used when installed, never asked for ahead of need.
-		if d, err := c.Tools.Acquire(components.Deno); err == nil {
-			deno = d
-			defer deno.Release()
+		if len(c.JSRuntimes) == 0 {
+			// Deno is used when installed, never asked for ahead of need.
+			if d, err := c.Tools.Acquire(components.Deno); err == nil {
+				deno = d
+				defer deno.Release()
+			}
+		}
+		if c.POTProvider != nil {
+			if got, err := c.POTProvider(ctx, l.ID); err == nil {
+				pot = got
+			} else if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 		}
 	}
-	out, warn, err := c.run(ctx, yt.Exe, deno, l.URL)
-	if err != nil {
-		return nil, err
+	families := []string{""}
+	if l.Platform == link.YouTube && c.RetryIPFamilies {
+		families = []string{"", "tcp4", "tcp6"}
 	}
-	m, err := c.parse(ctx, out, l)
-	if err != nil {
-		return nil, err
+	var lastErr error
+	for _, dialNet := range families {
+		out, warn, err := c.run(ctx, yt.Exe, deno, l, pot, dialNet)
+		if err == nil {
+			var m *platform.Media
+			m, err = c.parse(ctx, out, l, dialNet)
+			if err == nil {
+				if l.Platform == link.YouTube && deno == nil && len(c.JSRuntimes) == 0 && needsJS(warn) && offeredClass(m) <= maxWithoutJS {
+					return nil, apperr.NeedTool(string(components.Deno), "the YouTube fallback needs a JavaScript runtime")
+				}
+				return m, nil
+			}
+		}
+		lastErr = err
+		if ctx.Err() != nil || (!apperr.Is(err, apperr.SourceRefused) && !apperr.Is(err, apperr.Offline)) {
+			return nil, err
+		}
 	}
-	if l.Platform == link.YouTube && deno == nil && needsJS(warn) && offeredClass(m) <= maxWithoutJS {
-		return nil, apperr.NeedTool(string(components.Deno), "the YouTube fallback needs a JavaScript runtime")
-	}
-	return m, nil
+	return nil, lastErr
 }
 
 // shared follows a share link of Instagram to its post, never off Instagram.
@@ -182,7 +227,7 @@ func maxVideoClass(m *platform.Media) int {
 	return best
 }
 
-func (c *Client) run(ctx context.Context, exe string, deno *components.Lease, page string) ([]byte, []byte, error) {
+func (c *Client) run(ctx context.Context, exe string, deno *components.Lease, l link.Link, pot POTResult, dialNet string) ([]byte, []byte, error) {
 	timeout := c.Timeout
 	if timeout == 0 {
 		timeout = 2 * time.Minute
@@ -190,8 +235,28 @@ func (c *Client) run(ctx context.Context, exe string, deno *components.Lease, pa
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	args := []string{"--ignore-config", "--no-plugin-dirs", "--no-js-runtimes"}
-	if deno != nil {
+	if len(c.JSRuntimes) > 0 {
+		for _, rt := range c.JSRuntimes {
+			if rt != "" {
+				args = append(args, "--js-runtimes", rt)
+			}
+		}
+	} else if deno != nil {
 		args = append(args, "--js-runtimes", "deno:"+deno.Exe)
+	}
+	switch dialNet {
+	case "tcp4":
+		args = append(args, "-4")
+	case "tcp6":
+		args = append(args, "-6")
+	}
+	if c.CookiesFile != "" {
+		args = append(args, "--cookies", c.CookiesFile)
+	}
+	if l.Platform == link.YouTube {
+		if ea := youtubeExtractorArgs(c.YouTubeClients, pot); ea != "" {
+			args = append(args, "--extractor-args", ea)
+		}
 	}
 	env := []string{"DENO_NO_UPDATE_CHECK=1"}
 	// A private folder for this run, or no run: without one Deno would
@@ -203,7 +268,7 @@ func (c *Client) run(ctx context.Context, exe string, deno *components.Lease, pa
 	defer removeRunDir(work)
 	args = append(args, "--cache-dir", filepath.Join(work, "yt-dlp"))
 	env = append(env, "DENO_DIR="+filepath.Join(work, "deno"))
-	args = append(args, "--no-playlist", "--socket-timeout", "30", "-J", "--", page)
+	args = append(args, "--no-playlist", "--socket-timeout", "30", "-J", "--", l.URL)
 	stdout := &tool.Limited{Max: maxJSON}
 	stderr := &tool.Limited{Max: maxStderr}
 	err = c.Runner.Run(ctx, tool.Command{Path: exe, Args: args, Env: env, Stdout: stdout, Stderr: stderr})
@@ -243,6 +308,38 @@ var rules = []struct {
 	{regexp.MustCompile(`(?i)urlopen error|getaddrinfo|timed out|Connection (reset|refused|aborted)|Network is unreachable|Unable to download (webpage|API)`), apperr.Offline, "the platform could not be reached"},
 }
 
+var verifyHumanRe = regexp.MustCompile(`(?i)not a bot|confirm you.re not`)
+
+var webpoClients = []string{"mweb", "web", "web_safari", "web_embedded", "tv_simply"}
+
+func youtubeExtractorArgs(clients string, pot POTResult) string {
+	var parts []string
+	if clients != "" {
+		parts = append(parts, "player_client="+clients)
+	}
+	var pots []string
+	if pot.StreamingPOT != "" {
+		for _, cl := range webpoClients {
+			pots = append(pots, cl+".gvs+"+pot.StreamingPOT)
+		}
+	}
+	if pot.PlayerPOT != "" {
+		for _, cl := range webpoClients {
+			pots = append(pots, cl+".player+"+pot.PlayerPOT)
+		}
+	}
+	if len(pots) > 0 {
+		parts = append(parts, "po_token="+strings.Join(pots, ","))
+	}
+	if pot.VisitorData != "" {
+		parts = append(parts, "visitor_data="+strings.ReplaceAll(pot.VisitorData, ",", `\,`))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "youtube:" + strings.Join(parts, ";")
+}
+
 // classify maps yt-dlp's last error line to a code. The line itself, which
 // may hold addresses or titles, is not kept.
 func classify(stderr []byte) error {
@@ -261,7 +358,11 @@ func classify(stderr []byte) error {
 	}
 	for _, r := range rules {
 		if r.re.MatchString(last) {
-			return apperr.New(r.code, "yt-dlp [%s]: %s", extractor, r.why)
+			err := apperr.New(r.code, "yt-dlp [%s]: %s", extractor, r.why)
+			if r.code == apperr.SourceRefused && verifyHumanRe.MatchString(last) {
+				err.Refusal = apperr.VerifyHuman
+			}
+			return err
 		}
 	}
 	return apperr.New(apperr.Internal, "yt-dlp [%s] failed", extractor)
@@ -315,14 +416,14 @@ type format struct {
 	ASR                int               `json:"asr"`
 }
 
-func (c *Client) parse(ctx context.Context, raw []byte, l link.Link) (*platform.Media, error) {
+func (c *Client) parse(ctx context.Context, raw []byte, l link.Link, dialNet string) (*platform.Media, error) {
 	var in info
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	if err := dec.Decode(&in); err != nil {
 		return nil, apperr.Wrap(apperr.Internal, err, "reading yt-dlp's answer")
 	}
-	return c.build(ctx, in, l, Route)
+	return c.build(ctx, in, l, Route, dialNet)
 }
 
 // Post is one video read from a platform's public page by Keepin itself,
@@ -363,11 +464,11 @@ func FromPost(ctx context.Context, hc *http.Client, l link.Link, p Post, route s
 			VCodec: stated(f.VideoCodec), ACodec: stated(f.AudioCodec),
 			Width: f.Width, Height: f.Height, TBR: float64(f.Bitrate) / 1000})
 	}
-	return (&Client{HTTP: hc}).build(ctx, in, l, route)
+	return (&Client{HTTP: hc}).build(ctx, in, l, route, "")
 }
 
 // build turns a post into media Keepin can offer.
-func (c *Client) build(ctx context.Context, in info, l link.Link, route string) (*platform.Media, error) {
+func (c *Client) build(ctx context.Context, in info, l link.Link, route, dialNet string) (*platform.Media, error) {
 	if in.Type == "playlist" || in.Type == "multi_video" || len(in.Entries) > 0 {
 		var videos []info
 		for _, e := range in.Entries {
@@ -430,6 +531,7 @@ func (c *Client) build(ctx context.Context, in info, l link.Link, route string) 
 		if route != Route {
 			s.Fetcher = "" // these files answer Keepin itself
 		}
+		s.DialNetwork = dialNet
 		// A stated length is often rounded to the second (TikTok): it is
 		// shown, but the result is held to the sources' own lengths, read
 		// from their files (a probe, or the engine after the download).
@@ -881,10 +983,7 @@ func (c *Client) reader(s *platform.Stream) mp4probe.ReadRange {
 		}
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", off, off+n-1))
 		req.Header.Set("Accept-Encoding", "identity")
-		client := c.HTTP
-		if client == nil {
-			client = http.DefaultClient
-		}
+		client := c.httpClient(s.DialNetwork)
 		res, err := client.Do(req)
 		if err != nil {
 			return nil, 0, err
@@ -915,6 +1014,38 @@ func (c *Client) reader(s *platform.Stream) mp4probe.ReadRange {
 		}
 		return nil, 0, &statusError{res.StatusCode}
 	}
+}
+
+func (c *Client) httpClient(dialNet string) *http.Client {
+	base := cmp.Or(c.HTTP, http.DefaultClient)
+	if dialNet != "tcp4" && dialNet != "tcp6" {
+		return base
+	}
+	c.httpMu.Lock()
+	defer c.httpMu.Unlock()
+	if hc, ok := c.httpClients[dialNet]; ok {
+		return hc
+	}
+	var tr *http.Transport
+	switch t := base.Transport.(type) {
+	case nil:
+		tr = http.DefaultTransport.(*http.Transport).Clone()
+	case *http.Transport:
+		tr = t.Clone()
+	default:
+		return base
+	}
+	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+	tr.DialContext = func(ctx context.Context, _, addr string) (net.Conn, error) {
+		return dialer.DialContext(ctx, dialNet, addr)
+	}
+	hc := *base
+	hc.Transport = tr
+	if c.httpClients == nil {
+		c.httpClients = map[string]*http.Client{}
+	}
+	c.httpClients[dialNet] = &hc
+	return &hc
 }
 
 // statusError is an HTTP status a probe got instead of the file's bytes.
@@ -997,13 +1128,16 @@ func (c *Client) Download(ctx context.Context, page, formatID, dst string, progr
 		return err
 	}
 	defer yt.Release()
-	args := []string{"--ignore-config", "--no-plugin-dirs", "--no-js-runtimes", "--no-cache-dir", "--no-playlist",
-		"--socket-timeout", "30", "--retries", "2", "--fragment-retries", "2",
-		"--fixup", "never", "--ffmpeg-location", dst + ".no-ffmpeg",
+	args := []string{"--ignore-config", "--no-plugin-dirs", "--no-js-runtimes", "--no-cache-dir", "--no-playlist"}
+	if c.CookiesFile != "" {
+		args = append(args, "--cookies", c.CookiesFile)
+	}
+	args = append(args, "--socket-timeout", "30", "--retries", "2", "--fragment-retries", "2",
+		"--fixup", "never", "--ffmpeg-location", dst+".no-ffmpeg",
 		"--no-mtime", "--no-continue", "--no-part", "--no-overwrites",
 		"--newline", "--quiet", "--progress", "--progress-template",
 		"download:KEEPIN %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s",
-		"-f", formatID, "-o", dst, "--", page}
+		"-f", formatID, "-o", dst, "--", page)
 	stderr := &tool.Limited{Max: maxStderr}
 	out := &progressLines{fn: progress}
 	err = c.Runner.Run(ctx, tool.Command{Path: yt.Exe, Args: args, Env: []string{"DENO_NO_UPDATE_CHECK=1"}, Stdout: out, Stderr: stderr})

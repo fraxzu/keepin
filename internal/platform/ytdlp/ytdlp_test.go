@@ -749,3 +749,103 @@ func TestProbeRefusalsFetcherAndSource(t *testing.T) {
 		t.Fatalf("every probe refused: %v, want source_refused", err)
 	}
 }
+
+func TestJSRuntimesPOTCookiesAndIPFamilies(t *testing.T) {
+	page := "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+	goodJSON := `{"_type":"video","id":"dQw4w9WgXcQ","webpage_url":"` + page + `","duration":10,"formats":[` +
+		`{"format_id":"18","url":"https://rr.googlevideo.com/v","protocol":"https","ext":"mp4","vcodec":"avc1.42001E","acodec":"mp4a.40.2","width":640,"height":360,"filesize":1000}]}`
+
+	// Explicit JSRuntimes overrides Deno auto-acquire and skips NeedTool("deno").
+	r := &fakeRunner{
+		json: map[string]string{page: goodJSON},
+		err:  map[string]string{page: "WARNING: [youtube] No supported JavaScript runtime could be found\n"},
+	}
+	cl := client(r, nil, components.YtDlp)
+	cl.JSRuntimes = []string{"quickjs:/data/libqjs.so"}
+	cl.YouTubeClients = "mweb,web_safari,web_embedded,tv_simply,android_vr,visionos"
+	cl.CookiesFile = "/data/cookies.txt"
+	cl.POTProvider = func(ctx context.Context, videoID string) (POTResult, error) {
+		if videoID != "dQw4w9WgXcQ" {
+			t.Errorf("videoID = %q", videoID)
+		}
+		return POTResult{VisitorData: "vd123", StreamingPOT: "spot", PlayerPOT: "ppot"}, nil
+	}
+	if _, err := cl.Fetch(context.Background(), parse(t, page)); err != nil {
+		t.Fatalf("Fetch with JSRuntimes/POT/Cookies: %v", err)
+	}
+	args := r.calls[0].Args
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "--no-js-runtimes --js-runtimes quickjs:/data/libqjs.so") {
+		t.Errorf("missing quickjs runtime in args: %v", args)
+	}
+	if !strings.Contains(joined, "--cookies /data/cookies.txt") {
+		t.Errorf("missing cookies flag in args: %v", args)
+	}
+	eaIdx := slices.Index(args, "--extractor-args")
+	if eaIdx < 0 || eaIdx+1 >= len(args) {
+		t.Fatalf("missing --extractor-args in %v", args)
+	}
+	wantEA := "youtube:player_client=mweb,web_safari,web_embedded,tv_simply,android_vr,visionos;" +
+		"po_token=mweb.gvs+spot,web.gvs+spot,web_safari.gvs+spot,web_embedded.gvs+spot,tv_simply.gvs+spot," +
+		"mweb.player+ppot,web.player+ppot,web_safari.player+ppot,web_embedded.player+ppot,tv_simply.player+ppot;" +
+		"visitor_data=vd123"
+	if args[eaIdx+1] != wantEA {
+		t.Errorf("--extractor-args = %q, want %q", args[eaIdx+1], wantEA)
+	}
+
+	// POTProvider errors degrade gracefully (yt-dlp still runs without po_token).
+	r.calls = nil
+	cl.POTProvider = func(context.Context, string) (POTResult, error) {
+		return POTResult{}, errors.New("dns blocked")
+	}
+	if _, err := cl.Fetch(context.Background(), parse(t, page)); err != nil {
+		t.Fatalf("POTProvider failure should degrade gracefully: %v", err)
+	}
+	eaIdx = slices.Index(r.calls[0].Args, "--extractor-args")
+	if eaIdx < 0 || r.calls[0].Args[eaIdx+1] != "youtube:player_client=mweb,web_safari,web_embedded,tv_simply,android_vr,visionos" {
+		t.Errorf("unexpected --extractor-args on POT error: %v", r.calls[0].Args)
+	}
+
+	// RetryIPFamilies tries default -> -4 -> -6 and tags winning streams with DialNetwork.
+	var attempts [][]string
+	ipRun := &seqRunner{fn: func(c tool.Command) error {
+		attempts = append(attempts, c.Args)
+		switch len(attempts) {
+		case 1:
+			fmt.Fprint(c.Stderr, "ERROR: [youtube] dQw4w9WgXcQ: Sign in to confirm you're not a bot\n")
+			return &tool.ExitError{Code: 1}
+		case 2:
+			fmt.Fprint(c.Stderr, "ERROR: [youtube] Unable to download webpage: timed out\n")
+			return &tool.ExitError{Code: 1}
+		default:
+			fmt.Fprint(c.Stdout, goodJSON)
+			return nil
+		}
+	}}
+	cl2 := client(&fakeRunner{}, nil, components.YtDlp)
+	cl2.Runner = ipRun
+	cl2.RetryIPFamilies = true
+	m, err := cl2.Fetch(context.Background(), parse(t, page))
+	if err != nil {
+		t.Fatalf("RetryIPFamilies failed: %v", err)
+	}
+	if len(attempts) != 3 || slices.Contains(attempts[0], "-4") || slices.Contains(attempts[0], "-6") ||
+		!slices.Contains(attempts[1], "-4") || !slices.Contains(attempts[2], "-6") {
+		t.Fatalf("unexpected IP family attempts: %v", attempts)
+	}
+	if len(m.Streams) == 0 || m.Streams[0].DialNetwork != "tcp6" {
+		t.Fatalf("DialNetwork = %q, want tcp6", m.Streams[0].DialNetwork)
+	}
+
+	// VerifyHuman refusal is preserved by classify().
+	botErr := classify([]byte("ERROR: [youtube] x: Sign in to confirm you're not a bot\n"))
+	if apperr.RefusalOf(botErr) != apperr.VerifyHuman {
+		t.Fatalf("classify bot error Refusal = %v, want VerifyHuman", apperr.RefusalOf(botErr))
+	}
+}
+
+type seqRunner struct {
+	fn func(tool.Command) error
+}
+
+func (s *seqRunner) Run(_ context.Context, c tool.Command) error { return s.fn(c) }

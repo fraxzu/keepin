@@ -38,6 +38,17 @@ func newYtDlp() *ytdlpTool {
 
 func (t *ytdlpTool) exe() string { return filepath.Join(t.libs, "libkeepinpy.so") }
 
+func (t *ytdlpTool) jsRuntimes() []string {
+	if t == nil {
+		return nil
+	}
+	qjs := filepath.Join(filepath.Dir(t.exe()), "libqjs.so")
+	if _, err := os.Stat(qjs); err != nil {
+		return nil
+	}
+	return []string{"quickjs:" + qjs}
+}
+
 var versionLine = regexp.MustCompile(`(?m)^__version__ = ['"]([0-9.]+)['"]`)
 
 func (t *ytdlpTool) version() string {

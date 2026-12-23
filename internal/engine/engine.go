@@ -162,10 +162,17 @@ func New(st Storage) *Engine {
 // themselves when those are gone.
 func (e *Engine) NetworkChanged() {
 	e.networks.Add(1)
-	for _, c := range []*http.Client{e.YouTube.HTTP, e.Downloader.HTTP, e.HTTP} {
-		if c != nil {
-			c.CloseIdleConnections()
+	if e.YouTube != nil {
+		e.YouTube.ResetVisitor()
+		if e.YouTube.HTTP != nil {
+			e.YouTube.HTTP.CloseIdleConnections()
 		}
+	}
+	if e.Downloader != nil {
+		e.Downloader.CloseIdleConnections()
+	}
+	if e.HTTP != nil {
+		e.HTTP.CloseIdleConnections()
 	}
 }
 
@@ -195,6 +202,7 @@ func (e *Engine) Lookup(ctx context.Context, text string) (*Lookup, error) {
 	// the fallback for a better format (HD, AAC): kept, should the
 	// fallback fail or offer nothing better.
 	var native *Lookup
+	var nativeErr error
 	if l.Platform == link.YouTube {
 		m, err = e.YouTube.Fetch(ctx, l.ID)
 		if m != nil {
@@ -207,8 +215,12 @@ func (e *Engine) Lookup(ctx context.Context, text string) (*Lookup, error) {
 			err = (&apperr.Error{Code: apperr.NoFormat, Detail: "no stream the native route can save"}).WithFallback()
 		}
 		var ae *apperr.Error
-		if !errors.As(err, &ae) || !ae.Fallback {
+		verifyHuman := apperr.RefusalOf(err) == apperr.VerifyHuman
+		if (!errors.As(err, &ae) || !ae.Fallback) && !(e.YtDlp != nil && verifyHuman) {
 			return nil, err
+		}
+		if verifyHuman {
+			nativeErr = err
 		}
 		if m != nil {
 			if opts := planner.Options(m); len(opts) > 0 {
@@ -245,6 +257,11 @@ func (e *Engine) Lookup(ctx context.Context, text string) (*Lookup, error) {
 				// formats stay offered, with it named (owner, 2026-12-20).
 				native.Needs = apperr.ToolOf(err)
 				return native, nil
+			}
+		}
+		if nativeErr != nil && ctx.Err() == nil {
+			if apperr.CodeOf(err) == apperr.ToolRequired || !isRefusalErr(err) {
+				return nil, nativeErr
 			}
 		}
 		return nil, err
@@ -794,7 +811,7 @@ func (e *Engine) download(ctx context.Context, job Job, work string, resume *Che
 			validators[i] = transfer.Validators{ETag: tracks[i].ETag, LastModified: tracks[i].LastModified}
 			continue // complete already
 		}
-		src := transfer.Source{URL: s.URL, Header: s.Header, Size: s.Size, Identity: s.Identity}
+		src := transfer.Source{URL: s.URL, Header: s.Header, Size: s.Size, Identity: s.Identity, DialNetwork: s.DialNetwork}
 		v, err := e.Downloader.Check(ctx, src)
 		if errors.Is(err, transfer.ErrRefused) {
 			refreshes++
@@ -805,8 +822,8 @@ func (e *Engine) download(ctx context.Context, job Job, work string, resume *Che
 			if next.Size != s.Size || next.Identity != s.Identity {
 				return nil, 0, refreshes, apperr.New(apperr.RestartNeeded, "the renewed stream is another version")
 			}
-			streams[i].URL, streams[i].Header = next.URL, next.Header
-			src.URL, src.Header = next.URL, next.Header
+			streams[i].URL, streams[i].Header, streams[i].DialNetwork = next.URL, next.Header, next.DialNetwork
+			src.URL, src.Header, src.DialNetwork = next.URL, next.Header, next.DialNetwork
 			v, err = e.Downloader.Check(ctx, src)
 		}
 		if errors.Is(err, transfer.ErrRefused) {
@@ -877,7 +894,7 @@ func (e *Engine) download(ctx context.Context, job Job, work string, resume *Che
 			if e.MaxChunk > 0 {
 				chunk = min(chunk, e.MaxChunk)
 			}
-			src := transfer.Source{URL: s.URL, Header: s.Header, Size: full, Identity: s.Identity, Chunk: chunk, Validators: validators[i],
+			src := transfer.Source{URL: s.URL, Header: s.Header, Size: full, Identity: s.Identity, Chunk: chunk, DialNetwork: s.DialNetwork, Validators: validators[i],
 				Saved: func(stored, total int64, v transfer.Validators) {
 					cp.set(func(c *Checkpoint) {
 						c.Tracks[i].Stored, c.Tracks[i].ETag, c.Tracks[i].LastModified = stored, v.ETag, v.LastModified
@@ -1045,10 +1062,18 @@ func (e *Engine) reader(m *platform.Media) func(context.Context) (*platform.Medi
 func sourceOf(m *platform.Media, s platform.Stream) (transfer.Source, bool) {
 	for _, f := range m.Streams {
 		if f.ID == s.ID && f.AudioTrack == s.AudioTrack {
-			return transfer.Source{URL: f.URL, Header: f.Header, Size: f.Size, Identity: f.Identity}, true
+			return transfer.Source{URL: f.URL, Header: f.Header, Size: f.Size, Identity: f.Identity, DialNetwork: f.DialNetwork}, true
 		}
 	}
 	return transfer.Source{}, false
+}
+
+func isRefusalErr(err error) bool {
+	switch apperr.CodeOf(err) {
+	case apperr.SourceRefused, apperr.Restricted, apperr.RateLimited:
+		return true
+	}
+	return false
 }
 
 // muxError maps a mux failure to its code.

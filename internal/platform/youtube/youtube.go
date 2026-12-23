@@ -83,20 +83,47 @@ const (
 	pingWait  = 5 * time.Second
 )
 
+// NewTransport returns an HTTP transport tuned for YouTube's player API,
+// optionally pinned to a network family such as "tcp4" or "tcp6".
+func NewTransport(dialNetwork string) *http.Transport {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.IdleConnTimeout = idleFor
+	tr.HTTP2 = &http.HTTP2Config{SendPingTimeout: pingAfter, PingTimeout: pingWait}
+	if dialNetwork == "tcp4" || dialNetwork == "tcp6" {
+		d := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+		tr.DialContext = func(ctx context.Context, _, addr string) (net.Conn, error) {
+			return d.DialContext(ctx, dialNetwork, addr)
+		}
+	}
+	return tr
+}
+
 // New returns a client with sensible timeouts. Its connections are its own.
 // One can die without a word, when a phone sleeps or a router forgets it,
 // and HTTP/2 would send every request, retries too, down that same one
 // until each times out: a ping finds it dead, and the retry opens another.
 func New() *Client {
-	tr := http.DefaultTransport.(*http.Transport).Clone()
-	tr.IdleConnTimeout = idleFor
-	tr.HTTP2 = &http.HTTP2Config{SendPingTimeout: pingAfter, PingTimeout: pingWait}
 	return &Client{
-		HTTP:    &http.Client{Timeout: 20 * time.Second, Transport: tr},
+		HTTP:    &http.Client{Timeout: 20 * time.Second, Transport: NewTransport("")},
 		BaseURL: DefaultBaseURL,
 		Now:     time.Now,
 		Backoff: []time.Duration{2 * time.Second, 8 * time.Second},
 	}
+}
+
+// ResetVisitor clears the cached visitor session so the next request asks
+// YouTube for a fresh visitor ID.
+func (c *Client) ResetVisitor() {
+	c.mu.Lock()
+	c.visitor = ""
+	c.visitorAt = time.Time{}
+	c.mu.Unlock()
+}
+
+// VisitorData returns the current cached visitor ID or asks YouTube for a
+// fresh one.
+func (c *Client) VisitorData(ctx context.Context) (string, error) {
+	return c.visitorID(ctx)
 }
 
 func (c *Client) now() time.Time {
@@ -149,6 +176,9 @@ func (c *Client) Fetch(ctx context.Context, videoID string) (*platform.Media, er
 	// stops here: the request is not repeated, and no other route is tried
 	// around it (PRD 6.1).
 	if err := playability(ans); err != nil {
+		if ans.PlayabilityStatus.Status == "LOGIN_REQUIRED" {
+			c.ResetVisitor()
+		}
 		return nil, err
 	}
 	if ans.VideoDetails.VideoID != videoID {

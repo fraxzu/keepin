@@ -47,15 +47,18 @@ this file beside `Keepin.exe`. `keepin-release.exe`, the owner's release
 tool, uses only the Go standard library and is not distributed.
 
 The Android preview's APK does carry these, unmodified, fetched at build time
-by `cmd/keepin-mobile/fetch`. License texts for Python, yt-dlp and certifi
-are inside its `assets/keepinpy.zip`, and LAME's is `assets/LAME-COPYING.txt`:
+by `cmd/keepin-mobile/fetch`. License texts for Python, yt-dlp, yt-dlp-ejs
+and certifi are inside its `assets/keepinpy.zip`, LAME's is
+`assets/LAME-COPYING.txt`, and QuickJS-NG's is `assets/QUICKJS-LICENSE.txt`:
 
 | Component | Build | Publisher | License |
 | --- | --- | --- | --- |
 | [CPython](https://www.python.org/) | 3.14.11, aarch64-linux-android | Python Software Foundation | PSF-2.0 (its modules include libraries under their own licenses, among them zlib, bzip2, liblzma, zstd, libffi, expat and libmpdec) |
 | [OpenSSL](https://www.openssl.org/) | 3.5.10, from the CPython build | OpenSSL | Apache-2.0 |
 | [yt-dlp](https://github.com/yt-dlp/yt-dlp) | 2026.12.12, Python wheel | yt-dlp/yt-dlp | Unlicense |
+| [yt-dlp-ejs](https://github.com/yt-dlp/ejs) | 0.9.0, Python wheel | yt-dlp/ejs | Unlicense |
 | [certifi](https://github.com/certifi/python-certifi) | 2026.11.20 | certifi | MPL-2.0 |
+| [QuickJS-NG](https://github.com/quickjs-ng/quickjs) | v0.18.0, compiled from [its source](https://github.com/quickjs-ng/quickjs/archive/refs/tags/v0.18.0.tar.gz) | QuickJS-NG | MIT |
 | [LAME](https://lame.sourceforge.io/) | 4.1, compiled from [its source](https://downloads.sourceforge.net/project/lame/lame/4.1/lame-4.1.tar.gz) | The LAME Project | LGPL-2.0-or-later |
 
 The public key of yt-dlp's release signatures, `internal/components/keys/yt-dlp.asc`,

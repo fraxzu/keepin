@@ -124,6 +124,29 @@ func Install(ctx context.Context, path string) (bool, error) {
 	return allowed, err
 }
 
+// BGSnapshot executes a BotGuard challenge in Android's cookie-less WebView
+// and returns the botguardResponse string.
+func BGSnapshot(ctx context.Context, interpreterJS, program, globalName string) (string, error) {
+	var resp string
+	err := mygo.Native(id).Call(ctx, "bgSnapshot", map[string]string{
+		"interpreterJs": interpreterJS,
+		"program":       program,
+		"globalName":    globalName,
+	}, &resp)
+	return resp, err
+}
+
+// BGMint mints a BotGuard PO token bound to contentBinding using the WebView
+// minter initialized by the preceding BGSnapshot call.
+func BGMint(ctx context.Context, integrityTokenB64, contentBinding string) (string, error) {
+	var tok string
+	err := mygo.Native(id).Call(ctx, "bgMint", map[string]string{
+		"integrityToken": integrityTokenB64,
+		"contentBinding": contentBinding,
+	}, &tok)
+	return tok, err
+}
+
 // Texts are the words Android shows by itself, in the app's language.
 type Texts struct {
 	Hint  string `json:"hint"`

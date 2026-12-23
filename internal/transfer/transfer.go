@@ -10,11 +10,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -41,6 +43,9 @@ type Source struct {
 	// Chunk overrides the downloader's range size for this source; 0 keeps
 	// the default.
 	Chunk int64
+	// DialNetwork, when set ("tcp4" or "tcp6"), pins requests for this
+	// source to that IP family.
+	DialNetwork string
 	// Validators are the server's validators of the representation. Set,
 	// every response must carry the same ones; empty, the first response's
 	// are taken (RFC 9110 sections 8.8 and 14).
@@ -112,6 +117,50 @@ type Downloader struct {
 	// signal, a router losing its line) otherwise leaves a read waiting,
 	// and the download never learns it is offline.
 	Stall time.Duration
+
+	mu      sync.Mutex
+	clients map[string]*http.Client
+}
+
+// clientFor returns an HTTP client for network ("", "tcp4", or "tcp6").
+func (d *Downloader) clientFor(network string) *http.Client {
+	if network != "tcp4" && network != "tcp6" {
+		return d.HTTP
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if c, ok := d.clients[network]; ok {
+		return c
+	}
+	tr, ok := d.HTTP.Transport.(*http.Transport)
+	if !ok {
+		return d.HTTP
+	}
+	tr2 := tr.Clone()
+	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
+	tr2.DialContext = func(ctx context.Context, _, addr string) (net.Conn, error) {
+		return dialer.DialContext(ctx, network, addr)
+	}
+	c := *d.HTTP
+	c.Transport = tr2
+	if d.clients == nil {
+		d.clients = map[string]*http.Client{}
+	}
+	d.clients[network] = &c
+	return &c
+}
+
+// CloseIdleConnections closes idle connections on the default and per-family
+// HTTP clients.
+func (d *Downloader) CloseIdleConnections() {
+	if d.HTTP != nil {
+		d.HTTP.CloseIdleConnections()
+	}
+	d.mu.Lock()
+	for _, c := range d.clients {
+		c.CloseIdleConnections()
+	}
+	d.mu.Unlock()
 }
 
 // New returns a downloader with the PRD's defaults.
@@ -215,7 +264,7 @@ func (d *Downloader) Fetch(ctx context.Context, src Source, dst *os.File, start 
 					next.Size = src.Size
 				}
 				// The renewed URL must serve the same representation.
-				next.Chunk, next.Validators, next.Saved = src.Chunk, src.Validators, src.Saved
+				next.Chunk, next.DialNetwork, next.Validators, next.Saved = src.Chunk, src.DialNetwork, src.Validators, src.Saved
 				src = next
 				attempt = -1
 				continue
@@ -284,7 +333,7 @@ func (d *Downloader) chunk(ctx context.Context, src *Source, dst *os.File, off, 
 	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", off, end))
 	// Byte ranges of a compressed representation would not line up.
 	req.Header.Set("Accept-Encoding", "identity")
-	res, err := d.HTTP.Do(req)
+	res, err := d.clientFor(src.DialNetwork).Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return 0, ctx.Err()
@@ -528,7 +577,7 @@ func (d *Downloader) Check(ctx context.Context, src Source) (Validators, error) 
 	}
 	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", pos, pos))
 	req.Header.Set("Accept-Encoding", "identity")
-	res, err := d.HTTP.Do(req)
+	res, err := d.clientFor(src.DialNetwork).Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return Validators{}, ctx.Err()

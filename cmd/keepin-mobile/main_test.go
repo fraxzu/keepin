@@ -28,19 +28,21 @@ import (
 
 // fakePhone records what the app asks of the phone.
 type fakePhone struct {
-	mu       sync.Mutex
-	shows    []phone.Work
-	idles    int
-	finished []string
-	gallery  func(name, mime string) (string, error)
-	copies   int
-	opened   []string
-	themes   []string
-	texts    phone.Texts
-	folder   phone.Folder
-	copied   []string // "folder name"
-	draw     func(from, to string) (phone.Picture, error)
-	install  func(path string) (bool, error)
+	mu         sync.Mutex
+	shows      []phone.Work
+	idles      int
+	finished   []string
+	gallery    func(name, mime string) (string, error)
+	copies     int
+	opened     []string
+	themes     []string
+	texts      phone.Texts
+	folder     phone.Folder
+	copied     []string // "folder name"
+	draw       func(from, to string) (phone.Picture, error)
+	install    func(path string) (bool, error)
+	bgSnapshot func(interpreterJS, program, globalName string) (string, error)
+	bgMint     func(integrityTokenB64, contentBinding string) (string, error)
 }
 
 func (p *fakePhone) Dress(theme string, t phone.Texts) {
@@ -91,6 +93,18 @@ func (p *fakePhone) Install(_ context.Context, path string) (bool, error) {
 func (p *fakePhone) OpenExternal(url string) error {
 	p.opened = append(p.opened, url)
 	return nil
+}
+func (p *fakePhone) BGSnapshot(_ context.Context, interpreterJS, program, globalName string) (string, error) {
+	if p.bgSnapshot == nil {
+		return "", errors.New("no botguard")
+	}
+	return p.bgSnapshot(interpreterJS, program, globalName)
+}
+func (p *fakePhone) BGMint(_ context.Context, integrityTokenB64, contentBinding string) (string, error) {
+	if p.bgMint == nil {
+		return "", errors.New("no botguard")
+	}
+	return p.bgMint(integrityTokenB64, contentBinding)
 }
 
 // fakeEngine answers lookups at once and runs jobs as run says.
@@ -725,7 +739,7 @@ func TestCheckShowsOnlyCurrentDiagnostics(t *testing.T) {
 		t.Fatal(tt.Texts())
 	}
 	a.check()
-	until(t, tt, "reused session", func() bool { return tt.HasText("Sesi pengunjung dipakai lagi") })
+	until(t, tt, "fresh session after refusal", func() bool { return tt.HasText("Sesi pengunjung baru") })
 	a.input.Set("")
 	tt.Frame()
 	if tt.HasText("Detail koneksi") {
