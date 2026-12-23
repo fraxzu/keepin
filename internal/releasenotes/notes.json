@@ -1,5 +1,27 @@
 [
   {
+    "version": "0.5.0-beta.2",
+    "date": "2026-12-23",
+    "notes": {
+      "en": [
+        "Keepin can now check for updates in Settings, on the Stable or Beta channel. Only signed releases are accepted.",
+        "What's New after an update, and the update history in Settings.",
+        "The window icon no longer has white corners.",
+        "A download whose network disappears stops waiting after 30 seconds without data and goes on when the connection is back.",
+        "The speed and time left disappear when no data arrives, instead of staying as they were.",
+        "Instagram share links are accepted."
+      ],
+      "id": [
+        "Keepin kini bisa memeriksa pembaruan di Pengaturan, di kanal Stabil atau Beta. Hanya rilis bertanda tangan yang diterima.",
+        "Yang Baru setelah pembaruan, dan riwayat pembaruan di Pengaturan.",
+        "Ikon jendela tidak lagi memiliki sudut putih.",
+        "Unduhan yang jaringannya hilang berhenti menunggu setelah 30 detik tanpa data, lalu dilanjutkan saat koneksi kembali.",
+        "Kecepatan dan sisa waktu hilang saat tidak ada data masuk, tidak lagi diam di angka terakhir.",
+        "Tautan bagikan Instagram diterima."
+      ]
+    }
+  },
+  {
     "version": "0.5.0-beta.1",
     "date": "2026-12-21",
     "notes": {

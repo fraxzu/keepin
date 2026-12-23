@@ -11,6 +11,10 @@ keeps every version there listed here.
 
 ## [Unreleased]
 
+## [0.5.0-beta.2] - 2026-12-23
+
+Second public beta for Windows, and the first for Android 8 and later (ARM64).
+
 ### Added
 
 - Stable and Beta update channels. Keepin reads a signed manifest for each
@@ -20,18 +24,18 @@ keeps every version there listed here.
 - What's New, shown once after Keepin is updated.
 - Update history in Settings: the versions this computer has run, and the
   notes of every release.
-- Android preview (`cmd/keepin-mobile`), built from source only: YouTube and
+- Keepin for Android (`cmd/keepin-mobile`): YouTube and
   Shorts, TikTok, Instagram, X and public Facebook video or audio in the
   formats Keepin saves by itself, with the video's picture, a queue with
   pause, resume and recovery, downloads that go on in the background, links
   from the Share sheet, and saving to the gallery.
-- Android preview 0.3.0: a navigation with Download, Queue, History and
+- On Android, a navigation with Download, Queue, History and
   Settings; a history with pictures, search and a platform filter that stays
   on the phone, apart from the files themselves; settings for theme, language
   (Indonesian and English), first quality and format, downloads at once, a
   copy to the gallery or to a folder of your choice; and a button that clears
   the link.
-- Android preview 0.4.0: MP3, converted on the phone after the download; and
+- On Android, MP3, converted on the phone after the download; and
   a check for updates in Settings, with the Stable and Beta channels, that
   downloads a signed release and hands it to Android's installer. As on
   Windows, a build without update keys checks nothing.
@@ -62,7 +66,7 @@ keeps every version there listed here.
 - Instagram's share links (`instagram.com/share/…`) are accepted.
 - A video's picture is taken from another of the platform's addresses when
   the first one fails. On Android, TikTok's WebP pictures are read at all.
-- Android preview 0.3.1: no thin line in the link field on screens where its
+- On Android, no thin line in the link field on screens where its
   edge falls between two pixels, and the history shows the same length as the
   preview.
 - The Windows icon's rounded corners are transparent instead of white.
@@ -96,5 +100,6 @@ First public beta for Windows 10 and 11 (x64).
 - This build does not check for updates.
 - See the release's `KNOWN-ISSUES.md` for the full list.
 
-[Unreleased]: https://github.com/fraxzu/keepin/compare/v0.5.0-beta.1...HEAD
+[Unreleased]: https://github.com/fraxzu/keepin/compare/v0.5.0-beta.2...HEAD
+[0.5.0-beta.2]: https://github.com/fraxzu/keepin/compare/v0.5.0-beta.1...v0.5.0-beta.2
 [0.5.0-beta.1]: https://github.com/fraxzu/keepin/releases/tag/v0.5.0-beta.1
