@@ -5,6 +5,7 @@ import android.os.Handler
 import android.os.Looper
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -21,7 +22,7 @@ import org.json.JSONObject
  */
 internal object KeepinBotGuard {
     private const val BG_USER_AGENT =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.3"
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     private const val CALL_TIMEOUT_MS = 15_000L
 
     private val main = Handler(Looper.getMainLooper())
@@ -31,7 +32,9 @@ internal object KeepinBotGuard {
     private var webView: WebView? = null
     private var loaded = false
     private var loading = false
-    private val waitReady = mutableListOf<(String?) -> Unit>()
+    private var loads = 0L
+    private var loadTimeout: Runnable? = null
+    private var waitReady: ((String?) -> Unit)? = null
 
     private class PendingCall(val reply: PluginReply, val timeout: Runnable)
 
@@ -95,14 +98,21 @@ internal object KeepinBotGuard {
             onReady(null)
             return
         }
-        waitReady.add(onReady)
+        // The caller of an earlier snapshot has given up: Go asks one at a time.
+        waitReady?.invoke("replaced by a newer snapshot")
+        waitReady = onReady
         if (loading) return
         loading = true
         loaded = false
+        val load = ++loads
+        val timeout = Runnable { drop("BotGuard page did not load") }
+        loadTimeout = timeout
+        main.postDelayed(timeout, CALL_TIMEOUT_MS)
         try {
             val cm = CookieManager.getInstance()
             cm.setAcceptCookie(false)
             val wv = webView ?: WebView(context).also { created ->
+                webView = created
                 cm.setAcceptThirdPartyCookies(created, false)
                 created.settings.apply {
                     javaScriptEnabled = true
@@ -114,29 +124,54 @@ internal object KeepinBotGuard {
                 }
                 created.addJavascriptInterface(Bridge(), "KeepinBG")
                 created.webViewClient = object : WebViewClient() {
-                    override fun onPageFinished(view: WebView?, url: String?) {
-                        main.post {
-                            loaded = true
-                            loading = false
-                            val cbs = waitReady.toList()
-                            waitReady.clear()
-                            cbs.forEach { it(null) }
-                        }
+                    // Without this, Android ends Keepin, downloads and all,
+                    // when it ends the WebView's own process.
+                    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                        if (view === webView) drop("BotGuard WebView ended")
+                        return true
                     }
                 }
-                webView = created
             }
-            wv.loadDataWithBaseURL("https://www.youtube.com", PO_TOKEN_HTML, "text/html", "utf-8", null)
+            val html = PO_TOKEN_HTML.replace("__LOAD__", load.toString())
+            wv.loadDataWithBaseURL("https://www.youtube.com", html, "text/html", "utf-8", null)
         } catch (t: Throwable) {
-            loading = false
-            loaded = false
-            val cbs = waitReady.toList()
-            waitReady.clear()
-            cbs.forEach { it(t.toString()) }
+            drop(t.toString())
         }
     }
 
+    /** The page of that load has run its script; an earlier page's word is late. */
+    private fun ready(load: Long) {
+        if (load != loads || !loading) return
+        loadTimeout?.let(main::removeCallbacks)
+        loadTimeout = null
+        loading = false
+        loaded = true
+        val waiting = waitReady
+        waitReady = null
+        waiting?.invoke(null)
+    }
+
+    /** Ends the WebView and all that waits for it. The next snapshot makes another. */
+    private fun drop(why: String) {
+        loadTimeout?.let(main::removeCallbacks)
+        loadTimeout = null
+        loading = false
+        loaded = false
+        val old = webView
+        webView = null
+        val waiting = waitReady
+        waitReady = null
+        waiting?.invoke(why)
+        pending.keys.toList().forEach { finish(it, false, why) }
+        old?.destroy()
+    }
+
     private class Bridge {
+        @JavascriptInterface
+        fun onReady(load: Long) {
+            main.post { ready(load) }
+        }
+
         @JavascriptInterface
         fun onResult(id: Long, value: String) {
             finish(id, true, value)
@@ -172,7 +207,8 @@ internal object KeepinBotGuard {
   var minterCache = { it: '', fn: null };
   window.__keepinSnapshot = function (id, interpreterJs, program, globalName) {
     try {
-      wpo = [];
+      var out = [];
+      wpo = out;
       minterCache = { it: '', fn: null };
       new Function(interpreterJs)();
       var vm = window[globalName];
@@ -187,7 +223,7 @@ internal object KeepinBotGuard {
         try {
           snapFn(function (res) {
             KeepinBG.onResult(id, String(res || ''));
-          }, [undefined, undefined, wpo, undefined]);
+          }, [undefined, undefined, out, undefined]);
         } catch (e) {
           KeepinBG.onError(id, String(e && e.stack ? e.stack : e));
         }
@@ -213,6 +249,7 @@ internal object KeepinBotGuard {
       KeepinBG.onError(id, String(e && e.stack ? e.stack : e));
     }
   };
+  KeepinBG.onReady(__LOAD__);
 })();
 </script>
 </body>

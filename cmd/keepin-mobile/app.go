@@ -35,7 +35,15 @@ import (
 // after a restart sees the same choices.
 type nativeEngine struct {
 	*engine.Engine
-	tool *ytdlpTool // nil in a build without yt-dlp
+	tool  *ytdlpTool // nil in a build without yt-dlp
+	guard *botGuard  // nil without yt-dlp or a phone
+}
+
+// NetworkChanged also drops the session BotGuard's tokens belong to. It does
+// not wait for a token being made.
+func (e nativeEngine) NetworkChanged() {
+	e.Engine.NetworkChanged()
+	e.guard.reset()
 }
 
 // YtDlpVersion is the version of the yt-dlp in the app, "" without one. The

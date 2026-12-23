@@ -6,6 +6,8 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,6 +23,7 @@ import (
 	"keepin.my.id/desktop/internal/history"
 	"keepin.my.id/desktop/internal/jobs"
 	"keepin.my.id/desktop/internal/link"
+	"keepin.my.id/desktop/internal/platform/youtube"
 	"keepin.my.id/desktop/internal/settings"
 )
 
@@ -481,6 +484,34 @@ func TestReportInEnglish(t *testing.T) {
 	if got := reportText(report); got != "Visitor session used again\nSession · HTTP/2.0 200\nPlayer · no answer\nConnection used again" {
 		t.Errorf("%q", got)
 	}
+}
+
+// Every way a step of the fallback route can end is worded in English.
+func TestReportStepsInEnglish(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
+	yt := youtube.New()
+	yt.BaseURL = server.URL
+	ctx, seen := youtube.WithDiagnostics(context.Background())
+	_, _ = yt.Fetch(ctx, "aaaaaaaaaaa") // steps are shown after a request
+	english.Store(true)
+	defer english.Store(false)
+	check := func(ctx context.Context, d *youtube.Diagnostics, step youtube.Step, err error, want string) {
+		t.Helper()
+		youtube.NoteStep(ctx, step, err)
+		if got := reportText(d.String()); !strings.HasSuffix(got, "\n"+want) {
+			t.Errorf("%q, want %q last", got, want)
+		}
+	}
+	check(ctx, seen, youtube.StepBotGuard, nil, "BotGuard · worked")
+	check(ctx, seen, youtube.StepBotGuard, errors.New("x"), "BotGuard · failed")
+	check(ctx, seen, youtube.StepYtDlp, &apperr.Error{Code: apperr.SourceRefused, Refusal: apperr.VerifyHuman}, "yt-dlp · asked to verify")
+	check(ctx, seen, youtube.StepYtDlpV4, apperr.New(apperr.SourceRefused, "x"), "yt-dlp IPv4 · refused")
+	check(ctx, seen, youtube.StepYtDlpV6, apperr.New(apperr.RateLimited, "x"), "yt-dlp IPv6 · asked to wait")
+	check(ctx, seen, youtube.StepYtDlp, apperr.New(apperr.Offline, "x"), "yt-dlp · not connected")
+	gone, cancel := context.WithCancel(ctx)
+	cancel()
+	check(gone, seen, youtube.StepYtDlp, gone.Err(), "yt-dlp · cancelled")
 }
 
 // The formats fill every row: none ends in a gap, nor in one tile alone

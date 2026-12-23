@@ -4,7 +4,6 @@ package main
 import (
 	"context"
 	"log"
-	"net/http"
 	"os"
 	"path/filepath"
 	"time"
@@ -91,16 +90,16 @@ func newEngine() nativeEngine { return newEngineFor(nil) }
 func newEngineFor(ph device) nativeEngine {
 	e := engine.New(hostfs.Local{})
 	e.MaxChunk = maxChunk
-	// These two are read here, and share a transport cloned separately from
-	// YouTube's so YouTube IP-family overrides stay isolated to YouTube.
+	// These two are read here, and share the connections that a change of
+	// network closes.
 	tk, fb := tikwm.New(), facebook.New()
-	readerTransport := e.YouTube.HTTP.Transport.(*http.Transport).Clone()
-	tk.HTTP.Transport, fb.HTTP.Transport = readerTransport, readerTransport
+	tk.HTTP.Transport, fb.HTTP.Transport = e.YouTube.HTTP.Transport, e.YouTube.HTTP.Transport
 	e.Readers = map[link.Platform]engine.Reader{link.TikTok: tk, link.Facebook: fb}
 	if mp3.Available() {
 		e.MP3 = mp3.Convert
 	}
 	t := newYtDlp()
+	var guard *botGuard
 	if t != nil {
 		c := &ytdlp.Client{
 			Runner:          t,
@@ -111,12 +110,13 @@ func newEngineFor(ph device) nativeEngine {
 			RetryIPFamilies: true,
 		}
 		if ph != nil {
-			c.POTProvider = newBotGuard(e.YouTube, ph).pot
+			guard = newBotGuard(e.YouTube.HTTP, ph)
+			c.POTProvider = guard.pot
 		}
 		e.YtDlp = c
 		e.Readers[link.Instagram], e.Readers[link.X] = c, c
 	}
-	return nativeEngine{e, t}
+	return nativeEngine{e, t, guard}
 }
 
 // device is what the app asks of the phone; tests replace it.
