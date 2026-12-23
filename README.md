@@ -248,7 +248,9 @@ once. The screenshots use sample release data.
 - So far Keepin has been tested on Windows 11; Windows 10 is not yet
   tested. Android was tested on one phone with Android 15.
 - YouTube sometimes asks to verify that you are not a bot, on Windows and
-  Android alike. Keepin then stops. Try again later.
+  Android alike. Keepin then tries the video through yt-dlp, without an
+  account or cookies. If that is refused too, it stops; try again later. It
+  cannot get past a block of your whole network address.
 - If Keepin is ended abruptly (a crash, a power loss, or ending it in Task
   Manager) while it downloads a component, that download starts over.
   Closing Keepin normally keeps it.

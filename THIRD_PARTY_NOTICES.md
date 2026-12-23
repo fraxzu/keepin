@@ -57,7 +57,7 @@ this file and Keepin's own licenses are in `assets` too:
 | [CPython](https://www.python.org/) | 3.14.11, aarch64-linux-android | Python Software Foundation | PSF-2.0 (its modules include libraries under their own licenses, among them zlib, bzip2, liblzma, zstd, libffi, expat and libmpdec) |
 | [OpenSSL](https://www.openssl.org/) | 3.5.10, from the CPython build | OpenSSL | Apache-2.0 |
 | [yt-dlp](https://github.com/yt-dlp/yt-dlp) | 2026.12.12, Python wheel | yt-dlp/yt-dlp | Unlicense |
-| [yt-dlp-ejs](https://github.com/yt-dlp/ejs) | 0.9.0, Python wheel | yt-dlp/ejs | Unlicense |
+| [yt-dlp-ejs](https://github.com/yt-dlp/ejs) | 0.9.0, Python wheel | yt-dlp/ejs | Unlicense AND MIT AND ISC (its solver bundles astring, MIT, and meriyah, ISC; their texts are at the head of `yt_dlp_ejs/yt/solver/lib.min.js`) |
 | [certifi](https://github.com/certifi/python-certifi) | 2026.11.20 | certifi | MPL-2.0 |
 | [QuickJS-NG](https://github.com/quickjs-ng/quickjs) | v0.18.0, compiled from [its source](https://github.com/quickjs-ng/quickjs/archive/refs/tags/v0.18.0.tar.gz) | QuickJS-NG | MIT |
 | [LAME](https://lame.sourceforge.io/) | 4.1, compiled from [its source](https://downloads.sourceforge.net/project/lame/lame/4.1/lame-4.1.tar.gz) | The LAME Project | LGPL-2.0-or-later |
