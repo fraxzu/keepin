@@ -1,45 +1,49 @@
-// Package i18n holds Keepin's interface strings in Indonesian and English
-// and the formats of sizes, speeds and durations in each. It is part of
-// the shared core: the Windows UI and a later Android UI read the same
-// catalog.
+// Package i18n holds Keepin's interface strings and the formats of sizes,
+// speeds, dates and durations in each language. Indonesian and English
+// stand side by side in the catalog; each further language is one file
+// (lang_<code>.go) and shows the English text where it lacks its own. It
+// is part of the shared core: the Windows UI shows this catalog, and the
+// Android UI its formats and errors.
 package i18n
 
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
 	"keepin.my.id/desktop/internal/apperr"
 )
 
-// Lang is an interface language.
-type Lang string
-
-const (
-	ID Lang = "id"
-	EN Lang = "en"
-)
-
-// Parse returns the language of a setting, Indonesian by default.
-func Parse(s string) Lang {
-	if strings.EqualFold(s, "en") {
-		return EN
-	}
-	return ID
-}
-
-// T returns the string of key in lang. A missing key returns the key
-// itself, which tests catch (TestCatalogComplete).
+// T returns the string of key in lang, the English one where a language
+// lacks it. A missing key returns the key itself, which tests catch
+// (TestCatalogComplete).
 func T(lang Lang, key string) string {
 	e, ok := catalog[key]
 	if !ok {
 		return key
 	}
-	if lang == EN {
+	l := of(lang)
+	if l.Lang == ID {
+		return e[0]
+	}
+	if s := l.texts[key]; s != "" {
+		return s
+	}
+	return e[1]
+}
+
+// Translated returns lang's own text of key, "" where T falls back to
+// English.
+func Translated(lang Lang, key string) string {
+	switch e := catalog[key]; lang {
+	case ID:
+		return e[0]
+	case EN:
 		return e[1]
 	}
-	return e[0]
+	return of(lang).texts[key]
 }
 
 // F formats the string of key with args.
@@ -49,14 +53,17 @@ func F(lang Lang, key string, args ...any) string {
 
 // Error returns the user's sentence for an error code (PRD 11).
 func Error(lang Lang, code apperr.Code) string {
-	return apperr.Message(code, string(lang))
+	if !apperr.Known(code) {
+		code = apperr.Internal
+	}
+	return T(lang, "error."+string(code))
 }
 
-// number formats v with one decimal in the language's style: 3,2 in
+// number formats v with decimals in the language's style: 3,2 in
 // Indonesian, 3.2 in English.
 func number(lang Lang, v float64, decimals int) string {
-	s := fmt.Sprintf("%.*f", decimals, v)
-	if lang == ID {
+	s := strconv.FormatFloat(v, 'f', decimals, 64)
+	if of(lang).comma {
 		s = strings.Replace(s, ".", ",", 1)
 	}
 	return s
@@ -67,27 +74,39 @@ func number(lang Lang, v float64, decimals int) string {
 func Size(lang Lang, n int64) string {
 	switch {
 	case n >= 10_000_000_000:
-		return number(lang, float64(n)/1e9, 1) + " GB"
+		return Gigabytes(lang, n)
 	case n >= 100_000_000:
-		return fmt.Sprintf("%d MB", int64(math.Round(float64(n)/1e6)))
+		return F(lang, "size.mb", number(lang, math.Round(float64(n)/1e6), 0))
 	case n >= 1_000_000:
-		return number(lang, float64(n)/1e6, 1) + " MB"
+		return F(lang, "size.mb", number(lang, float64(n)/1e6, 1))
 	case n >= 1000:
-		return fmt.Sprintf("%d KB", int64(math.Round(float64(n)/1e3)))
+		return F(lang, "size.kb", number(lang, math.Round(float64(n)/1e3), 0))
 	}
-	return fmt.Sprintf("%d B", n)
+	return F(lang, "size.b", number(lang, float64(n), 0))
+}
+
+// Gigabytes formats a byte count in decimal gigabytes: "23,7 GB".
+func Gigabytes(lang Lang, n int64) string {
+	return F(lang, "size.gb", number(lang, float64(n)/1e9, 1))
 }
 
 // Speed formats bytes per second: "3,2 MB/dtk", "3.2 MB/s".
 func Speed(lang Lang, bps float64) string {
-	unit := "/dtk"
-	if lang == EN {
-		unit = "/s"
-	}
 	if bps >= 1e6 {
-		return number(lang, bps/1e6, 1) + " MB" + unit
+		return F(lang, "speed.mb", number(lang, bps/1e6, 1))
 	}
-	return fmt.Sprintf("%d KB%s", int64(math.Round(bps/1e3)), unit)
+	return F(lang, "speed.kb", number(lang, math.Round(bps/1e3), 0))
+}
+
+// Day writes the date of t: "5 Maret 2026".
+func Day(lang Lang, t time.Time) string {
+	return F(lang, "date.day", t.Day(), T(lang, "month."+strconv.Itoa(int(t.Month()))), t.Year())
+}
+
+// TimeOfDay writes the hour and minute of t: "15.04" in Indonesian,
+// "15:04" in English.
+func TimeOfDay(lang Lang, t time.Time) string {
+	return F(lang, "time.clock", t.Hour(), t.Minute())
 }
 
 // Clock formats a duration as mm:ss, or h:mm:ss from an hour.

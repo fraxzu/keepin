@@ -82,16 +82,16 @@ func optionName(l i18n.Lang, o planner.Option) string {
 // dimensions and codec, as "MP4 · 1080p, 1080 × 1920, H.264".
 func optionSpoken(l i18n.Lang, o planner.Option) string {
 	if o.Kind == planner.Video {
-		spoken := fmt.Sprintf("%s, %d × %d, %s", optionName(l, o), o.Width, o.Height, planner.CodecName(o.VideoCodec))
+		spoken := []string{optionName(l, o), fmt.Sprintf("%d × %d", o.Width, o.Height), planner.CodecName(o.VideoCodec)}
 		if planner.IsAV1(o.VideoCodec) {
-			spoken += ", " + i18n.T(l, "format.av1.note")
+			spoken = append(spoken, i18n.T(l, "format.av1.note"))
 		}
-		return spoken
+		return strings.Join(spoken, i18n.T(l, "list.comma"))
 	}
 	if o.Container == planner.MP3 {
-		return fmt.Sprintf("%s, %s", optionName(l, o), i18n.T(l, "format.mp3.note"))
+		return optionName(l, o) + i18n.T(l, "list.comma") + i18n.T(l, "format.mp3.note")
 	}
-	return fmt.Sprintf("%s, %s", optionName(l, o), planner.CodecName(o.AudioCodec))
+	return optionName(l, o) + i18n.T(l, "list.comma") + planner.CodecName(o.AudioCodec)
 }
 
 // downloadScreen is the link field fixed at the top and the results below
@@ -273,10 +273,7 @@ func idleState(m *Model) {
 func displayDirIn(m *Model) string {
 	d := m.dir()
 	if d == m.d.DefaultDir {
-		if m.lang.Get() == i18n.EN {
-			return "Downloads › Keepin"
-		}
-		return "Unduhan › Keepin"
+		return i18n.T(m.lang.Get(), "dest.default")
 	}
 	return d
 }
@@ -648,7 +645,7 @@ func bulkState(m *Model) {
 							if m.hasInput {
 								m.inputEl.Focus()
 							}
-						}).Style(smallPill).Label(i18n.T(l, "bulk.fix") + " " + i18n.F(l, "bulk.line", p.No))
+						}).Style(smallPill).Label(i18n.F(l, "bulk.fix.of", p.No))
 						button("ghost", nil, i18n.T(l, "bulk.ignore"), func() {
 							ignored.Update(func(mp map[int]bool) map[int]bool {
 								out := map[int]bool{p.No: true}
@@ -657,7 +654,7 @@ func bulkState(m *Model) {
 								}
 								return out
 							})
-						}).Style(smallPill).Label(i18n.T(l, "bulk.ignore") + " " + i18n.F(l, "bulk.line", p.No))
+						}).Style(smallPill).Label(i18n.F(l, "bulk.ignore.of", p.No))
 					})
 				}
 			})

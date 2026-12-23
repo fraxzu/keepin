@@ -18,6 +18,7 @@ import (
 
 	"keepin.my.id/desktop/internal/apperr"
 	"keepin.my.id/desktop/internal/fsutil"
+	"keepin.my.id/desktop/internal/i18n"
 	"keepin.my.id/desktop/internal/planner"
 )
 
@@ -34,7 +35,7 @@ const (
 // Settings are the user's preferences.
 type Settings struct {
 	SchemaVersion int `json:"schemaVersion"`
-	// Language is "id" or "en".
+	// Language is the code of one of i18n.Languages.
 	Language string `json:"language"`
 	// Theme is system, light or dark.
 	Theme string `json:"theme"`
@@ -119,9 +120,7 @@ func Defaults() Settings {
 // Normalize replaces values out of range with the defaults.
 func (s Settings) Normalize() Settings {
 	d := Defaults()
-	if s.Language != "id" && s.Language != "en" {
-		s.Language = d.Language
-	}
+	s.Language = string(i18n.Parse(s.Language)) // Indonesian when unknown
 	switch s.Theme {
 	case ThemeSystem, ThemeLight, ThemeDark:
 	default:

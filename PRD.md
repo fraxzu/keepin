@@ -245,7 +245,7 @@ Pertahankan urutan baris saat progres berubah. Setiap baris memuat judul atau na
 | Kelompok | Kontrol | Bawaan yang diusulkan |
 | --- | --- | --- |
 | Unduhan | Folder, kualitas antrean, jumlah pekerjaan aktif | Folder Unduhan Windows dalam subfolder `Keepin`, MP4 hingga 1080p, 2 pekerjaan |
-| Tampilan | Sistem, Terang, Gelap. Bahasa Indonesia dan English | Ikuti tema sistem, Indonesia |
+| Tampilan | Sistem, Terang, Gelap. Daftar bahasa: Indonesia, Inggris, Spanyol, Rusia, Hindi, Portugis (Brasil) dan Tionghoa Sederhana, masing-masing dengan namanya sendiri. Teks yang belum diterjemahkan tampil dalam bahasa Inggris | Ikuti tema sistem, Indonesia |
 | Komponen | Beri yt-dlp label **Wajib**. Tampilkan ukuran, penerbit, versi terpasang dan tersedia, izin, progres, Pasang, Perbarui, Perbaiki dan Hapus sesuai keadaan. | Profil baru menunggu persetujuan yt-dlp. FFmpeg dan Deno opsional. |
 | Privasi | Simpan riwayat, hapus riwayat, tinjau data sementara | Riwayat lokal aktif, tanpa telemetri |
 | Pembaruan | Periksa sekarang, pembaruan otomatis, catatan rilis, versi aplikasi | Periksa saat dibuka paling sering sekali sehari, pasang saat aman |
@@ -268,7 +268,7 @@ Pertahankan urutan baris saat progres berubah. Setiap baris memuat judul atau na
 └──────────────────────────────────────────────────────────────────┘
 ```
 
-Ukuran dan versi di atas hanya contoh. Ambil angka aktual dari manifes yang disetujui. Tampilkan pilihan bahasa Indonesia dan Inggris serta identitas penerbit. Sesudah persetujuan, tampilkan *Mengunduh 8,2 dari 23,7 MB* → *Memeriksa berkas* → *Siap*, persentase saat total diketahui dan aksi **Batal**. Sampaikan perubahan kepada pembaca layar. Saat gagal, pertahankan pesan dan aksi pemulihan di tempat yang sama.
+Ukuran dan versi di atas hanya contoh. Ambil angka aktual dari manifes yang disetujui. Tampilkan daftar bahasa seperti di Pengaturan serta identitas penerbit. Sesudah persetujuan, tampilkan *Mengunduh 8,2 dari 23,7 MB* → *Memeriksa berkas* → *Siap*, persentase saat total diketahui dan aksi **Batal**. Sampaikan perubahan kepada pembaca layar. Saat gagal, pertahankan pesan dan aksi pemulihan di tempat yang sama.
 
 ### 5.7 Spesifikasi visual
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -10,49 +11,76 @@ import (
 	"keepin.my.id/desktop/internal/i18n"
 )
 
-// english is the interface's language: the queue's goroutines word the
+// language is the interface's language: the queue's goroutines word the
 // notification while the window shows the same.
-var english atomic.Bool
+var language atomic.Value
+
+func setLang(code string) { language.Store(i18n.Parse(code)) }
 
 func lang() i18n.Lang {
-	if english.Load() {
-		return i18n.EN
-	}
-	return i18n.ID
+	l, _ := language.Load().(i18n.Lang)
+	return i18n.Parse(string(l))
 }
 
-// tr picks the text of the language shown.
-func tr(id, en string) string {
-	if english.Load() {
-		return en
-	}
-	return id
+// translations are the app's texts in the further languages, by the English
+// text (lang_<code>.go). The formats, dates and errors are i18n's.
+var translations = map[i18n.Lang]map[string]string{
+	i18n.ES: spanish,
+	i18n.RU: russian,
+	i18n.HI: hindi,
+	i18n.PT: portuguese,
+	i18n.ZH: chinese,
 }
+
+// tr picks the text of the language shown: the English one where a further
+// language has none. Both are written out at the call, where the tests and
+// the translators' list find them.
+func tr(id, en string) string {
+	l := lang()
+	if l == i18n.ID {
+		return id
+	}
+	if t := translations[l][en]; t != "" {
+		return t
+	}
+	return en
+}
+
+// trf is tr with values put in. A text is one sentence with its values, not
+// pieces around them, as languages order them apart.
+func trf(id, en string, args ...any) string { return fmt.Sprintf(tr(id, en), args...) }
 
 // size words n bytes, a phone's free space in gigabytes.
 func size(n int64) string {
 	if n < 1e9 {
 		return i18n.Size(lang(), n)
 	}
-	text := strconv.FormatFloat(float64(n)/1e9, 'f', 1, 64) + " GB"
-	if !english.Load() {
-		text = strings.Replace(text, ".", ",", 1)
-	}
-	return text
+	return i18n.Gigabytes(lang(), n)
 }
 
-var connectionWords = strings.NewReplacer("Sesi pengunjung baru", "New visitor session", "Sesi pengunjung dipakai lagi", "Visitor session used again",
-	"Koneksi dipakai lagi", "Connection used again", "Sesi · ", "Session · ", "tanpa respons", "no answer",
-	// How a step of the fallback route ended (youtube.NoteStep).
-	" · berhasil", " · worked", " · gagal", " · failed", " · dibatalkan", " · cancelled", " · diminta verifikasi", " · asked to verify",
-	" · ditolak", " · refused", " · diminta menunggu", " · asked to wait", " · tidak tersambung", " · not connected")
-
-// reportText is the core's report of a lookup in the app's language.
+// reportText is the core's report of a lookup, which is in Indonesian, in the
+// app's language.
 func reportText(report string) string {
-	if !english.Load() {
+	if lang() == i18n.ID {
 		return report
 	}
-	return connectionWords.Replace(report)
+	return strings.NewReplacer(
+		"Sesi pengunjung baru", tr("Sesi pengunjung baru", "New visitor session"),
+		"Sesi pengunjung dipakai lagi", tr("Sesi pengunjung dipakai lagi", "Visitor session used again"),
+		"Koneksi dipakai lagi", tr("Koneksi dipakai lagi", "Connection used again"),
+		"Sesi · ", tr("Sesi", "Session")+" · ",
+		"tanpa respons", tr("tanpa respons", "no answer"),
+		"YouTube · tidak dikenal", "YouTube · "+tr("tidak dikenal", "not recognized"),
+		"DNS gagal", "DNS "+tr("gagal", "failed"),
+		// How a step of the fallback route ended (youtube.NoteStep).
+		" · berhasil", " · "+tr("berhasil", "worked"),
+		" · gagal", " · "+tr("gagal", "failed"),
+		" · dibatalkan", " · "+tr("dibatalkan", "cancelled"),
+		" · diminta verifikasi", " · "+tr("diminta verifikasi", "asked to verify"),
+		" · ditolak", " · "+tr("ditolak", "refused"),
+		" · diminta menunggu", " · "+tr("diminta menunggu", "asked to wait"),
+		" · tidak tersambung", " · "+tr("tidak tersambung", "not connected"),
+	).Replace(report)
 }
 
 func phoneTexts() phone.Texts {
@@ -61,8 +89,6 @@ func phoneTexts() phone.Texts {
 		Working: tr("Unduhan berjalan", "Downloads under way"), Done: tr("Unduhan selesai", "Finished downloads"),
 	}
 }
-
-var months = [...]string{"Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"}
 
 // dayName heads the downloads of t's day.
 func dayName(t, now time.Time) string {
@@ -74,14 +100,10 @@ func dayName(t, now time.Time) string {
 	case 1:
 		return tr("Kemarin", "Yesterday")
 	}
-	month := t.Month().String()
-	if !english.Load() {
-		month = months[t.Month()-1]
-	}
-	return strconv.Itoa(t.Day()) + " " + month + " " + strconv.Itoa(t.Year())
+	return i18n.Day(lang(), t)
 }
 
-func clock(t time.Time) string { return t.Local().Format(tr("15.04", "15:04")) }
+func clock(t time.Time) string { return i18n.TimeOfDay(lang(), t.Local()) }
 
 func number(n int) string { return strconv.Itoa(n) }
 
@@ -90,5 +112,5 @@ func countText(n int) string {
 	if n == 1 {
 		return tr("1 unduhan aktif", "1 active download")
 	}
-	return number(n) + tr(" unduhan aktif", " active downloads")
+	return trf("%d unduhan aktif", "%d active downloads", n)
 }

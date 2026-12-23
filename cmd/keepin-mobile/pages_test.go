@@ -429,11 +429,13 @@ func TestSettings(t *testing.T) {
 	until(t, tt, "folder", func() bool { return tt.HasText("Video saya") })
 	tt.Advance(time.Second)
 	click(t, tt, "Gelap")
+	click(t, tt, "Bahasa")
+	settled(t, tt, "English")
 	click(t, tt, "English")
 	if !tt.HasExactText("Settings") || tt.HasText("Pengaturan") || p.texts.Pause != "Pause" || p.themes[len(p.themes)-1] != settings.ThemeDark {
 		t.Fatalf("language or theme: %q, %+v, %v", tt.Texts(), p.texts, p.themes)
 	}
-	t.Cleanup(func() { english.Store(false) })
+	t.Cleanup(func() { setLang("id") })
 	close(finish)
 	until(t, tt, "copies", func() bool { p.mu.Lock(); defer p.mu.Unlock(); return len(p.copied) == 2 && gallery.Load() == 2 })
 	until(t, tt, "files", func() bool { return len(a.files.Peek()) == 2 })
@@ -479,8 +481,8 @@ func TestReportInEnglish(t *testing.T) {
 	if reportText(report) != report {
 		t.Error("changed in Indonesian")
 	}
-	english.Store(true)
-	defer english.Store(false)
+	setLang("en")
+	defer setLang("id")
 	if got := reportText(report); got != "Visitor session used again\nSession · HTTP/2.0 200\nPlayer · no answer\nConnection used again" {
 		t.Errorf("%q", got)
 	}
@@ -494,8 +496,8 @@ func TestReportStepsInEnglish(t *testing.T) {
 	yt.BaseURL = server.URL
 	ctx, seen := youtube.WithDiagnostics(context.Background())
 	_, _ = yt.Fetch(ctx, "aaaaaaaaaaa") // steps are shown after a request
-	english.Store(true)
-	defer english.Store(false)
+	setLang("en")
+	defer setLang("id")
 	check := func(ctx context.Context, d *youtube.Diagnostics, step youtube.Step, err error, want string) {
 		t.Helper()
 		youtube.NoteStep(ctx, step, err)

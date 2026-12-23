@@ -44,27 +44,17 @@ func settingsScreen(m *Model) {
 			group(m.t("settings.appearance"), func() {
 				settingRow(m.t("settings.theme"), nil, func() {
 					idx := ui.NewSignal(indexOf(themeOrder, m.theme.Peek()))
-					segmented(ui.Segmented(idx, i18n.T(m.lang.Peek(), "settings.theme.system"), i18n.T(m.lang.Peek(), "settings.theme.light"),
-						i18n.T(m.lang.Peek(), "settings.theme.dark")), 3).Label(m.t("settings.theme")).OnChange(func() {
-						m.theme.Set(themeOrder[idx.Peek()])
-						m.save()
+					m.perLanguage(func() {
+						segmented(ui.Segmented(idx, m.now("settings.theme.system"), m.now("settings.theme.light"),
+							m.now("settings.theme.dark")), 3).Label(m.t("settings.theme")).OnChange(func() {
+							m.theme.Set(themeOrder[idx.Peek()])
+							m.save()
+						})
 					})
 					ui.Effect(func() { idx.Set(indexOf(themeOrder, m.theme.Get())) })
 				})
 				settingRow(m.t("settings.language"), nil, func() {
-					idx := ui.NewSignal(0)
-					if m.lang.Peek() == i18n.EN {
-						idx.Set(1)
-					}
-					// Each language named in itself.
-					segmented(ui.Segmented(idx, "Indonesia", "English"), 2).Label(m.t("settings.language")).OnChange(func() {
-						if idx.Peek() == 1 {
-							m.lang.Set(i18n.EN)
-						} else {
-							m.lang.Set(i18n.ID)
-						}
-						m.save()
-					})
+					languageSelect(m)
 				})
 			})
 
@@ -162,6 +152,22 @@ func settingsScreen(m *Model) {
 				ui.Text(m.t("settings.terms")).Style(mutedText)
 			})
 		})
+	})
+}
+
+// languageSelect chooses the language, each named in itself, and shows the
+// interface in it at once.
+func languageSelect(m *Model) {
+	var codes []string
+	for _, l := range i18n.Languages() {
+		codes = append(codes, string(l.Lang))
+	}
+	code := ui.NewSignal(string(m.lang.Peek()))
+	ui.Effect(func() { code.Set(string(m.lang.Get())) }) // also back, when it could not be saved
+	ui.SelectNamed(code, codes, func(c string) string { return i18n.Name(i18n.Lang(c)) }).
+		Label(m.t("settings.language")).OnChange(func() {
+		m.lang.Set(i18n.Parse(code.Peek()))
+		m.save()
 	})
 }
 

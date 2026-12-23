@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"keepin.my.id/desktop/internal/apperr"
+	"keepin.my.id/desktop/internal/i18n"
 )
 
 func TestLoadMissingGivesDefaults(t *testing.T) {
@@ -326,5 +327,27 @@ func TestCopyTo(t *testing.T) {
 	}
 	if s = (Settings{CopyTo: `C:\x`, CopyToName: "x"}).Normalize(); s.CopyTo != "" || s.CopyToName != "" {
 		t.Errorf("%+v", s)
+	}
+}
+
+// Every language of the interface is kept as chosen. One this Keepin does
+// not know, as an older one reads a newer one's, gives Indonesian, and the
+// other settings stay.
+func TestLanguages(t *testing.T) {
+	for _, l := range i18n.Languages() {
+		p := filepath.Join(t.TempDir(), "settings.json")
+		if err := (&Store{Path: p}).Save(Settings{Language: string(l.Lang)}); err != nil {
+			t.Fatal(err)
+		}
+		if s, err := (&Store{Path: p}).Load(); err != nil || s.Language != string(l.Lang) {
+			t.Errorf("%s: read back %q, %v", l.Lang, s.Language, err)
+		}
+	}
+	p := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(p, []byte(`{"schemaVersion": 1, "language": "xx", "theme": "dark", "maxActive": 3}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := (&Store{Path: p}).Load(); err != nil || s.Language != "id" || s.Theme != ThemeDark || s.MaxActive != 3 {
+		t.Errorf("%+v, %v", s, err)
 	}
 }

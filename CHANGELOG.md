@@ -11,6 +11,22 @@ keeps every version there listed here.
 
 ## [Unreleased]
 
+### Added
+
+- Spanish, Russian, Hindi, Brazilian Portuguese and Simplified Chinese can be
+  chosen as the language, on Windows and Android. Texts a language does not have
+  yet show in English.
+
+### Changed
+
+- The language is chosen from a list that names each language in itself: in
+  Settings, and on Windows also on the first start's screen.
+
+### Fixed
+
+- On Windows, the theme and update channel choices and the buttons of the
+  question at closing follow a change of the language at once.
+
 ## [0.5.0-beta.4] - 2026-12-23
 
 ### Added

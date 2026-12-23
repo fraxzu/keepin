@@ -169,7 +169,7 @@ func (r row) length() string {
 	return i18n.Clock(time.Duration(r.Seconds) * time.Second)
 }
 
-const gone = "File sudah dihapus"
+func gone() string { return tr("File sudah dihapus", "File deleted") }
 
 // fileRow shows a download, dated where no heading names its day.
 func (a *app) fileRow(r row, dated bool) {
@@ -189,11 +189,11 @@ func (a *app) fileRow(r row, dated bool) {
 		}
 		says := []string{r.Title, r.origin(), facts, r.length()}
 		if r.Name == "" {
-			says = append(says, tr(gone, "File deleted"))
+			says = append(says, gone())
 		}
 		says = slices.DeleteFunc(says, func(t string) bool { return t == "" })
 		ui.ButtonBase().Style(s.Grow(1), s.Shrink(1), s.Basis(0), s.Padding(8, 0), s.Gap(12), s.Radius(14), s.Align(s.Center), s.Justify(s.Start),
-			s.Pressed(s.Background(s.Palette.SurfaceHover))).Label(strings.Join(says, ", ")).OnClick(open).Children(func() {
+			s.Pressed(s.Background(s.Palette.SurfaceHover))).Label(strings.Join(says, i18n.T(lang(), "list.comma"))).OnClick(open).Children(func() {
 			ui.ZStack().Style(s.Width(72), s.Height(72), s.NoShrink(true)).Children(func() {
 				a.thumbnail(r.Key, a.media(r), rowIcon(r), 72)
 				if t := r.length(); t != "" {
@@ -208,11 +208,11 @@ func (a *app) fileRow(r row, dated bool) {
 				}
 				ui.Text(facts).Style(mutedText(), s.MaxLines(2))
 				if r.Name == "" {
-					badge("warning", tr(gone, "File deleted")).Style(s.AlignSelf(s.Start))
+					badge("warning", gone()).Style(s.AlignSelf(s.Start))
 				}
 			})
 		})
-		iconButton(iconMore, tr("Tindakan untuk ", "Actions for ")+r.Title, func() { a.actions(r) })
+		iconButton(iconMore, trf("Tindakan untuk %s", "Actions for %s", r.Title), func() { a.actions(r) })
 	})
 }
 

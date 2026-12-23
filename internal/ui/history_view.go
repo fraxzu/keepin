@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -72,14 +71,16 @@ func historyScreen(m *Model) {
 			func(e history.Entry, r ui.ListRow) { historyItem(m, e.Key) }).
 			Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.PaddingX(contentPad), s.PaddingBottom(contentPad)).
 			Label(m.t("history.list"))
-		ui.AlertDialog(m.askClear, m.t("history.clear.title"),
-			func() string { return i18n.F(m.lang.Get(), "history.clear.body", len(m.hist.Get())) },
-			ui.AlertButton{Label: m.now("history.clear.cancel"), OnClick: func() { m.askClear.Set(false) }},
-			ui.AlertButton{Label: m.now("history.clear.confirm"), Destructive: true, OnClick: func() {
-				m.askClear.Set(false)
-				m.clearHistory()
-			}},
-		)
+		m.perLanguage(func() {
+			ui.AlertDialog(m.askClear, m.t("history.clear.title"),
+				func() string { return i18n.F(m.lang.Get(), "history.clear.body", len(m.hist.Get())) },
+				ui.AlertButton{Label: m.now("history.clear.cancel"), OnClick: func() { m.askClear.Set(false) }},
+				ui.AlertButton{Label: m.now("history.clear.confirm"), Destructive: true, OnClick: func() {
+					m.askClear.Set(false)
+					m.clearHistory()
+				}},
+			)
+		})
 	})
 }
 
@@ -164,16 +165,7 @@ func (m *Model) dayName(t time.Time) string {
 	case dayOf(now.AddDate(0, 0, -1)):
 		return i18n.T(l, "history.yesterday")
 	}
-	lt := t.Local()
-	return fmt.Sprintf("%d %s %d", lt.Day(), monthName(l, lt.Month()), lt.Year())
-}
-
-func monthName(l i18n.Lang, mo time.Month) string {
-	if l == i18n.EN {
-		return mo.String()
-	}
-	return [...]string{"Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus",
-		"September", "Oktober", "November", "Desember"}[mo-1]
+	return i18n.Day(l, t.Local())
 }
 
 // clockOf is the local time of day, as each language writes it.
@@ -181,8 +173,5 @@ func clockOf(l i18n.Lang, t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}
-	if l == i18n.EN {
-		return t.Local().Format("15:04")
-	}
-	return t.Local().Format("15.04")
+	return i18n.TimeOfDay(l, t.Local())
 }

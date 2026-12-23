@@ -70,7 +70,9 @@ func TestShots(t *testing.T) {
 		short bool
 	}{{"kecil", 320, 640, 1, false, "id", true}, {"sedang", 407, 904, 1, true, "id", true}, {"terang", 407, 904, 1, false, "id", false},
 		{"panjang", 407, 1400, 1, true, "id", false},
-		{"besar", 800, 1100, 1, false, "en", false}, {"huruf", 360, 800, 1.5, true, "id", false}} {
+		{"besar", 800, 1100, 1, false, "en", false}, {"huruf", 360, 800, 1.5, true, "id", false},
+		{"es", 407, 904, 1, false, "es", false}, {"ru", 407, 904, 1, false, "ru", false}, {"hi", 407, 904, 1, false, "hi", false},
+		{"pt-BR", 320, 640, 1.5, false, "pt-BR", false}, {"zh-CN", 407, 904, 1, false, "zh-CN", false}} {
 		t.Run(v.name, func(t *testing.T) { shoot(t, out, v.name, v.w, v.h, v.scale, v.dark, v.lang, v.short) })
 	}
 }
@@ -214,6 +216,9 @@ func shoot(t *testing.T, out, name string, w, h, scale float32, dark bool, lang 
 	a.sheet.close()
 	a.page.Set(pageSettings)
 	save("7-pengaturan")
+	a.askLanguage()
+	save("7-bahasa")
+	a.sheet.close()
 	for range 12 {
 		tt.Scroll(ui.Point{X: w / 2, Y: h / 2}, 0, 400)
 		tt.Frame()

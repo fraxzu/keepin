@@ -272,7 +272,7 @@ func (a *app) settle(js []jobs.Job) {
 			}
 			a.ended[j.ID] = true
 			a.refresh()
-			a.toast(tr("Unduhan selesai: ", "Downloaded: ")+j.Title, tr("Lihat", "Show"), func() { a.page.Set(pageHistory) })
+			a.toast(trf("Unduhan selesai: %s", "Downloaded: %s", j.Title), tr("Lihat", "Show"), func() { a.page.Set(pageHistory) })
 		case jobs.Canceled:
 			a.pictures.remove(j.Key)
 			a.toast(tr("Unduhan dibatalkan.", "Download canceled."), "", nil)
@@ -454,11 +454,11 @@ func refusalMessage(source string, why apperr.Refusal) string {
 		return tr("YouTube meminta verifikasi bahwa kamu bukan bot, jadi Keepin berhenti di sini. Coba lagi nanti, atau tonton videonya di YouTube. Login di YouTube tidak memengaruhi Keepin.",
 			"YouTube asks to verify that you are not a bot, so Keepin stops here. Try again later, or watch the video on YouTube. Signing in to YouTube changes nothing for Keepin.")
 	case apperr.Unauthorized:
-		return source + tr(" meminta autentikasi (HTTP 401).", " asks for authentication (HTTP 401).")
+		return trf("%s meminta autentikasi (HTTP 401).", "%s asks for authentication (HTTP 401).", source)
 	case apperr.Forbidden:
-		return source + tr(" menolak akses (HTTP 403).", " refused access (HTTP 403).")
+		return trf("%s menolak akses (HTTP 403).", "%s refused access (HTTP 403).", source)
 	default:
-		return source + tr(" menolak akses ke media ini.", " refused access to this media.")
+		return trf("%s menolak akses ke media ini.", "%s refused access to this media.", source)
 	}
 }
 
@@ -582,7 +582,7 @@ func (a *app) check() {
 		return
 	}
 	if !a.reads(l.Platform) {
-		a.fail(l.Platform.Name() + tr(" belum didukung di versi Android ini.", " is not supported by this Android version yet."))
+		a.fail(trf("%s belum didukung di versi Android ini.", "%s is not supported by this Android version yet.", l.Platform.Name()))
 		return
 	}
 	if a.connection.Peek().Transport == "offline" {
@@ -773,7 +773,7 @@ func jobText(j jobs.Job) string {
 			s = tr("Terhenti saat Keepin ditutup", "Stopped when Keepin closed")
 		}
 		if j.Done > 0 {
-			s += " · " + size(j.Done) + tr(" tersimpan", " saved")
+			s += " · " + trf("%s tersimpan", "%s saved", size(j.Done))
 		}
 		return s
 	case jobs.WaitingNetwork:
@@ -784,8 +784,8 @@ func jobText(j jobs.Job) string {
 		if j.Err == apperr.SourceRefused {
 			s := refusalMessage(link.Platform(j.Platform).Name(), j.Refusal)
 			if j.Done > 0 {
-				return s + "\n" + tr("Titik lanjut tercatat di ", "The download can go on from ") + size(j.Done) +
-					tr(". Saat dicoba lagi, Keepin akan memeriksa apakah unduhan bisa dilanjutkan.", ". When tried again, Keepin checks whether it still can.")
+				return s + "\n" + trf("Titik lanjut tercatat di %s. Saat dicoba lagi, Keepin akan memeriksa apakah unduhan bisa dilanjutkan.",
+					"The download can go on from %s. When tried again, Keepin checks whether it still can.", size(j.Done))
 			}
 			return s + "\n" + tr("Tidak ada titik lanjut. Jika dicoba lagi, unduhan akan dimulai dari awal.", "Nothing was kept: trying again starts from the beginning.")
 		}
@@ -941,7 +941,7 @@ func workOf(js []jobs.Job) *phone.Work {
 		w.Pausable = n > 1
 	}
 	if n > 1 {
-		w.Text += fmt.Sprintf(tr(" · %d lagi", " · %d more"), n-1)
+		w.Text += " · " + trf("%d lagi", "%d more", n-1)
 	}
 	return w
 }
