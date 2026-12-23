@@ -1,6 +1,6 @@
-# Contributing to Keepin Desktop
+# Contributing to Keepin
 
-Thank you for helping. Keepin Desktop is a small, local-first Windows app.
+Thank you for helping. Keepin is a small, local-first app for Windows and Android.
 Each change is judged by whether it keeps Keepin fast, private and correct.
 
 ## Before you start
@@ -88,7 +88,7 @@ is organized.
 
 ## License of contributions
 
-Keepin Desktop is licensed under `MIT OR GPL-3.0-only`. By submitting a
+Keepin is licensed under `MIT OR GPL-3.0-only`. By submitting a
 contribution you agree that it is licensed under **both** licenses, and
 you confirm you have the right to do so, for example with a
 `Signed-off-by:` line as in the

@@ -1,4 +1,4 @@
-# Releasing Keepin Desktop
+# Releasing Keepin
 
 Use [fraxzu/keepin](https://github.com/fraxzu/keepin) for source, release
 assets and signed update manifests. The [first beta migration](MIGRATION.md)

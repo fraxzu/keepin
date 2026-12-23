@@ -3,6 +3,6 @@ contact_links:
   - name: Report a security vulnerability
     url: https://github.com/fraxzu/keepin/security/advisories/new
     about: Please report security problems privately, never in a public issue.
-  - name: Download Keepin Desktop
+  - name: Download Keepin
     url: https://github.com/fraxzu/keepin/releases
     about: Installers, portable packages, checksums and release notes.

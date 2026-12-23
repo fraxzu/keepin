@@ -5,11 +5,11 @@
   <img src="docs/images/keepin-mark-light.svg" alt="Keepin's mark: a download arrow in a rounded square" width="96" height="96" />
 </picture>
 
-# Keepin Desktop
+# Keepin
 
-### Save videos and audio from the web, on your own computer.
+### Save videos and audio from the web, on your own computer or phone.
 
-A lightweight, native downloader for Windows. Paste a link from YouTube,
+A lightweight, native downloader for Windows and Android. Paste a link from YouTube,
 TikTok, Instagram, Facebook or X, choose a quality, and get a file that
 plays everywhere. No account, no ads, no telemetry.
 
@@ -17,10 +17,10 @@ plays everywhere. No account, no ads, no telemetry.
 [![Release](https://img.shields.io/github/v/release/fraxzu/keepin?include_prereleases&label=release)](https://github.com/fraxzu/keepin/releases)
 [![Downloads](https://img.shields.io/github/downloads/fraxzu/keepin/total)](https://github.com/fraxzu/keepin/releases)
 [![Go](https://img.shields.io/github/go-mod/go-version/fraxzu/keepin)](go.mod)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011%20(x64)-0078D4)](#download)
+[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Android-0078D4)](#download)
 [![License: MIT or GPL-3.0](https://img.shields.io/badge/license-MIT%20or%20GPL--3.0-blue)](#license)
 
-[**Download**](#download) · [**Features**](#features) · [**Install**](#install) · [**Updates**](#updates) · [**Build from source**](#build-from-source) · [**Changelog**](CHANGELOG.md) · [**Security**](SECURITY.md)
+[**Download**](#download) · [**Features**](#features) · [**Install**](#install) · [**Android**](#android) · [**Updates**](#updates) · [**Build from source**](#build-from-source) · [**Changelog**](CHANGELOG.md) · [**Security**](SECURITY.md)
 
 <br />
 
@@ -32,15 +32,17 @@ plays everywhere. No account, no ads, no telemetry.
 </div>
 
 > [!NOTE]
-> Keepin Desktop is in **public beta**. 0.5.0-beta.1 is the first public
-> release. Read the [known issues](#known-issues) before you install.
+> Keepin is in **public beta**. 0.5.0-beta.1 is the first public release, for
+> Windows. The Android app is in this repository; its APK is **not published
+> yet** and comes with 0.5.0-beta.2. Read the [known issues](#known-issues)
+> before you install.
 
 ## Why Keepin
 
-- **Everything stays on your computer.** No account, no server of its own,
+- **Everything stays on your device.** No account, no server of its own,
   no analytics and no telemetry. Keepin talks to the platforms you download
   from, and to a component's publisher only when you agree to install that
-  component. Builds with update keys also contact GitHub for release checks.
+  component. On Android it finds TikTok videos through tikwm.com. Builds with update keys also contact GitHub for release checks.
 - **Files that play everywhere.** YouTube video is saved as a progressive
   MP4 that common players, galleries and WhatsApp open, without
   re-encoding. Every result is checked before it gets its name.
@@ -48,12 +50,15 @@ plays everywhere. No account, no ads, no telemetry.
   offers, up to 4K, with resolution, codec, frame rate and size.
 - **Small and native.** One Go program that draws its own window on the
   GPU with [MyGo](https://github.com/egoist/mygo). There is no browser
-  engine inside it. The executable is about 21 MB, and it idles near 0 % CPU.
+  engine inside it. The Windows executable is about 21 MB, and it idles near
+  0 % CPU. The APK is about 20 MB.
 - **Careful with your files.** Keepin removes only the files it can prove
   it made. Your media is never deleted, including when you uninstall.
 - **Free and open source,** under the MIT license or the GPL 3.0.
 
 ## Features
+
+These are the Windows app's; [Android](#android) has its own list below.
 
 - **Five platforms.** YouTube is read natively in Go. TikTok, Instagram,
   Facebook and X go through [yt-dlp](https://github.com/yt-dlp/yt-dlp),
@@ -97,7 +102,7 @@ plays everywhere. No account, no ads, no telemetry.
 
 ## Download
 
-**[Keepin Desktop 0.5.0-beta.1 for Windows x64](https://github.com/fraxzu/keepin/releases/tag/v0.5.0-beta.1)**
+**[Keepin 0.5.0-beta.1 for Windows x64](https://github.com/fraxzu/keepin/releases/tag/v0.5.0-beta.1)**
 
 We recommend the portable ZIP: extract it and run `Keepin.exe`, with nothing
 to install. The installer is there if you prefer a Start menu entry. Both
@@ -159,6 +164,43 @@ unrecognized.
   unless you ask, and then removes only the files it manages, never your
   media.
 
+## Android
+
+The same engine with an app of its own for phones, also drawn natively with
+MyGo. It needs Android 8 or later on an ARM64 phone.
+
+- YouTube, TikTok, Instagram, X and public Facebook posts, with the video's
+  picture before you save.
+- Video, or audio as M4A, WebM/Opus or MP3. MP3 is converted on the phone.
+- A queue with pause and resume that goes on in the background, and after the
+  app was closed or the connection was lost.
+- Links from other apps through the Share sheet, a history with search, and
+  copies to the gallery (Android 10 and later) or a folder you choose.
+- Indonesian and English, light and dark.
+
+<table>
+  <tr>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/android-download-dark.png" />
+        <img src="docs/images/android-download-light.png" alt="Keepin for Android, the Download page in Indonesian: a YouTube link looked up, with its picture, title and the qualities it offers" />
+      </picture>
+      <p align="center"><sub>Download</sub></p>
+    </td>
+    <td width="50%">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/images/android-history-dark.png" />
+        <img src="docs/images/android-history-light.png" alt="Keepin for Android, the History page in Indonesian: finished downloads with their pictures, a search field and a platform filter" />
+      </picture>
+      <p align="center"><sub>History</sub></p>
+    </td>
+  </tr>
+</table>
+
+The APK is not published yet. Until then the app can be
+[built from source](docs/DEVELOPMENT.md). It has been tested on one phone with
+Android 15; Android 8 to 14 are untested.
+
 ## Updates
 
 **The downloadable 0.5.0-beta.1 requires manual upgrades.** The features
@@ -207,7 +249,8 @@ sample release data. Version 0.5.0-beta.2 is an example.
 - 0.5.0-beta.1 does not check for updates.
 - So far Keepin has been tested on Windows 11; Windows 10 is not yet
   tested.
-- YouTube sometimes refuses a request. Try again later.
+- YouTube sometimes asks to verify that you are not a bot, on Windows and
+  Android alike. Keepin then stops. Try again later.
 - If Keepin is ended abruptly (a crash, a power loss, or ending it in Task
   Manager) while it downloads a component, that download starts over.
   Closing Keepin normally keeps it.
@@ -219,16 +262,17 @@ The full list for each release is in its `KNOWN-ISSUES.md`.
 ## Privacy
 
 Keepin has no account, no ads, no analytics and no telemetry. Diagnostics
-stay on your computer. They record error codes, platforms, stages and
+stay on your device. They record error codes, platforms, stages and
 versions, never links, titles or paths. You can view and export them in
 Settings before you share anything.
 
-The Android preview converts MP3 on the phone. It finds TikTok videos through tikwm.com, so that service
+The Android app finds TikTok videos through tikwm.com, so that service
 receives the TikTok links you look up there. The Windows app does not use it.
+Android's backup leaves Keepin's data out.
 
 ## Build from source
 
-You need Windows 10 or 11 x64 and [Go 1.27.5](https://go.dev/dl/) or later.
+For the Windows app you need Windows 10 or 11 x64 and [Go 1.27.5](https://go.dev/dl/) or later.
 No C compiler is needed.
 
 ```powershell
@@ -240,7 +284,7 @@ powershell -File scripts\build.ps1 # dist\Keepin.exe and the tools
 
 A build without update keys never checks for updates. See
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for the full setup: tests, the
-race detector, the Android check of the shared core, screenshots and the
+race detector, the Android app, screenshots and the
 installer. [ARCHITECTURE.md](ARCHITECTURE.md) explains the layers, and
 [docs/RELEASING.md](docs/RELEASING.md) the release process.
 
@@ -258,7 +302,7 @@ terms of service, including
 
 ## License
 
-Keepin Desktop is licensed under the [MIT License](LICENSE-MIT) **or** the
+Keepin is licensed under the [MIT License](LICENSE-MIT) **or** the
 [GNU General Public License v3.0 only](LICENSE-GPL), at your option
 (`SPDX-License-Identifier: MIT OR GPL-3.0-only`).
 - The Figtree font in `internal/ui/fonts/` stays under the SIL Open Font

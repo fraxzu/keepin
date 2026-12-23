@@ -1,4 +1,4 @@
-# Developing Keepin Desktop
+# Developing Keepin
 
 This guide covers setting up a development machine, building, testing and
 the tools around Keepin. Read [ARCHITECTURE.md](../ARCHITECTURE.md) for how
