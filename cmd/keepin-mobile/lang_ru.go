@@ -285,4 +285,7 @@ var russian = map[string]string{
 	"refused":         "отклонено",
 	"unknown":         "неизвестно",
 	"worked":          "успешно",
+
+	"We are still polishing this translation. Does something read wrong?": "Мы ещё дорабатываем этот перевод. Что-то звучит не так?",
+	"Tell us": "Сообщить нам",
 }

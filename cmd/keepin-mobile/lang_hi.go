@@ -285,4 +285,7 @@ var hindi = map[string]string{
 	"refused":         "अस्वीकार",
 	"unknown":         "पता नहीं",
 	"worked":          "कामयाब",
+
+	"We are still polishing this translation. Does something read wrong?": "हम इस अनुवाद को अभी बेहतर बना रहे हैं. कुछ ठीक नहीं लगा?",
+	"Tell us": "हमें बताएं",
 }

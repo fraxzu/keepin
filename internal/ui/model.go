@@ -53,6 +53,10 @@ type Jobs interface {
 	Pause(id int)
 	Resume(id int)
 	ResumeAll()
+	// PauseAll, ResumePaused and ClearFinished act on the whole queue.
+	PauseAll()
+	ResumePaused()
+	ClearFinished()
 	StartOver(id int)
 	ChangeDir(id int, dir string)
 	SaveErr() error
@@ -103,6 +107,14 @@ type Deps struct {
 	Play func(path string) error
 	// Pictures keeps the videos' pictures; nil shows none.
 	Pictures Pictures
+	// Notify shows a notification of the system with the picture of key,
+	// if any; Focused reports whether Keepin's window is the one in use.
+	// Progress shows how much of the running downloads is done on the
+	// taskbar: active while any runs, share -1 while unknown. Each may be
+	// nil.
+	Notify   func(title, body, key string)
+	Focused  func() bool
+	Progress func(active bool, share float64)
 	// Writable checks that a folder takes files.
 	Writable func(dir string) error
 	// Appearance gives the window's own parts, which the view does not
@@ -302,6 +314,13 @@ type Model struct {
 	picOrder []string
 	picKeys  map[string]bool
 
+	// notify is whether the end of the queue is told while another window
+	// is in use; ended are the jobs that ended since the last telling, and
+	// taskbar what the taskbar shows.
+	notify  *ui.Signal[bool]
+	ended   []jobs.Job
+	taskbar [2]int
+
 	inputEl  ui.Element
 	hasInput bool
 	gen      int
@@ -378,6 +397,7 @@ func newModel(d Deps) *Model {
 		starting:    map[components.Name]bool{},
 		held:        map[components.Name]bool{},
 		layout:      ui.NewSignal(st.Layout),
+		notify:      ui.NewSignal(st.Notifies()),
 		preview:     ui.NewSignal(""),
 		playErr:     ui.NewSignal(false),
 		pics:        map[string]*ui.Signal[*ui.Bitmap]{},
@@ -984,6 +1004,9 @@ func (m *Model) jobsChanged(js []jobs.Job) {
 			continue
 		}
 		m.recordJob(j, prev)
+		if j.State == jobs.Done || j.State.Attention() {
+			m.ended = append(m.ended, j)
+		}
 		switch j.State {
 		case jobs.Done:
 			m.ctx.Announce(m.now("announce.done", j.Title))
@@ -991,6 +1014,8 @@ func (m *Model) jobsChanged(js []jobs.Job) {
 			m.ctx.Announce(m.now("announce.fail", j.Title, i18n.Error(m.lang.Peek(), j.Err)))
 		}
 	}
+	m.tellEnded()
+	m.showProgress()
 }
 
 // counts returns the queue's active, waiting, attention and done jobs.

@@ -199,6 +199,9 @@ func (f *fakeJobs) record(what string, id int) {
 func (f *fakeJobs) Pause(id int)                 { f.record("pause", id) }
 func (f *fakeJobs) Resume(id int)                { f.record("resume", id) }
 func (f *fakeJobs) ResumeAll()                   { f.record("resumeall", 0) }
+func (f *fakeJobs) PauseAll()                    { f.record("pauseall", 0) }
+func (f *fakeJobs) ResumePaused()                { f.record("resumepaused", 0) }
+func (f *fakeJobs) ClearFinished()               { f.record("clearfinished", 0) }
 func (f *fakeJobs) StartOver(id int)             { f.record("startover", id) }
 func (f *fakeJobs) ChangeDir(id int, dir string) { f.record("changedir "+dir, id) }
 func (f *fakeJobs) SaveErr() error               { f.mu.Lock(); defer f.mu.Unlock(); return f.saveErr }

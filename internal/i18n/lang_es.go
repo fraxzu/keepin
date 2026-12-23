@@ -447,4 +447,18 @@ var spanish = map[string]string{
 	"yt.banner.removing":    "yt-dlp se quitará cuando terminen las tareas que lo usan",
 	"yt.banner.unavailable": "No se puede preparar yt-dlp en este equipo, así que la búsqueda y las descargas están detenidas",
 	"yt.banner.verifying":   "Comprobando yt-dlp…",
+
+	"settings.language.draft": "Seguimos puliendo esta traducción. ¿Algo no suena bien?",
+	"settings.language.tell":  "Cuéntanos",
+	"settings.notify":         "Avisar al terminar",
+	"settings.notify.note":    "Aparece mientras usas otra ventana.",
+	"notify.done":             "Descarga lista",
+	"notify.failed":           "La descarga falló",
+	"notify.ask":              "Una descarga te espera",
+	"notify.queue":            "Cola de Keepin",
+	"notify.failed.count":     "fallidas: %d",
+	"queue.pauseall":          "Pausar todas",
+	"queue.resumeall":         "Reanudar todas",
+	"queue.clear":             "Borrar terminadas",
+	"queue.clear.note":        "Los archivos descargados se conservan.",
 }

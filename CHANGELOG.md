@@ -19,6 +19,10 @@ keeps every version there listed here.
 - On Windows, a layout for the queue and the history, in Settings >
   Appearance: *Calm*, *Compact* or *Gallery*.
 - On Windows, a paused download shows how far it got.
+- On Windows, *Pause all*, *Continue all* and *Clear finished* for the whole
+  queue.
+- On Windows, a notification when the queue ends while you use another window,
+  which Settings can turn off, and the progress on the taskbar button.
 - Spanish, Russian, Hindi, Brazilian Portuguese and Simplified Chinese can be
   chosen as the language, on Windows and Android. The release notes in the app
   stay in Indonesian and English.
@@ -27,9 +31,15 @@ keeps every version there listed here.
 
 - The language is chosen from a list that names each language in itself: in
   Settings, and on Windows also on the first start's screen.
+- On Windows, a download that has not ended has *Cancel* alone, and one that has
+  ended a cross that takes it off the list.
 
 ### Fixed
 
+- On Windows, notifications and Task Manager call the program Keepin, not
+  Keepin.exe.
+- A video cropped to a wide shape has the quality it is known by: 3840 x 1646 is
+  2160p (4K), not 1646p, and the 1080p limit takes 1920 x 800, not 2560 x 1080.
 - On Windows, the theme and update channel choices and the buttons of the
   question at closing follow a change of the language at once.
 

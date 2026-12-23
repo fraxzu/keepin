@@ -447,4 +447,18 @@ var chinese = map[string]string{
 	"yt.banner.removing":    "使用 yt-dlp 的任务结束后将移除它",
 	"yt.banner.unavailable": "无法在这台电脑上设置 yt-dlp，因此搜索和下载已暂停",
 	"yt.banner.verifying":   "正在检查 yt-dlp…",
+
+	"settings.language.draft": "此翻译仍在完善中。有读起来不对的地方吗？",
+	"settings.language.tell":  "告诉我们",
+	"settings.notify":         "完成时通知",
+	"settings.notify.note":    "在你使用其他窗口时显示。",
+	"notify.done":             "下载完成",
+	"notify.failed":           "下载失败",
+	"notify.ask":              "有下载需要你处理",
+	"notify.queue":            "Keepin 队列",
+	"notify.failed.count":     "%d 个失败",
+	"queue.pauseall":          "全部暂停",
+	"queue.resumeall":         "全部继续",
+	"queue.clear":             "清除已完成",
+	"queue.clear.note":        "已下载的文件会保留。",
 }

@@ -1,6 +1,9 @@
 package i18n
 
-import "strings"
+import (
+	"net/url"
+	"strings"
+)
 
 // Lang is an interface language, by its BCP 47 code: the value of
 // settings.json's language.
@@ -23,6 +26,9 @@ type Language struct {
 	Name string
 	// comma tells that decimals are written 3,2 rather than 3.2.
 	comma bool
+	// draft tells that no native speaker has read its texts yet: Settings
+	// then asks for corrections. It goes once one has read them all.
+	draft bool
 	// texts are its texts by catalog key (lang_<code>.go). Indonesian and
 	// English have none here: catalog holds both.
 	texts map[string]string
@@ -31,13 +37,13 @@ type Language struct {
 // languages is the one place a language is registered, in the order the
 // language choice shows. The first is the default.
 var languages = []Language{
-	{ID, "Bahasa Indonesia", true, nil},
-	{EN, "English", false, nil},
-	{ES, "Español", true, spanish},
-	{RU, "Русский", true, russian},
-	{HI, "हिन्दी", false, hindi},
-	{PT, "Português (Brasil)", true, portuguese},
-	{ZH, "简体中文", false, chinese},
+	{ID, "Bahasa Indonesia", true, false, nil},
+	{EN, "English", false, false, nil},
+	{ES, "Español", true, true, spanish},
+	{RU, "Русский", true, true, russian},
+	{HI, "हिन्दी", false, true, hindi},
+	{PT, "Português (Brasil)", true, true, portuguese},
+	{ZH, "简体中文", false, true, chinese},
 }
 
 // TranslationsComplete makes the tests of both apps fail for every text a
@@ -66,6 +72,14 @@ func of(lang Lang) *Language {
 		}
 	}
 	return &languages[0]
+}
+
+// Draft reports a language whose texts wait for a native speaker's eye, and
+// Corrections is where to send what reads wrong in it.
+func Draft(lang Lang) bool { return of(lang).draft }
+
+func Corrections(lang Lang) string {
+	return "https://github.com/fraxzu/keepin/issues/new?template=translation.yml&language=" + url.QueryEscape(Name(lang))
 }
 
 // Name returns the name of lang in itself.

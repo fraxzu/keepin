@@ -315,12 +315,10 @@ func jobDetailButton(m *Model, id int, get func() jobs.Job) {
 		Expanded(func() bool { return m.detail.Get() == id })
 }
 
-// jobRemove takes a finished job, or one waiting on the user, off the list.
+// jobRemove takes a finished job off the list. One that is not has Batal,
+// and only that: two ways to give it up side by side left people guessing.
 func jobRemove(m *Model, id int, get func() jobs.Job) {
-	ui.Show(func() bool {
-		st := get().State
-		return st.Finished() || st.Attention() || st == jobs.Paused || st == jobs.WaitingNetwork
-	}, func() {
+	ui.Show(func() bool { return get().State.Finished() }, func() {
 		removeButton(func() { m.d.Jobs.Remove(id) }).
 			Label(m.tf("job.remove.of", func() []any { return []any{jobName(get())} })).Tooltip(m.t("job.remove"))
 	})
@@ -381,17 +379,7 @@ func stoppedPart(j jobs.Job) bool {
 // paused (PRD 8.1).
 func jobActions(m *Model, id int, get func() jobs.Job) {
 	name := func() []any { return []any{jobName(get())} }
-	ui.Show(func() bool {
-		j := get()
-		switch {
-		case j.State == jobs.Downloading:
-			// A yt-dlp transfer would start over: no Jeda (PRD 8.2.4).
-			return j.Pausable && jobPausable(j)
-		case j.State == jobs.Waiting, j.State == jobs.Looking, j.State == jobs.WaitingNetwork, j.State == jobs.WaitingTool:
-			return true
-		}
-		return false
-	}, func() {
+	ui.Show(func() bool { return get().CanPause() }, func() {
 		button("secondary", nil, m.t("job.pause"), func() { m.d.Jobs.Pause(id) }).Style(smallPill).
 			Label(m.tf("job.pause.of", name))
 	})

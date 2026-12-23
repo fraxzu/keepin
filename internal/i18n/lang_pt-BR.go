@@ -447,4 +447,18 @@ var portuguese = map[string]string{
 	"yt.banner.removing":    "O yt-dlp será removido quando o trabalho que o usa terminar",
 	"yt.banner.unavailable": "Não é possível preparar o yt-dlp neste computador, então buscas e downloads estão suspensos",
 	"yt.banner.verifying":   "Verificando o yt-dlp…",
+
+	"settings.language.draft": "Ainda estamos aprimorando esta tradução. Algo soa estranho?",
+	"settings.language.tell":  "Conte para nós",
+	"settings.notify":         "Avisar ao concluir",
+	"settings.notify.note":    "Aparece quando você está usando outra janela.",
+	"notify.done":             "Download concluído",
+	"notify.failed":           "O download falhou",
+	"notify.ask":              "Um download precisa de você",
+	"notify.queue":            "Fila do Keepin",
+	"notify.failed.count":     "com falha: %d",
+	"queue.pauseall":          "Pausar todos",
+	"queue.resumeall":         "Continuar todos",
+	"queue.clear":             "Limpar concluídos",
+	"queue.clear.note":        "Os arquivos baixados são mantidos.",
 }

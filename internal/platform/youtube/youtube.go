@@ -335,11 +335,11 @@ func (c *Client) media(videoID string, ans *playerAnswer) (*platform.Media, erro
 				continue
 			}
 			if s.HasVideo() && s.HasAudio() && s.Container == "mp4" && mp4VideoCodec(s.VideoCodec) {
-				maxMuxed = max(maxMuxed, s.ShortSide())
+				maxMuxed = max(maxMuxed, s.Class())
 			}
 			if s.HasVideo() && !s.HasAudio() && s.Container == "mp4" && mp4VideoCodec(s.VideoCodec) {
-				maxKept = max(maxKept, s.ShortSide())
-				if s.ShortSide() > 360 {
+				maxKept = max(maxKept, s.Class())
+				if s.Class() > 360 {
 					hasKeptAdaptiveHD = true
 				}
 			}

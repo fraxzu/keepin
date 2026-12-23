@@ -447,4 +447,18 @@ var hindi = map[string]string{
 	"yt.banner.removing":    "yt-dlp इस्तेमाल करने वाला काम खत्म होने पर इसे हटा दिया जाएगा",
 	"yt.banner.unavailable": "इस कंप्यूटर पर yt-dlp सेट अप नहीं हो सकता, इसलिए खोज और डाउनलोड रुके हुए हैं",
 	"yt.banner.verifying":   "yt-dlp जांचा जा रहा है…",
+
+	"settings.language.draft": "हम इस अनुवाद को अभी बेहतर बना रहे हैं. कुछ ठीक नहीं लगा?",
+	"settings.language.tell":  "हमें बताएं",
+	"settings.notify":         "पूरा होने पर सूचना दें",
+	"settings.notify.note":    "तब दिखती है जब आप कोई दूसरी विंडो इस्तेमाल कर रहे हों.",
+	"notify.done":             "डाउनलोड पूरा हुआ",
+	"notify.failed":           "डाउनलोड पूरा नहीं हुआ",
+	"notify.ask":              "एक डाउनलोड आपका इंतज़ार कर रहा है",
+	"notify.queue":            "Keepin की कतार",
+	"notify.failed.count":     "नाकाम: %d",
+	"queue.pauseall":          "सभी रोकें",
+	"queue.resumeall":         "सभी जारी रखें",
+	"queue.clear":             "पूरे हुए हटाएं",
+	"queue.clear.note":        "डाउनलोड की गई फ़ाइलें बनी रहेंगी.",
 }

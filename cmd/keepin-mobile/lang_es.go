@@ -285,4 +285,7 @@ var spanish = map[string]string{
 	"refused":         "rechazado",
 	"unknown":         "desconocido",
 	"worked":          "correcto",
+
+	"We are still polishing this translation. Does something read wrong?": "Seguimos puliendo esta traducción. ¿Algo no suena bien?",
+	"Tell us": "Cuéntanos",
 }

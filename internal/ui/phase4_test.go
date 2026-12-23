@@ -71,6 +71,7 @@ type p4Opts struct {
 	histErr error
 	pics    *fakePictures
 	play    func(string) error
+	edit    func(*Deps)
 }
 
 func newP4Harness(t *testing.T, o p4Opts) *harness {
@@ -97,6 +98,9 @@ func newP4Harness(t *testing.T, o p4Opts) *harness {
 		d.Pictures = o.pics
 	}
 	d.Play, d.HistoryErr, hs.store = o.play, o.histErr, store
+	if o.edit != nil {
+		o.edit(&d)
+	}
 	hs.tt = ui.NewTesterWith(View(d, func(a *App) { hs.app = a }, func() { hs.quit = true }), o.w, o.h,
 		ui.TesterOptions{Dark: o.dark, Now: p4Now})
 	t.Cleanup(hs.tt.Close)

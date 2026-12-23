@@ -447,4 +447,18 @@ var russian = map[string]string{
 	"yt.banner.removing":    "yt-dlp будет удалён, когда завершатся задания, которые его используют",
 	"yt.banner.unavailable": "yt-dlp нельзя настроить на этом компьютере, поэтому поиск и загрузки приостановлены",
 	"yt.banner.verifying":   "Проверка yt-dlp…",
+
+	"settings.language.draft": "Мы ещё дорабатываем этот перевод. Что-то звучит не так?",
+	"settings.language.tell":  "Сообщить нам",
+	"settings.notify":         "Уведомлять о завершении",
+	"settings.notify.note":    "Появляется, когда открыто другое окно.",
+	"notify.done":             "Загрузка завершена",
+	"notify.failed":           "Ошибка загрузки",
+	"notify.ask":              "Загрузка ждёт вас",
+	"notify.queue":            "Очередь Keepin",
+	"notify.failed.count":     "с ошибкой: %d",
+	"queue.pauseall":          "Приостановить все",
+	"queue.resumeall":         "Продолжить все",
+	"queue.clear":             "Убрать готовые",
+	"queue.clear.note":        "Скачанные файлы останутся.",
 }

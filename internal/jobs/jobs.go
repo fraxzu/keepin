@@ -68,6 +68,23 @@ func (s State) Busy() bool {
 // Attention reports a state that waits on the user.
 func (s State) Attention() bool { return s == WaitingTool || s == NeedsAction || s == Failed }
 
+// CanPause reports a job that pausing stops without losing what it saved.
+// A yt-dlp transfer would start over (PRD 8.2.4).
+func (j Job) CanPause() bool {
+	switch j.State {
+	case Downloading:
+		for _, st := range j.Option.Streams {
+			if st.Fetcher != "" {
+				return false
+			}
+		}
+		return j.Pausable
+	case Waiting, Looking, WaitingNetwork, WaitingTool:
+		return true
+	}
+	return false
+}
+
 // Job is a snapshot of one job, safe to keep and read anywhere.
 type Job struct {
 	ID int
@@ -512,6 +529,39 @@ func (m *Manager) ResumeAll() {
 	for _, j := range m.Snapshot() {
 		if j.State == Paused && j.Interrupted {
 			m.Resume(j.ID)
+		}
+	}
+}
+
+// PauseAll pauses every job that can be, those waiting first, so that none
+// of them starts in the place of one just paused. A job that would lose
+// what it saved goes on.
+func (m *Manager) PauseAll() {
+	js := m.Snapshot()
+	for _, busy := range []bool{false, true} {
+		for _, j := range js {
+			if j.CanPause() && j.State.Busy() == busy {
+				m.Pause(j.ID)
+			}
+		}
+	}
+}
+
+// ResumePaused goes on with every paused job, whoever paused it.
+func (m *Manager) ResumePaused() {
+	for _, j := range m.Snapshot() {
+		if j.State == Paused {
+			m.Resume(j.ID)
+		}
+	}
+}
+
+// ClearFinished takes the jobs that are done or canceled off the queue. The
+// saved files stay, and so does a failed job, which can be tried again.
+func (m *Manager) ClearFinished() {
+	for _, j := range m.Snapshot() {
+		if j.State == Done || j.State == Canceled {
+			m.Remove(j.ID)
 		}
 	}
 }

@@ -285,4 +285,7 @@ var chinese = map[string]string{
 	"refused":         "被拒绝",
 	"unknown":         "未知",
 	"worked":          "成功",
+
+	"We are still polishing this translation. Does something read wrong?": "此翻译仍在完善中。有读起来不对的地方吗？",
+	"Tell us": "告诉我们",
 }

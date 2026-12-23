@@ -252,7 +252,7 @@ func maxVideoClass(m *platform.Media) int {
 	best := 0
 	for _, s := range m.Streams {
 		if s.HasVideo() {
-			if cls := s.ShortSide(); cls > best {
+			if cls := s.Class(); cls > best {
 				best = cls
 			}
 		}
@@ -898,7 +898,7 @@ func prioritizeProbes(streams []platform.Stream, idx []int) []int {
 			}
 			return 1
 		}
-		if ca, cb := sa.ShortSide(), sb.ShortSide(); ca != cb {
+		if ca, cb := sa.Class(), sb.Class(); ca != cb {
 			return cb - ca
 		}
 		if ra, rb := probeCodecRank(sa.VideoCodec), probeCodecRank(sb.VideoCodec); ra != rb {

@@ -25,6 +25,7 @@ func queueScreen(m *Model) {
 					i18n.T(m.lang.Peek(), "queue.filter.action"), i18n.T(m.lang.Peek(), "queue.filter.done")), 4).
 					Label(m.t("queue.filter"))
 			})
+			queueActions(m)
 		})
 		visible := ui.NewMemo(func() string {
 			ids := ""
@@ -80,6 +81,38 @@ func queueScreen(m *Model) {
 			})
 		})
 		lastPaste(m)
+	})
+}
+
+// queueActions act on the whole queue, each while it has something to do: a
+// single job has its own Jeda and Lanjutkan.
+func queueActions(m *Model) {
+	count := func(is func(jobs.Job) bool) int {
+		n := 0
+		for _, j := range m.jobs.Get() {
+			if is(j) {
+				n++
+			}
+		}
+		return n
+	}
+	pause := func() bool { return count(jobs.Job.CanPause) > 1 }
+	resume := func() bool { return count(func(j jobs.Job) bool { return j.State == jobs.Paused }) > 1 }
+	clear := func() bool {
+		return count(func(j jobs.Job) bool { return j.State == jobs.Done || j.State == jobs.Canceled }) > 0
+	}
+	ui.Show(func() bool { return pause() || resume() || clear() }, func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+			ui.Show(resume, func() {
+				button("secondary", nil, m.t("queue.resumeall"), m.d.Jobs.ResumePaused).Style(smallPill)
+			})
+			ui.Show(pause, func() {
+				button("secondary", nil, m.t("queue.pauseall"), m.d.Jobs.PauseAll).Style(smallPill)
+			})
+			ui.Show(clear, func() {
+				button("ghost", nil, m.t("queue.clear"), m.d.Jobs.ClearFinished).Style(smallPill).Tooltip(m.t("queue.clear.note"))
+			})
+		})
 	})
 }
 

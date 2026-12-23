@@ -283,8 +283,39 @@ func main() {
 			}
 			return paths[0], nil
 		},
-		Reveal:     hostfs.Reveal,
-		Play:       hostfs.Play,
+		Reveal:  hostfs.Reveal,
+		Play:    hostfs.Play,
+		Focused: func() bool { return win != nil && win.IsFocused() },
+		Notify: func(title, body, key string) {
+			go func() {
+				opts := mygo.NotificationOptions{ID: "queue", Title: title, Body: body}
+				if pics != nil && key != "" {
+					opts.Image = pics.Get(key)
+				}
+				n := mygo.NewNotification(opts)
+				n.OnClick(func() {
+					win.Show()
+					win.Focus()
+					if app != nil {
+						win.Update(app.ShowQueue)
+					}
+				})
+				_ = n.Show() // a system without them shows none
+			}()
+		},
+		Progress: func(active bool, share float64) {
+			if win == nil {
+				return
+			}
+			p := mygo.ProgressBar{}
+			if active {
+				p.State, p.Value = mygo.ProgressIndeterminate, 0
+				if share >= 0 {
+					p.State, p.Value = mygo.ProgressNormal, share
+				}
+			}
+			win.SetProgressBar(p)
+		},
 		Writable:   writable,
 		Appearance: appearance,
 		Version:    version,

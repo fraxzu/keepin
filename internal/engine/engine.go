@@ -299,7 +299,7 @@ func confirmOffered(opt planner.Option, r *mp4check.Report) error {
 	if v == nil {
 		return apperr.New(apperr.MediaInvalid, "the result has no video track")
 	}
-	if codecRank(v.Codec) != codecRank(opt.VideoCodec) || min(v.Width, v.Height) != opt.Class {
+	if codecRank(v.Codec) != codecRank(opt.VideoCodec) || platform.ClassOf(v.Width, v.Height) != opt.Class {
 		return apperr.New(apperr.MediaInvalid, "the result is %s %dx%d, not the %s %dp offered",
 			v.Codec, v.Width, v.Height, planner.CodecName(opt.VideoCodec), opt.Class)
 	}

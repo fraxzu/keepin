@@ -63,6 +63,9 @@ type Settings struct {
 	// missing means on. A newer member of schema 1: an older Keepin
 	// ignores it.
 	History *bool `json:"history,omitempty"`
+	// Notify is whether Keepin tells that its queue ended while another
+	// window is in use; missing means on. A newer member of schema 1.
+	Notify *bool `json:"notify,omitempty"`
 	// AutoUpdate is whether Keepin checks for updates by itself while open
 	// (PRD 9.4); missing means on.
 	AutoUpdate *bool `json:"autoUpdate,omitempty"`
@@ -104,6 +107,9 @@ const MaxVersions = 20
 
 // AutoUpdates reports whether Keepin checks for updates by itself.
 func (s Settings) AutoUpdates() bool { return s.AutoUpdate == nil || *s.AutoUpdate }
+
+// Notifies reports whether the end of the queue is told.
+func (s Settings) Notifies() bool { return s.Notify == nil || *s.Notify }
 
 // KeepHistory reports whether finished downloads are recorded.
 func (s Settings) KeepHistory() bool { return s.History == nil || *s.History }

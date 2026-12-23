@@ -234,6 +234,10 @@ func (a *app) lookSettings() {
 		})
 		rule()
 		press(tr("Bahasa", "Language"), fixed(i18n.Name(lang())), false, a.askLanguage)
+		if i18n.Draft(lang()) {
+			press(tr("Beri tahu kami", "Tell us"), fixed(tr("Terjemahan ini masih kami sempurnakan. Ada yang kurang pas?",
+				"We are still polishing this translation. Does something read wrong?")), false, a.open(i18n.Corrections(lang())))
+		}
 	})
 }
 

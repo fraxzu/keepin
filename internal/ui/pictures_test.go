@@ -190,11 +190,14 @@ func TestLayoutsShowTheSameActions(t *testing.T) {
 				h := newP4Harness(t, p4Opts{jobs: picJobs(), hist: p4History(), pics: somePictures(), st: st, dark: dark,
 					missing: map[string]bool{`C:\x\Teh hangat.mp4`: true}})
 				h.goQueue()
-				for _, want := range []string{"Lanjutkan Drake - Polar Opposites.mp4", "Jeda Jalan sore di tepi danau.mp4", "Detail Drake - Polar Opposites.mp4", "Hapus Drake - Polar Opposites.mp4 dari antrean",
+				for _, want := range []string{"Lanjutkan Drake - Polar Opposites.mp4", "Jeda Jalan sore di tepi danau.mp4", "Detail Drake - Polar Opposites.mp4", "Batalkan Drake - Polar Opposites.mp4", "Hapus Kelas keramik.mp4 dari antrean",
 					"Pratinjau Tanpa gambar.mp4"} {
 					if !h.has(want) {
 						t.Errorf("the queue lacks %q", want)
 					}
+				}
+				if h.has("Hapus Drake - Polar Opposites.mp4 dari antrean") {
+					t.Error("a paused job offers two ways to give it up")
 				}
 				h.settle()
 				h.shot("72-antrean-" + name)

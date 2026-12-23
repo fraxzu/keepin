@@ -39,6 +39,21 @@ func settingsScreen(m *Model) {
 					})
 					ui.Effect(func() { active.Set(m.maxActive.Get() - 1) })
 				})
+				ui.Show(func() bool { return m.d.Notify != nil }, func() {
+					on := ui.NewSignal(m.notify.Peek())
+					ui.Effect(func() { on.Set(m.notify.Get()) }) // back to what is saved
+					ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center), s.PaddingY(6)).Children(func() {
+						ui.Column().Style(s.Grow(1), s.Gap(2), s.Basis(0), s.MinWidth(200)).Children(func() {
+							ui.Text(m.t("settings.notify")).Style(bodyText, s.TextColor(s.Palette.TextMuted))
+							ui.Text(m.t("settings.notify.note")).Style(metaText)
+						})
+						ui.Switch(on, "").Label(m.t("settings.notify")).OnChange(func() {
+							if on.Peek() != m.notify.Peek() {
+								m.setNotify(on.Peek())
+							}
+						})
+					})
+				})
 			})
 
 			group(m.t("settings.appearance"), func() {
@@ -55,6 +70,12 @@ func settingsScreen(m *Model) {
 				})
 				settingRow(m.t("settings.language"), nil, func() {
 					languageSelect(m)
+				})
+				ui.Show(func() bool { return i18n.Draft(m.lang.Get()) && m.d.OpenURL != nil }, func() {
+					ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+						ui.Text(m.t("settings.language.draft")).Style(metaText, s.Grow(1), s.Basis(0), s.MinWidth(200))
+						button("ghost", nil, m.t("settings.language.tell"), func() { m.openNotes(i18n.Corrections(m.lang.Peek())) }).Style(smallPill)
+					})
 				})
 				ui.Column().Style(s.Width(s.Fill), s.Gap(10), s.PaddingY(6)).Children(func() {
 					ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
