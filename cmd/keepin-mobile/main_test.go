@@ -136,6 +136,7 @@ func startEngine(t *testing.T, root string, e jobs.Engine, p *fakePhone) (*app, 
 		defer cancel()
 		a.close(ctx)
 		tt.Close()
+		a.pictures.reads.Wait() // they write into the test's folder
 	})
 	return a, tt
 }
