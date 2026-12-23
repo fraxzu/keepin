@@ -40,6 +40,7 @@ import (
 	"keepin.my.id/desktop/internal/media/mp4probe"
 	"keepin.my.id/desktop/internal/planner"
 	"keepin.my.id/desktop/internal/platform"
+	"keepin.my.id/desktop/internal/platform/youtube"
 	"keepin.my.id/desktop/internal/tool"
 )
 
@@ -67,7 +68,7 @@ type Client struct {
 	// means the system's temporary folder. Nothing of the tools is kept in
 	// Keepin's data folder (PRD 10.1; Codex review RC2-02).
 	TempRoot string
-	// Timeout bounds one yt-dlp run.
+	// Timeout bounds yt-dlp's work on one link, all its runs together.
 	Timeout time.Duration
 	// JSRuntimes overrides Deno auto-acquire with explicit --js-runtimes
 	// specs (for example, "quickjs:/path/to/libqjs.so").
@@ -93,6 +94,9 @@ const (
 	maxJSON   = 48 << 20
 	maxStderr = 64 << 10
 	maxProbes = 8
+
+	// potWait bounds the wait for POTProvider: yt-dlp also runs without.
+	potWait = 45 * time.Second
 )
 
 // Fetch reads the media of l. For YouTube (the fallback) it may ask for
@@ -121,7 +125,11 @@ func (c *Client) Fetch(ctx context.Context, l link.Link) (*platform.Media, error
 			}
 		}
 		if c.POTProvider != nil {
-			if got, err := c.POTProvider(ctx, l.ID); err == nil {
+			potCtx, cancel := context.WithTimeout(ctx, potWait)
+			got, err := c.POTProvider(potCtx, l.ID)
+			cancel()
+			youtube.NoteStep(ctx, youtube.StepBotGuard, err)
+			if err == nil {
 				pot = got
 			} else if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -132,25 +140,50 @@ func (c *Client) Fetch(ctx context.Context, l link.Link) (*platform.Media, error
 	if l.Platform == link.YouTube && c.RetryIPFamilies {
 		families = []string{"", "tcp4", "tcp6"}
 	}
+	deadline := time.Now().Add(cmp.Or(c.Timeout, 2*time.Minute))
 	var lastErr error
 	for _, dialNet := range families {
-		out, warn, err := c.run(ctx, yt.Exe, deno, l, pot, dialNet)
-		if err == nil {
-			var m *platform.Media
-			m, err = c.parse(ctx, out, l, dialNet)
-			if err == nil {
-				if l.Platform == link.YouTube && deno == nil && len(c.JSRuntimes) == 0 && needsJS(warn) && offeredClass(m) <= maxWithoutJS {
-					return nil, apperr.NeedTool(string(components.Deno), "the YouTube fallback needs a JavaScript runtime")
-				}
-				return m, nil
-			}
+		m, err := c.attempt(ctx, yt.Exe, deno, l, pot, dialNet, deadline)
+		if l.Platform == link.YouTube {
+			youtube.NoteStep(ctx, familySteps[dialNet], err)
 		}
-		lastErr = err
+		if err == nil {
+			return m, nil
+		}
 		if ctx.Err() != nil || (!apperr.Is(err, apperr.SourceRefused) && !apperr.Is(err, apperr.Offline)) {
 			return nil, err
 		}
+		// A refusal stays the reason told: a family the network lacks says
+		// only "offline", and the queue would ask again by itself.
+		if !apperr.Is(lastErr, apperr.SourceRefused) {
+			lastErr = err
+		}
+		if !time.Now().Before(deadline) {
+			break
+		}
 	}
 	return nil, lastErr
+}
+
+// familySteps names each IP family's run in the connection report.
+var familySteps = map[string]youtube.Step{
+	"": youtube.StepYtDlp, "tcp4": youtube.StepYtDlpV4, "tcp6": youtube.StepYtDlpV6,
+}
+
+// attempt runs yt-dlp once over dialNet and reads its answer.
+func (c *Client) attempt(ctx context.Context, exe string, deno *components.Lease, l link.Link, pot POTResult, dialNet string, deadline time.Time) (*platform.Media, error) {
+	out, warn, err := c.run(ctx, exe, deno, l, pot, dialNet, deadline)
+	if err != nil {
+		return nil, err
+	}
+	m, err := c.parse(ctx, out, l, dialNet)
+	if err != nil {
+		return nil, err
+	}
+	if l.Platform == link.YouTube && deno == nil && len(c.JSRuntimes) == 0 && needsJS(warn) && offeredClass(m) <= maxWithoutJS {
+		return nil, apperr.NeedTool(string(components.Deno), "the YouTube fallback needs a JavaScript runtime")
+	}
+	return m, nil
 }
 
 // shared follows a share link of Instagram to its post, never off Instagram.
@@ -233,12 +266,8 @@ var extractors = map[link.Platform]string{
 	link.YouTube: `youtube.*`, link.TikTok: `(vm\.)?tiktok.*`, link.Instagram: `instagram.*`, link.Facebook: `facebook.*`, link.X: `twitter.*`,
 }
 
-func (c *Client) run(ctx context.Context, exe string, deno *components.Lease, l link.Link, pot POTResult, dialNet string) ([]byte, []byte, error) {
-	timeout := c.Timeout
-	if timeout == 0 {
-		timeout = 2 * time.Minute
-	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+func (c *Client) run(ctx context.Context, exe string, deno *components.Lease, l link.Link, pot POTResult, dialNet string, deadline time.Time) ([]byte, []byte, error) {
+	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	args := []string{"--ignore-config", "--no-plugin-dirs", "--no-js-runtimes"}
 	if len(c.JSRuntimes) > 0 {
@@ -273,7 +302,9 @@ func (c *Client) run(ctx context.Context, exe string, deno *components.Lease, l 
 	}
 	defer removeRunDir(work)
 	args = append(args, "--cache-dir", filepath.Join(work, "yt-dlp"))
-	env = append(env, "DENO_DIR="+filepath.Join(work, "deno"))
+	// The JavaScript runtime's script goes there too: a run that is ended
+	// early does not remove it.
+	env = append(env, "DENO_DIR="+filepath.Join(work, "deno"), "TMPDIR="+work)
 	args = append(args, "--use-extractors", extractors[l.Platform], "--no-playlist", "--socket-timeout", "30", "-J", "--", l.URL)
 	stdout := &tool.Limited{Max: maxJSON}
 	stderr := &tool.Limited{Max: maxStderr}
@@ -298,8 +329,8 @@ func (c *Client) run(ctx context.Context, exe string, deno *components.Lease, l 
 }
 
 // rules map yt-dlp's error lines to Keepin's codes, first match wins. A
-// refusal, a sign-in or a verification stops the job (PRD 6.1); none is
-// retried another way.
+// refusal, a sign-in or a verification stops the job (PRD 6.1). Only for
+// YouTube is a refused run tried once more over IPv4 and over IPv6.
 var rules = []struct {
 	re   *regexp.Regexp
 	code apperr.Code
@@ -687,6 +718,9 @@ func stream(f format, p link.Platform, mediaDur time.Duration) (platform.Stream,
 		s.AudioDubbed = isDubbedNote(noteLow)
 		s.AudioOriginal = isExplicitOriginalNote(noteLow)
 	}
+	if p == link.YouTube {
+		s.Identity = youtubeIdentity(f.URL)
+	}
 	if p == link.TikTok {
 		// TikTok's media servers answer 403 to every client but yt-dlp's
 		// own, whatever the headers and cookies (Phase 3 tests): yt-dlp
@@ -701,6 +735,17 @@ func stream(f format, p link.Platform, mediaDur time.Duration) (platform.Stream,
 		s.Bitrate = int64(f.Approx * 8 / mediaDur.Seconds())
 	}
 	return s, ""
+}
+
+// youtubeIdentity is the version of a YouTube stream: its URL names the
+// time the native route calls lastModified, so that a download goes on
+// from its saved bytes whichever route read it.
+func youtubeIdentity(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || !strings.HasSuffix(u.Hostname(), ".googlevideo.com") {
+		return ""
+	}
+	return u.Query().Get("lmt")
 }
 
 func isDubbedNote(noteLow string) bool {

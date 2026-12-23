@@ -169,7 +169,7 @@ func (d *Diagnostics) received(r *requestInfo, res *http.Response) {
 func (d *Diagnostics) String() string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if len(d.requests) == 0 {
+	if len(d.requests) == 0 && len(d.steps) == 0 {
 		return ""
 	}
 	var lines []string

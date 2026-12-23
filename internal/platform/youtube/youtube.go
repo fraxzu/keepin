@@ -4,8 +4,8 @@
 // (github.com/fzn0x/mixmusic, docs/streams.md): this client's stream URLs
 // play as given, with no signature or challenge to solve, so no JavaScript
 // runtime is needed. Videos it gets no direct streams of go to the yt-dlp
-// fallback (Phase 3); this package never tries another route to get around
-// a refusal.
+// fallback (Phase 3), as does YouTube's bot check; this package itself
+// never tries another route after a refusal.
 package youtube
 
 import (
@@ -173,8 +173,8 @@ func (c *Client) Fetch(ctx context.Context, videoID string) (*platform.Media, er
 	}
 	diagnostics(ctx).player(ans.PlayabilityStatus.Status)
 	// A refusal, a sign-in or a verification (such as YouTube's bot check)
-	// stops here: the request is not repeated, and no other route is tried
-	// around it (PRD 6.1).
+	// stops here: the request is not repeated. The engine takes only the
+	// bot check on to the yt-dlp fallback (PRD 6.1).
 	if err := playability(ans); err != nil {
 		if ans.PlayabilityStatus.Status == "LOGIN_REQUIRED" {
 			c.ResetVisitor()

@@ -263,8 +263,9 @@ func (d *Downloader) Fetch(ctx context.Context, src Source, dst *os.File, start 
 				if next.Size == 0 {
 					next.Size = src.Size
 				}
-				// The renewed URL must serve the same representation.
-				next.Chunk, next.DialNetwork, next.Validators, next.Saved = src.Chunk, src.DialNetwork, src.Validators, src.Saved
+				// The renewed URL must serve the same representation. It keeps its
+				// own DialNetwork: it was given to an address of that IP family.
+				next.Chunk, next.Validators, next.Saved = src.Chunk, src.Validators, src.Saved
 				src = next
 				attempt = -1
 				continue

@@ -983,7 +983,7 @@ func (m *Manager) renewed(e *entry, gen int, fresh *platform.Media) {
 			s := &streams[i]
 			for _, f := range fresh.Streams {
 				if f.ID == s.ID && f.AudioTrack == s.AudioTrack && f.Identity == s.Identity && f.Size == s.Size {
-					s.URL, s.Header = f.URL, f.Header
+					s.URL, s.Header, s.DialNetwork = f.URL, f.Header, f.DialNetwork
 				}
 			}
 		}

@@ -429,3 +429,26 @@ func TestFetchStall(t *testing.T) {
 		})
 	}
 }
+
+// A renewed URL was given to an address of its own IP family: it is asked
+// over that one, not over the family of the URL it replaces.
+func TestRenewedSourceKeepsItsFamily(t *testing.T) {
+	data := testData(1_000)
+	srv := rangeServer(t, data, func(w http.ResponseWriter, r *http.Request, _, _ int64) bool {
+		if strings.Contains(r.URL.RawQuery, "old") {
+			w.WriteHeader(http.StatusForbidden)
+			return true
+		}
+		return false
+	})
+	// The server has no IPv6 address, so only a request over IPv6 fails.
+	for family, want := range map[string]apperr.Code{"tcp4": "", "tcp6": apperr.Offline} {
+		src := Source{URL: srv.URL + "/?old", Size: int64(len(data))}
+		_, err := newDL(srv).Fetch(context.Background(), src, tempFile(t), 0, nil, func(context.Context) (Source, error) {
+			return Source{URL: srv.URL + "/?new", Size: int64(len(data)), DialNetwork: family}, nil
+		})
+		if apperr.CodeOf(err) != want {
+			t.Errorf("renewed for %s: %v", family, err)
+		}
+	}
+}
