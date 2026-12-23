@@ -20,8 +20,8 @@ keeps every version there listed here.
   Appearance: *Calm*, *Compact* or *Gallery*.
 - On Windows, a paused download shows how far it got.
 - Spanish, Russian, Hindi, Brazilian Portuguese and Simplified Chinese can be
-  chosen as the language, on Windows and Android. Texts a language does not have
-  yet show in English.
+  chosen as the language, on Windows and Android. The release notes in the app
+  stay in Indonesian and English.
 
 ### Changed
 

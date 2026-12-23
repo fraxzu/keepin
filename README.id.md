@@ -44,7 +44,7 @@ Keepin masih **beta publik**. Baca [masalah yang diketahui](README.md#known-issu
 - **Antrean** dengan jeda, lanjut, dan coba lagi. Unduhan yang terhenti dilanjutkan dari data yang sudah tersimpan.
 - **Riwayat** dengan pencarian dan filter platform.
 - **Kecil dan native:** satu program Go dengan [MyGo](https://github.com/egoist/mygo), tanpa mesin peramban di dalamnya.
-- Aplikasinya tersedia dalam bahasa Indonesia dan Inggris, dengan tema terang dan gelap.
+- Aplikasinya tersedia dalam tujuh bahasa, termasuk Indonesia dan Inggris, dengan tema terang dan gelap.
 
 <a id="download"></a>
 

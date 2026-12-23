@@ -32,7 +32,8 @@ run time. The comparison that preceded the decision is kept in
 │   link · fsutil · apperr · platform                           │
 │   jobs (queue, queue.json) · history · settings · i18n        │
 │   update (signed manifest, daily check) · diag (local logs)   │
-│   owned (ledger of Keepin's own files)                        │
+│   owned (ledger of Keepin's own files) · pictures (JPEG       │
+│   thumbnails of the queue and history)                        │
 └───────────────────────────────────────────────────────────────┘
 ```
 

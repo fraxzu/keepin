@@ -74,7 +74,7 @@ These are the Windows app's; [Android](#android) has its own list below.
 - **Updates.** Signed release manifests, verified downloads,
   automatic rollback, Stable and Beta channels, and What's New after each
   update.
-- **Built for everyone.** Indonesian and English, light and dark themes,
+- **Built for everyone.** Seven interface languages, light and dark themes,
   full keyboard use (`Ctrl+L`, `Ctrl+J`, `Ctrl+H`, `Ctrl+,`), screen
   reader labels, and layouts from 560 px wide at any display scale.
 
@@ -171,7 +171,8 @@ MyGo. It needs Android 8 or later on an ARM64 phone.
   app was closed or the connection was lost.
 - Links from other apps through the Share sheet, a history with search, and
   copies to the gallery (Android 10 and later) or a folder you choose.
-- Indonesian and English, light and dark.
+- Seven languages (Indonesia, English, Español, Русский, हिन्दी,
+  Português (Brasil) and 简体中文), light and dark.
 
 <table>
   <tr>
