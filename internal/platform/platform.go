@@ -99,6 +99,9 @@ type Stream struct {
 	// "yt-dlp" where only yt-dlp's client is served (TikTok's media
 	// servers refuse other clients' connections).
 	Fetcher string
+	// DialNetwork, when set ("tcp4" or "tcp6"), pins media transfers to
+	// that IP family.
+	DialNetwork string
 }
 
 // HasVideo reports whether the stream carries video.

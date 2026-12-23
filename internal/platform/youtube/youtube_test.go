@@ -440,3 +440,60 @@ func TestTraceOutputHasNoURLs(t *testing.T) {
 		t.Fatalf("trace leaked URL, visitor token or video ID: %q", out)
 	}
 }
+
+func TestResetVisitorAndLoginRequired(t *testing.T) {
+	var visitorCalls atomic.Int32
+	var status atomic.Value
+	status.Store("LOGIN_REQUIRED")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/visitor_id") {
+			n := visitorCalls.Add(1)
+			fmt.Fprintf(w, `{"responseContext":{"visitorData":"v-%d"}}`, n)
+			return
+		}
+		st := status.Load().(string)
+		ans := answer(st, "Sign in to confirm you're not a bot", "")
+		json.NewEncoder(w).Encode(ans)
+	}))
+	defer srv.Close()
+
+	c := New()
+	c.BaseURL = srv.URL
+
+	v1, err := c.VisitorData(context.Background())
+	if err != nil || v1 != "v-1" {
+		t.Fatalf("first VisitorData = %q, %v", v1, err)
+	}
+	// Cached visitorData is reused while valid.
+	v1b, err := c.VisitorData(context.Background())
+	if err != nil || v1b != "v-1" || visitorCalls.Load() != 1 {
+		t.Fatalf("cached VisitorData = %q (%d calls), %v", v1b, visitorCalls.Load(), err)
+	}
+	// LOGIN_REQUIRED resets the cached visitorData for subsequent lookups.
+	_, err = c.Fetch(context.Background(), id)
+	if apperr.RefusalOf(err) != apperr.VerifyHuman {
+		t.Fatalf("Fetch = %v, want VerifyHuman", err)
+	}
+	status.Store("OK")
+	v2, err := c.VisitorData(context.Background())
+	if err != nil || v2 != "v-2" || visitorCalls.Load() != 2 {
+		t.Fatalf("after LOGIN_REQUIRED VisitorData = %q (%d calls), %v", v2, visitorCalls.Load(), err)
+	}
+	c.ResetVisitor()
+	v3, err := c.VisitorData(context.Background())
+	if err != nil || v3 != "v-3" || visitorCalls.Load() != 3 {
+		t.Fatalf("after ResetVisitor VisitorData = %q (%d calls), %v", v3, visitorCalls.Load(), err)
+	}
+}
+
+func TestNewTransportDialNetwork(t *testing.T) {
+	for _, netName := range []string{"", "tcp4", "tcp6"} {
+		tr := NewTransport(netName)
+		if tr == nil {
+			t.Fatalf("NewTransport(%q) returned nil", netName)
+		}
+		if (netName == "tcp4" || netName == "tcp6") && tr.DialContext == nil {
+			t.Fatalf("NewTransport(%q) did not set DialContext", netName)
+		}
+	}
+}

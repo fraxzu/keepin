@@ -31,7 +31,7 @@ func main() {
 		if err != nil || root == "" {
 			log.Fatalf("Keepin storage unavailable: %v", err)
 		}
-		a := newApp(root, newEngine(), realPhone{})
+		a := newApp(root, newEngineFor(realPhone{}), realPhone{})
 		a.version = mygo.App.Version()
 		a.updates = newUpdates(newUpdater(root, a.version, a.prefs.Peek().UpdateChannel))
 		closed := make(chan struct{})
@@ -85,12 +85,13 @@ func fontFile(root string) string {
 // theirs are smaller than the desktop's 10 MB.
 const maxChunk = 2 << 20
 
-func newEngine() nativeEngine {
+func newEngine() nativeEngine { return newEngineFor(nil) }
+
+func newEngineFor(ph device) nativeEngine {
 	e := engine.New(hostfs.Local{})
 	e.MaxChunk = maxChunk
 	// These two are read here, and share the connections that a change of
-	// network closes. The yt-dlp in the app reads the others, never YouTube:
-	// that takes more than Python (PRD 6.1).
+	// network closes.
 	tk, fb := tikwm.New(), facebook.New()
 	tk.HTTP.Transport, fb.HTTP.Transport = e.YouTube.HTTP.Transport, e.YouTube.HTTP.Transport
 	e.Readers = map[link.Platform]engine.Reader{link.TikTok: tk, link.Facebook: fb}
@@ -98,11 +99,24 @@ func newEngine() nativeEngine {
 		e.MP3 = mp3.Convert
 	}
 	t := newYtDlp()
+	var guard *botGuard
 	if t != nil {
-		c := &ytdlp.Client{Runner: t, Tools: t, HTTP: e.HTTP}
+		c := &ytdlp.Client{
+			Runner:          t,
+			Tools:           t,
+			HTTP:            e.HTTP,
+			JSRuntimes:      t.jsRuntimes(),
+			YouTubeClients:  "mweb,web_safari,web_embedded,tv_simply,android_vr,visionos",
+			RetryIPFamilies: true,
+		}
+		if ph != nil {
+			guard = newBotGuard(e.YouTube.HTTP, ph)
+			c.POTProvider = guard.pot
+		}
+		e.YtDlp = c
 		e.Readers[link.Instagram], e.Readers[link.X] = c, c
 	}
-	return nativeEngine{e, t}
+	return nativeEngine{e, t, guard}
 }
 
 // device is what the app asks of the phone; tests replace it.
@@ -125,6 +139,8 @@ type device interface {
 	// Install hands an APK of Keepin to Android's installer. It returns
 	// false when the user did not allow Keepin to install apps.
 	Install(ctx context.Context, path string) (bool, error)
+	BGSnapshot(ctx context.Context, interpreterJS, program, globalName string) (string, error)
+	BGMint(ctx context.Context, integrityTokenB64, contentBinding string) (string, error)
 }
 
 type realPhone struct{}
@@ -158,6 +174,12 @@ func (realPhone) Play(path, mime string) error  { return phone.Play(path, mime) 
 func (realPhone) OpenExternal(url string) error { return mygo.Shell.OpenExternal(url) }
 func (realPhone) Install(ctx context.Context, path string) (bool, error) {
 	return phone.Install(ctx, path)
+}
+func (realPhone) BGSnapshot(ctx context.Context, interpreterJS, program, globalName string) (string, error) {
+	return phone.BGSnapshot(ctx, interpreterJS, program, globalName)
+}
+func (realPhone) BGMint(ctx context.Context, integrityTokenB64, contentBinding string) (string, error) {
+	return phone.BGMint(ctx, integrityTokenB64, contentBinding)
 }
 
 // storage names the app's folders under its private data folder.

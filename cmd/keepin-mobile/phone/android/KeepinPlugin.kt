@@ -107,6 +107,18 @@ class KeepinPlugin : MyGoPlugin {
             "hasGallery" -> reply.success(Build.VERSION.SDK_INT >= 29)
             "install" -> install(File(args.getString("path")), reply)
             "gallery" -> gallery(File(args.optString("path")), args.optString("name"), args.optString("mime"), reply)
+            "bgSnapshot" -> KeepinBotGuard.snapshot(
+                PluginHost.context,
+                args.getString("interpreterJs"),
+                args.getString("program"),
+                args.getString("globalName"),
+                reply,
+            )
+            "bgMint" -> KeepinBotGuard.mint(
+                args.getString("integrityToken"),
+                args.getString("contentBinding"),
+                reply,
+            )
             else -> reply.failure(PluginFailure("NoMethod", method))
         }
     }

@@ -14,6 +14,10 @@ keeps every version there listed here.
 ### Changed
 
 - On Android, the format tiles fill every row, so none ends in a gap.
+- When YouTube asks to verify that you are not a bot, Keepin now reads the
+  video through yt-dlp instead of stopping, on Android without a sign-in.
+  Other refusals still stop.
+- The connection details list the steps of that fallback and how each ended.
 
 ## [0.5.0-beta.2] - 2026-12-23
 

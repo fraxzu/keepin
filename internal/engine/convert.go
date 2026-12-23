@@ -13,7 +13,6 @@ import (
 
 	"keepin.my.id/desktop/internal/apperr"
 	"keepin.my.id/desktop/internal/components"
-	"keepin.my.id/desktop/internal/link"
 	"keepin.my.id/desktop/internal/media/mp3check"
 	"keepin.my.id/desktop/internal/media/mp4check"
 	"keepin.my.id/desktop/internal/media/mp4mux"
@@ -22,7 +21,6 @@ import (
 	"keepin.my.id/desktop/internal/planner"
 	"keepin.my.id/desktop/internal/platform"
 	"keepin.my.id/desktop/internal/tool"
-	"keepin.my.id/desktop/internal/transfer"
 )
 
 // toMP3 converts the downloaded audio to MP3 with FFmpeg, or with the host's
@@ -204,30 +202,6 @@ func probeFile(path string) (*mp4probe.Info, error) {
 		}
 		return b[:k], st.Size(), nil
 	})
-}
-
-// ytdlpRefresher reads the media through yt-dlp again for a new URL of the
-// same format, when the old one expired (PRD 8.2).
-func (e *Engine) ytdlpRefresher(m *platform.Media, s platform.Stream) transfer.Refresh {
-	if e.YtDlp == nil {
-		return nil
-	}
-	return func(ctx context.Context) (transfer.Source, error) {
-		l, err := link.Parse(m.PageURL)
-		if err != nil {
-			return transfer.Source{}, err
-		}
-		fresh, err := e.YtDlp.Fetch(ctx, l)
-		if err != nil {
-			return transfer.Source{}, err
-		}
-		for _, f := range fresh.Streams {
-			if f.ID == s.ID {
-				return transfer.Source{URL: f.URL, Header: f.Header, Size: f.Size, Identity: f.Identity}, nil
-			}
-		}
-		return transfer.Source{}, apperr.New(apperr.RestartNeeded, "the format is no longer offered")
-	}
 }
 
 // fetchWithYtDlp has yt-dlp transfer a stream that only its client is

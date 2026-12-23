@@ -42,7 +42,10 @@ func size(n int64) string {
 }
 
 var connectionWords = strings.NewReplacer("Sesi pengunjung baru", "New visitor session", "Sesi pengunjung dipakai lagi", "Visitor session used again",
-	"Koneksi dipakai lagi", "Connection used again", "Sesi · ", "Session · ", "tanpa respons", "no answer")
+	"Koneksi dipakai lagi", "Connection used again", "Sesi · ", "Session · ", "tanpa respons", "no answer",
+	// How a step of the fallback route ended (youtube.NoteStep).
+	" · berhasil", " · worked", " · gagal", " · failed", " · dibatalkan", " · cancelled", " · diminta verifikasi", " · asked to verify",
+	" · ditolak", " · refused", " · diminta menunggu", " · asked to wait", " · tidak tersambung", " · not connected")
 
 // reportText is the core's report of a lookup in the app's language.
 func reportText(report string) string {
