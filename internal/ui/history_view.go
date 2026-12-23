@@ -168,7 +168,7 @@ func historyOpen(m *Model, get func() history.Entry, missing func() bool) {
 
 // historyForget takes an entry off the list; its file stays.
 func historyForget(m *Model, key string, get func() history.Entry) {
-	removeButton(m, "history.forget", func() { m.forget(key) }).
+	removeButton(func() { m.forget(key) }).
 		Label(m.tf("history.forget.of", func() []any { return []any{get().Title} })).Tooltip(m.t("history.forget"))
 }
 

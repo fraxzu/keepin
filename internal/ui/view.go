@@ -321,7 +321,7 @@ func jobRemove(m *Model, id int, get func() jobs.Job) {
 		st := get().State
 		return st.Finished() || st.Attention() || st == jobs.Paused || st == jobs.WaitingNetwork
 	}, func() {
-		removeButton(m, "job.remove", func() { m.d.Jobs.Remove(id) }).
+		removeButton(func() { m.d.Jobs.Remove(id) }).
 			Label(m.tf("job.remove.of", func() []any { return []any{jobName(get())} })).Tooltip(m.t("job.remove"))
 	})
 }

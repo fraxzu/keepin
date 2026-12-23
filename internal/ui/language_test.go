@@ -96,5 +96,16 @@ func TestLanguageShots(t *testing.T) {
 		n := newHarness(t, 560, 520, true, st)
 		n.tt.SetScale(1.5)
 		n.shot("bahasa-" + st.Language + "-sempit")
+		// The queue and history of each layout, where the buttons are tight.
+		for _, layout := range layoutOrder {
+			st.Layout = layout
+			q := newP4Harness(t, p4Opts{jobs: picJobs(), hist: p4History(), pics: somePictures(), st: st})
+			q.tt.Key(ui.Cmd, ui.KeyJ)
+			q.settle()
+			q.shot("bahasa-" + st.Language + "-antrean-" + layout)
+			q.tt.Key(ui.Cmd, ui.KeyH)
+			q.settle()
+			q.shot("bahasa-" + st.Language + "-riwayat-" + layout)
+		}
 	}
 }

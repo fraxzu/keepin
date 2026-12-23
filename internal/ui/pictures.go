@@ -146,16 +146,12 @@ func rowPad(m *Model, calm, compact float64) func() float64 {
 	}
 }
 
-// removeButton takes a row or a card off its list. Only the calm layout has
-// room for its text; the others show the cross, named by its tooltip.
-func removeButton(m *Model, key string, remove func()) ui.Element {
+// removeButton takes a row or a card off its list: a cross, which its
+// tooltip explains and its label names, as the words would push the other
+// buttons onto a line of their own.
+func removeButton(remove func()) ui.Element {
 	b := ui.ButtonBase().OnClick(remove).Style(ghostPill, smallPill, s.PaddingX(10))
-	b.Children(func() {
-		ui.Icon(iconClose).Style(s.Width(18), s.Height(18))
-		ui.Show(func() bool { return m.layout.Get() == settings.LayoutCalm }, func() {
-			ui.Text(m.t(key)).Style(s.NoWrap(true))
-		})
-	})
+	b.Children(func() { ui.Icon(iconClose).Style(s.Width(18), s.Height(18)) })
 	return b
 }
 

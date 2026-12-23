@@ -43,7 +43,7 @@ var languages = []Language{
 // TranslationsComplete makes the tests of both apps fail for every text a
 // language lacks. While it is false they only count them, and the app
 // shows the English text.
-const TranslationsComplete = false
+const TranslationsComplete = true
 
 // Languages returns the languages of the interface, in the order to show.
 func Languages() []Language { return append([]Language(nil), languages...) }
