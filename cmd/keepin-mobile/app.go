@@ -110,6 +110,7 @@ type app struct {
 	field         *ui.Signal[*phone.LinkField]
 	looking       *ui.Signal[bool]
 	connection    *ui.Signal[phone.Connection]
+	noGallery     *ui.Signal[bool] // Android 8 and 9
 	diagnostic    *ui.Signal[string]
 	details       *ui.Signal[bool] // the diagnostic is unfolded
 	refused       *ui.Signal[string]
@@ -150,7 +151,7 @@ func newApp(root string, eng jobs.Engine, ph device) *app {
 		field:      ui.NewSignal[*phone.LinkField](nil),
 		looking:    ui.NewSignal(false),
 		diagnostic: ui.NewSignal(""), details: ui.NewSignal(false),
-		connection: ui.NewSignal(phone.Connection{}), refused: ui.NewSignal(""),
+		connection: ui.NewSignal(phone.Connection{}), refused: ui.NewSignal(""), noGallery: ui.NewSignal(false),
 		lookup: ui.NewSignal[*engine.Lookup](nil), selected: ui.NewSignal(0),
 		thumb: ui.NewSignal[*ui.Bitmap](nil), thumbErr: ui.NewSignal(false),
 		jobs:   ui.NewSignalFunc[[]jobs.Job](nil, nil),

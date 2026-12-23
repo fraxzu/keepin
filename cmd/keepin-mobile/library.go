@@ -121,7 +121,8 @@ func (a *app) savedFiles() ([]os.FileInfo, error) {
 	}
 	var files []os.FileInfo
 	for _, e := range entries {
-		if !e.Type().IsRegular() || strings.HasPrefix(e.Name(), ".") {
+		// A title may begin with dots; any other hidden file is not a result.
+		if !e.Type().IsRegular() || strings.HasPrefix(e.Name(), ".") && !isMedia(e.Name()) {
 			continue
 		}
 		if f, err := e.Info(); err == nil && f.Size() > 0 {
@@ -130,6 +131,10 @@ func (a *app) savedFiles() ([]os.FileInfo, error) {
 	}
 	slices.SortStableFunc(files, func(a, b os.FileInfo) int { return b.ModTime().Compare(a.ModTime()) })
 	return files, nil
+}
+
+func isMedia(name string) bool {
+	return slices.Contains([]string{".mp4", ".m4a", ".mp3", ".webm"}, strings.ToLower(filepath.Ext(name)))
 }
 
 func (a *app) entryOf(f os.FileInfo) history.Entry {
@@ -236,7 +241,8 @@ func (a *app) finished(j jobs.Job) {
 		defer a.service.copying(-1)
 		ctx := context.Background()
 		if prefs.Gallery {
-			if _, err := a.phone.Gallery(ctx, j.Path, name, mimeOf(name)); err != nil {
+			// Android 8 and 9 have none, and the settings do not offer it.
+			if _, err := a.phone.Gallery(ctx, j.Path, name, mimeOf(name)); err != nil && !errors.Is(err, errors.ErrUnsupported) {
 				log.Printf("keepin: gallery: %v", err)
 				a.onUI(func() {
 					a.toast(tr("Gagal menyimpan ke galeri. File tetap ada di Keepin.", "Could not save to the gallery. The file is still in Keepin."), "", nil)
@@ -328,6 +334,16 @@ func (a *app) saveCopy(r row) string {
 		return tr("Salinan tersimpan.", "Copy saved.")
 	}
 	return ""
+}
+
+// askGallery learns whether this phone has a gallery Keepin can write to.
+func (a *app) askGallery() {
+	has, err := a.phone.HasGallery(context.Background())
+	if err != nil {
+		log.Printf("keepin: gallery: %v", err)
+		return
+	}
+	a.onUI(func() { a.noGallery.Set(!has) })
 }
 
 func (a *app) toGallery(r row) {

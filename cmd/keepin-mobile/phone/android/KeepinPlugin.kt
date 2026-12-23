@@ -104,6 +104,7 @@ class KeepinPlugin : MyGoPlugin {
             "copyTo" -> away(reply, "Copy") {
                 copyTo(Uri.parse(args.getString("folder")), File(args.getString("path")), args.getString("name"), args.getString("mime"))
             }
+            "hasGallery" -> reply.success(Build.VERSION.SDK_INT >= 29)
             "install" -> install(File(args.getString("path")), reply)
             "gallery" -> gallery(File(args.optString("path")), args.optString("name"), args.optString("mime"), reply)
             else -> reply.failure(PluginFailure("NoMethod", method))

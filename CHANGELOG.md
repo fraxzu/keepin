@@ -49,6 +49,8 @@ Second public beta for Windows, and the first for Android 8 and later (ARM64).
 
 ### Security
 
+- yt-dlp reads only the platform of the link. A post on X without a video made
+  it open the page the post links to.
 - Built with Go 1.27.5, which fixes four vulnerabilities in its HTTP and JSON
   packages that Keepin's code reaches.
 
@@ -61,6 +63,10 @@ Second public beta for Windows, and the first for Android 8 and later (ARM64).
   5 seconds. They used to stay as they were until the connection was given up.
 - A connection to YouTube that died unnoticed, as when a laptop or phone
   sleeps, no longer holds a lookup for 70 seconds and ends it as offline.
+- A download resumed after a restart keeps its saved bytes when reading the
+  link again fails.
+- A YouTube track whose address is renewed stays the chosen one, also when the
+  video lists it a second time with its loudness evened.
 - A video whose picture and sound both need a new address asks YouTube once
   instead of twice.
 - Instagram's share links (`instagram.com/share/…`) are accepted.

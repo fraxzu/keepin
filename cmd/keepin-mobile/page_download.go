@@ -241,7 +241,7 @@ func (a *app) preview(r *engine.Lookup) {
 		a.formats(r)
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.TextColor(s.Palette.TextMuted)).Children(func() {
 			glyph(kui.IconFolder, 18)
-			ui.Text(func() string { return tr("Disimpan di ", "Saved in ") + placeText(a.prefs.Get()) }).
+			ui.Text(func() string { return tr("Disimpan di ", "Saved in ") + placeText(a.places()) }).
 				Style(mutedText(), s.Grow(1), s.Shrink(1), s.Basis(0))
 			ui.ButtonBase().Style(s.MinHeight(40), s.PaddingX(10), s.Radius(round), s.TextColor(s.Palette.Text), s.Pressed(s.Background(s.Palette.SurfacePressed))).
 				Label(tr("Ubah lokasi simpan", "Change where files are saved")).OnClick(func() { a.page.Set(pageSettings) }).Children(func() {

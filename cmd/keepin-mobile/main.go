@@ -38,6 +38,7 @@ func main() {
 		go a.watchUpdates(closed)
 		_ = a.diag.Record(diag.Event{Kind: "start", Version: a.version})
 		a.dress()
+		go a.askGallery()
 		w := mygo.NewWindow(mygo.WindowOptions{Title: "Keepin", Width: 392, Height: 820, Content: ui.View(a.view)})
 		field, err := phone.NewLinkField(w, fontFile(root), func(text string, submit bool) {
 			a.input.Set(text)
@@ -116,6 +117,7 @@ type device interface {
 	Finished(title, text string) error
 	AskNotifications(context.Context) error
 	Gallery(ctx context.Context, path, name, mime string) (string, error)
+	HasGallery(ctx context.Context) (bool, error)
 	SaveCopy(path, name string) (string, error)
 	Share(path string) error
 	Play(path, mime string) error
@@ -138,10 +140,11 @@ func (realPhone) PickFolder(ctx context.Context) (phone.Folder, error) { return 
 func (realPhone) CopyTo(ctx context.Context, folder, path, name, mime string) error {
 	return phone.CopyTo(ctx, folder, path, name, mime)
 }
-func (realPhone) Show(w phone.Work) error                    { return phone.Show(w) }
-func (realPhone) Idle() error                                { return phone.Idle() }
-func (realPhone) Finished(title, text string) error          { return phone.Finished(title, text) }
-func (realPhone) AskNotifications(ctx context.Context) error { return phone.AskNotifications(ctx) }
+func (realPhone) Show(w phone.Work) error                      { return phone.Show(w) }
+func (realPhone) Idle() error                                  { return phone.Idle() }
+func (realPhone) Finished(title, text string) error            { return phone.Finished(title, text) }
+func (realPhone) AskNotifications(ctx context.Context) error   { return phone.AskNotifications(ctx) }
+func (realPhone) HasGallery(ctx context.Context) (bool, error) { return phone.HasGallery(ctx) }
 func (realPhone) Gallery(ctx context.Context, path, name, mime string) (string, error) {
 	return phone.Gallery(ctx, path, name, mime)
 }
