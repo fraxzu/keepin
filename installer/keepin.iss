@@ -46,6 +46,7 @@ OutputBaseFilename=Keepin-Setup-{#AppVersion}
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=keepin.ico
 UninstallDisplayIcon={app}\Keepin.exe
 UninstallDisplayName=Keepin
 ; A running Keepin is asked to close by [Code] (it saves its queue), never

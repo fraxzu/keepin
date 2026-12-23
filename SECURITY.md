@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Keepin Desktop is in public beta. Security fixes go into the newest
+Keepin is in public beta. Security fixes go into the newest
 release, on both the Stable and the Beta channel. Please update before you
 report a problem.
 
@@ -19,7 +19,7 @@ through GitHub:
 (*Security → Advisories → Report a vulnerability*).
 
 Please include:
-- the Keepin version and your Windows version;
+- the Keepin version and your Windows or Android version;
 - what an attacker can do, and under which conditions;
 - the steps or a proof of concept that shows it;
 - whether the problem is already public.
@@ -35,7 +35,7 @@ release a fix before you disclose the problem.
 ## Scope
 
 In scope:
-- **Keepin Desktop itself:** the app, the installer, the portable package
+- **Keepin itself:** the app, the installer, the portable package
   and the update mechanism.
 - **How Keepin handles files.** Keepin must never delete, overwrite or trim
   a file it cannot prove it made.

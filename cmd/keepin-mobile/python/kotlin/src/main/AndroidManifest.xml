@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Merged into the app's manifest. The history, the queue and the diagnostics
+     stay on the phone, as the app says: no backup to an account and no copy to
+     another device. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/keepin_data_extraction" />
+</manifest>

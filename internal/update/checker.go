@@ -42,6 +42,9 @@ const (
 // ErrNoChannel marks a channel this Keepin does not know.
 var ErrNoChannel = errors.New("update: unknown release channel")
 
+// errNoRelease is the answer for a channel nothing was published on.
+var errNoRelease = errors.New("update: no release on this channel")
+
 // ValidChannel reports whether ch is a release channel.
 func ValidChannel(ch string) bool { return ch == ChannelStable || ch == ChannelBeta }
 
@@ -115,7 +118,8 @@ type State struct {
 	// come from; empty is Stable (Keepin 0.5.0-beta.1 and before).
 	Channel string `json:"channel,omitempty"`
 	// CheckedAt is the last check that succeeded; FailedAt and Failure the
-	// last that did not, when it came after ("offline", "refused").
+	// last that did not, when it came after: "offline", "refused", or
+	// "none" for a channel without a release.
 	CheckedAt time.Time `json:"checkedAt,omitempty"`
 	FailedAt  time.Time `json:"failedAt,omitempty"`
 	Failure   string    `json:"failure,omitempty"`
@@ -380,10 +384,11 @@ func (c *Checker) Due() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.cfg.Now()
-	if !c.st.FailedAt.IsZero() && c.st.FailedAt.After(c.st.CheckedAt) && now.Sub(c.st.FailedAt) < retryAfter {
+	// A time still to come was written while the clock was wrong.
+	if !c.st.FailedAt.IsZero() && !c.st.FailedAt.After(now) && c.st.FailedAt.After(c.st.CheckedAt) && now.Sub(c.st.FailedAt) < retryAfter {
 		return false
 	}
-	return c.st.CheckedAt.IsZero() || now.Sub(c.st.CheckedAt) >= Every
+	return c.st.CheckedAt.IsZero() || c.st.CheckedAt.After(now) || now.Sub(c.st.CheckedAt) >= Every
 }
 
 // manifestCopy is ch's last valid manifest kept, in Dir: manifest.json
@@ -450,6 +455,9 @@ func (c *Checker) Check(ctx context.Context) (*Artifact, error) {
 			errors.Is(err, ErrDowngrade) || errors.Is(err, ErrFormat) || errors.Is(err, ErrChannel) ||
 			errors.Is(err, ErrNewer) || errors.Is(err, ErrUnsafeAddr) {
 			next.Failure = "refused"
+		}
+		if errors.Is(err, errNoRelease) {
+			next.Failure = "none"
 		}
 		if errors.Is(err, ErrDowngrade) {
 			next.Available, next.Ready = nil, ""
@@ -535,6 +543,9 @@ func (c *Checker) fetch(ctx context.Context, ch string) ([]byte, error) {
 		return nil, err
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusNotFound {
+		return nil, errNoRelease
+	}
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("update: the manifest server answered %d", res.StatusCode)
 	}

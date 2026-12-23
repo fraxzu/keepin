@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"keepin.my.id/desktop/internal/apperr"
@@ -489,21 +488,10 @@ func writable(dir string) error {
 	return os.Remove(name)
 }
 
-// appIcon draws Keepin's mark for the title bar and taskbar.
+// appIcon is Keepin's icon for the title bar and taskbar.
 func appIcon() []byte {
-	img := ui.Render(func() {
-		// Keep the window background out of the rounded icon's corners.
-		theme := ui.LightTheme()
-		theme.Background = s.Transparent
-		ui.Current().SetTheme(theme)
-
-		ui.Column().Style(s.Width(64), s.Height(64), s.Align(s.Center), s.Justify(s.Center),
-			s.Background(s.Hex("#15110C")), s.Radius(16)).Children(func() {
-			kui.LogoMark(s.Hex("#FFFFFF"), 44)
-		})
-	}, 64, 64, 1)
 	var buf bytes.Buffer
-	if err := png.Encode(&buf, img); err != nil {
+	if err := png.Encode(&buf, kui.AppIcon(64)); err != nil {
 		return nil
 	}
 	return buf.Bytes()

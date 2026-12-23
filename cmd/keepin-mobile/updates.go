@@ -216,6 +216,8 @@ func (a *app) updateText() string {
 		return tr("Versi ", "Version ") + st.Available.Version + tr(" tersedia · ", " is available · ") + size(st.Available.Size)
 	case st.Failure == "refused":
 		return tr("Pembaruan terakhir ditolak: tidak lolos verifikasi. Versi ini tetap dipakai.", "The last update was refused: it did not verify. This version stays in use.")
+	case st.Failure == "none":
+		return tr("Belum ada rilis di kanal ini. Versi ini tetap dipakai.", "No release on this channel yet. This version stays in use.")
 	case st.Failure != "":
 		return tr("Pemeriksaan terakhir gagal: server pembaruan tidak terjangkau. Ketuk untuk mencoba lagi.", "The last check failed: the update server could not be reached. Tap to try again.")
 	case st.CheckedAt.IsZero():

@@ -878,7 +878,7 @@ func (m *Manager) lookup(ctx context.Context, e *entry, gen int) {
 	}
 	e.busy, e.cancel = false, nil
 	if err != nil {
-		m.failLocked(e, err)
+		m.failLocked(e, err, false)
 		return
 	}
 	e.netTries = 0
@@ -946,7 +946,7 @@ func (m *Manager) run(ctx context.Context, e *entry, gen int) {
 	e.busy, e.cancel = false, nil
 	e.job.Speed, e.job.ETA = 0, -1
 	if err != nil {
-		m.failLocked(e, err)
+		m.failLocked(e, err, true)
 		return
 	}
 	e.cp, e.netTries = nil, 0
@@ -995,8 +995,10 @@ func (m *Manager) checkpoint(e *entry, gen int, cp engine.Checkpoint) {
 		return
 	}
 	finalizing := (cp.Final != "") != (e.cp != nil && e.cp.Final != "")
+	if stored(&cp) > stored(e.cp) {
+		e.netTries = 0 // bytes moved: the connection is back
+	}
 	e.cp = &cp
-	e.netTries = 0 // bytes moved: the connection is back
 	m.mu.Unlock()
 	if finalizing {
 		// The name claimed for the result is on disk before the result
@@ -1008,7 +1010,9 @@ func (m *Manager) checkpoint(e *entry, gen int, cp engine.Checkpoint) {
 	m.dirty()
 }
 
-func (m *Manager) failLocked(e *entry, err error) {
+// failLocked takes in a failure of a run, or of a lookup, which touches no
+// saved bytes: they stay for the next try.
+func (m *Manager) failLocked(e *entry, err error, ran bool) {
 	code := apperr.CodeOf(err)
 	defer func() {
 		// What shows as kept is what is confirmed on disk: a range under
@@ -1056,7 +1060,11 @@ func (m *Manager) failLocked(e *entry, err error) {
 		e.job.Refusal = apperr.RefusalOf(err)
 		e.job.Done = stored(e.cp)
 	default:
-		e.cp = nil // the run removed its files
+		if ran {
+			e.cp = nil // the run removed its files
+		} else if e.cp != nil {
+			e.job.Done = stored(e.cp)
+		}
 	}
 	if code == apperr.ToolRequired {
 		// The component went missing (removed, or found broken): the job

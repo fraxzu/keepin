@@ -11,6 +11,7 @@ import (
 
 	"keepin.my.id/desktop/internal/apperr"
 	"keepin.my.id/desktop/internal/planner"
+	"keepin.my.id/desktop/internal/platform"
 )
 
 // Stream URLs hold for one network address. After a phone changes networks,
@@ -121,5 +122,30 @@ func TestRenewalEndsWithTheNetwork(t *testing.T) {
 	renew(context.Background(), lk.Media.Streams[1], "old")
 	if got := f.players.Load() - before; got != 2 {
 		t.Fatalf("%d player requests, want 2", got)
+	}
+}
+
+// A track may be listed twice under one ID, once with its loudness evened
+// (DRC). The new address must be the chosen one's.
+func TestRenewalKeepsTheChosenAudio(t *testing.T) {
+	drc := platform.Stream{ID: "140", IsDrc: true, URL: "drc", Size: 9}
+	plain := platform.Stream{ID: "140", URL: "plain", Size: 8}
+	m := &platform.Media{Streams: []platform.Stream{drc, plain}}
+	for _, s := range []platform.Stream{drc, plain} {
+		if got, ok := sourceOf(m, s); !ok || got.URL != s.URL {
+			t.Errorf("DRC %v: %q", s.IsDrc, got.URL)
+		}
+	}
+}
+
+// Without the fallback client, as on Android, the native route's reason is
+// told, not a component nobody can install.
+func TestNoToolIsAskedForWithoutTheFallback(t *testing.T) {
+	f := newFake(t)
+	f.status, f.reason = "A_NEW_STATUS", "?"
+	e := newEngine(f)
+	e.YtDlp = nil
+	if _, err := e.Lookup(context.Background(), "https://youtu.be/"+videoID); err == nil || apperr.CodeOf(err) == apperr.ToolRequired {
+		t.Fatalf("err = %v", err)
 	}
 }

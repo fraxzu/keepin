@@ -77,6 +77,13 @@ func Gallery(ctx context.Context, path, name, mime string) (string, error) {
 	return folder, err
 }
 
+// HasGallery reports whether Gallery works on this phone.
+func HasGallery(ctx context.Context) (bool, error) {
+	var has bool
+	err := mygo.Native(id).Call(ctx, "hasGallery", nil, &has)
+	return has, err
+}
+
 // Folder is one the user picked: how Android names it and how it reads.
 type Folder struct {
 	URI  string `json:"uri"`

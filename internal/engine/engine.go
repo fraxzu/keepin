@@ -231,6 +231,9 @@ func (e *Engine) Lookup(ctx context.Context, text string) (*Lookup, error) {
 	if native != nil && e.YtDlp == nil && ctx.Err() == nil {
 		return native, nil
 	}
+	if err != nil && e.YtDlp == nil {
+		return nil, err // the reason, not a component nobody can install
+	}
 	m, err = e.viaYtDlp(ctx, l)
 	if err != nil {
 		// A component still to install is asked for (the user can say
@@ -1044,7 +1047,7 @@ func (e *Engine) reader(m *platform.Media) func(context.Context) (*platform.Medi
 // sourceOf finds the same stream as s in m.
 func sourceOf(m *platform.Media, s platform.Stream) (transfer.Source, bool) {
 	for _, f := range m.Streams {
-		if f.ID == s.ID && f.AudioTrack == s.AudioTrack {
+		if f.ID == s.ID && f.AudioTrack == s.AudioTrack && f.IsDrc == s.IsDrc {
 			return transfer.Source{URL: f.URL, Header: f.Header, Size: f.Size, Identity: f.Identity}, true
 		}
 	}
