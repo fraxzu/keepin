@@ -195,7 +195,8 @@ MyGo. It needs Android 8 or later on an ARM64 phone.
 To install, open the APK on the phone and allow your browser or file manager
 to install apps. Downloads are kept inside Keepin until you copy them out, and
 go with it when you remove it. The app has been tested on one phone with
-Android 15; Android 8 to 14 are untested.
+Android 15 and, for the most part, on an Android 9 emulator; Android 8 and 10
+to 14 are untested.
 
 ## Updates
 
