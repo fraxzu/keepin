@@ -59,6 +59,10 @@ type Settings struct {
 	// "beta"; empty follows the running version (a pre-release follows
 	// Beta).
 	UpdateChannel string `json:"updateChannel,omitempty"`
+	// UpdateDismissed is the newest version whose update banner the user
+	// closed: the banner comes back only for a newer one. Settings >
+	// Pembaruan offers the update all the same. A newer member of schema 1.
+	UpdateDismissed string `json:"updateDismissed,omitempty"`
 	// Gallery is whether a phone also puts each finished file into its
 	// shared gallery, and CopyTo a folder of the user's, as Android names
 	// it ("content://…"), that gets a copy; CopyToName is how it reads.

@@ -151,4 +151,8 @@ const (
 	// compactWidth the input's actions go to a second row (PRD 5.7).
 	narrowWidth  = 820
 	compactWidth = 640
+	// The heights of the download screen from which the update banner
+	// leaves room for the link field, and for a result under it.
+	bannerRoomIdle = 300
+	bannerRoom     = 420
 )

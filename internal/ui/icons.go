@@ -27,6 +27,7 @@ var (
 	iconClose    = icon(`<path d="M6 6l12 12"/><path d="M18 6 6 18"/>`)
 	iconCheck    = icon(`<path d="m5 12 4.5 4.5L19 7"/>`)
 	iconAlert    = icon(`<path d="M12 3 2 20h20z"/><path d="M12 10v4"/><path d="M12 17h.01"/>`)
+	iconInfo     = icon(`<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/>`)
 	iconBack     = icon(`<path d="M15 5l-7 7 7 7"/>`)
 	iconRetry    = icon(`<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>`)
 	iconQuality  = icon(`<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3z"/>`)

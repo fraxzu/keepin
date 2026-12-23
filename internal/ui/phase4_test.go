@@ -415,6 +415,8 @@ type fakeUpdates struct {
 	checks    int
 	downloads int
 	channel   string
+	// hold, when set, keeps a download at half until it closes.
+	hold chan struct{}
 }
 
 func (f *fakeUpdates) On() bool { return f.on }
@@ -455,8 +457,15 @@ func (f *fakeUpdates) Check(ctx context.Context) (*update.Artifact, error) {
 }
 func (f *fakeUpdates) Download(ctx context.Context, progress func(done, total int64)) (string, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.downloads++
+	hold := f.hold
+	f.mu.Unlock()
+	if hold != nil {
+		progress(1, 2)
+		<-hold
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.err != nil {
 		return "", f.err
 	}
