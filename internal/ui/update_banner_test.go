@@ -299,6 +299,20 @@ func TestUpdateBannerToldOnceAndKeepsTheFocus(t *testing.T) {
 	}
 }
 
+// Found by a check in Settings, the version is said there, not twice.
+func TestUpdateFoundInSettingsIsToldOnce(t *testing.T) {
+	h := bannerHarness(t, 960, 680, false, &fakeUpdates{on: true, offer: offer060()}, "", nil)
+	h.app.m.goTo(scrSettings)
+	h.until("settings", func() bool { return h.tt.HasText("Kanal pembaruan") })
+	h.app.m.checkUpdate(false)
+	h.until("found", func() bool { return h.tt.HasText("Versi 0.6.0 tersedia (21,0 MB).") })
+	if got := h.tt.Announcements(); slices.Contains(got, bannerTitle) {
+		t.Errorf("announced %q", got)
+	}
+	h.app.m.goTo(scrDownload)
+	h.until("banner", func() bool { return h.banner(bannerTitle) })
+}
+
 func TestUpdateBannerInEnglishAndDark(t *testing.T) {
 	up := &fakeUpdates{on: true, offer: offer060(), hold: make(chan struct{})}
 	h := bannerHarness(t, 960, 680, true, up, "", &opened{})

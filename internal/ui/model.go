@@ -1500,10 +1500,13 @@ func (m *Model) setUpd(st update.State) {
 }
 
 // tellUpdate announces the version the banner tells of, once (PRD 5.8).
+// In Settings the status of the check says it already.
 func (m *Model) tellUpdate() {
 	if a := m.updOffer(); a != nil && a.Version != m.updTold {
 		m.updTold = a.Version
-		m.ctx.Announce(updTitle(m.lang.Peek(), a))
+		if m.screen.Peek() != scrSettings {
+			m.ctx.Announce(updTitle(m.lang.Peek(), a))
+		}
 	}
 }
 
