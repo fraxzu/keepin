@@ -1,11 +1,8 @@
-<p align="center"><a href="README.md">English</a> · <a href="README.id.md">Bahasa Indonesia</a> · <strong>简体中文</strong> · <a href="README.hi.md">हिन्दी</a> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <a href="README.ru.md">Русский</a></p>
+<p align="center"><a href="README.md">English</a> · <a href="README.id.md">Bahasa Indonesia</a> · <a href="README.es.md">Español</a> · <a href="README.ru.md">Русский</a> · <a href="README.hi.md">हिन्दी</a> · <a href="README.pt-BR.md">Português (Brasil)</a> · <strong>简体中文</strong></p>
 
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/keepin-mark-dark.svg" />
-  <img src="docs/images/keepin-mark-light.svg" alt="Keepin" width="96" height="96" />
-</picture>
+<img src="docs/images/keepin-mark.svg" alt="Keepin" width="96" height="96" />
 
 # Keepin
 
