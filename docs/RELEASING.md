@@ -80,15 +80,22 @@ the APK carries, and pass the public key to the build:
 go run ./cmd/keepin-mobile/fetch
 $env:MYGO_LDFLAGS = "-X main.updateKeys=$pub -X main.updateThreshold=1"
 mygo build -platform android/arm64
-.\dist\keepin-release.exe sign -channel android-beta -key 'E:\keepin-keys\keepin-update-<id>.pem' -app dist\android\keepin-$version.apk -version $version -url "$repo/releases/download/android-v$version/keepin-$version.apk" -out dist\android-beta.json
+.\dist\keepin-release.exe sign -channel android-beta -key 'E:\keepin-keys\keepin-update-<id>.pem' -app dist\keepin-$version.apk -version $version -url "$repo/releases/download/v$version/keepin-$version.apk" -out dist\android-beta.json
 ```
 
-`sign` reads the version from the APK with the SDK's `aapt2`. The APK itself
-needs `android.keystore` in `mygo.json`: a release key that only the owner
-holds, outside the repository. Android installs an update only over an app
-signed with the same key, so a phone with a debug-signed preview has to
-remove it, and the downloads in it, before the first release. Losing the
-release key ends updates for every installed app.
+Without `android.keystore` in `mygo.json`, `mygo build` signs with the debug
+key. Replace that signature before `sign`, so that the build stays one of an
+unmodified checkout. The release key is the owner's, outside the repository:
+
+```powershell
+apksigner sign --ks E:\keepin-keys\keepin-android.keystore --ks-key-alias keepin --ks-pass env:KEEPIN_KEYSTORE_PASSWORD --out dist\keepin-$version.apk dist\android\keepin-$version.apk
+apksigner verify --print-certs dist\keepin-$version.apk
+```
+
+`sign` reads the version from the APK with the SDK's `aapt2`. Android
+installs an update only over an app signed with the same key, so a phone with
+a debug-signed preview has to remove it, and the downloads in it, before the
+first release. Losing the release key ends updates for every installed app.
 
 ## Publish in order
 
