@@ -93,7 +93,7 @@ func TestFormatsAreAlike(t *testing.T) {
 					r.Options = nil
 					for i, c := range []int{4320, 2160, 1440, 1080, 720, 480, 360, 240, 144}[9-n:] {
 						o := first
-						o.ID, o.Class, o.Width, o.Height, o.Size = fmt.Sprint(c), c, c*16/9, c, int64(420_000_000>>i)
+						o.ID, o.Class, o.Width, o.Height, o.Size, o.FPS = fmt.Sprint(c), c, c*16/9, c, int64(420_000_000>>i), 60
 						if c > 1080 {
 							o.VideoCodec = "av01.0.12M.08"
 						}
@@ -114,7 +114,8 @@ func TestFormatsAreAlike(t *testing.T) {
 				a.input.Set(watch)
 				a.check()
 				until(t, tt, "formats", func() bool { return a.lookup.Peek() != nil })
-				for range 3 {
+				for range 6 {
+					tt.Advance(200 * time.Millisecond)
 					tt.Frame()
 				}
 				shoot1(t, tt, "format-"+name)
@@ -139,6 +140,9 @@ func TestFormatsAreAlike(t *testing.T) {
 					}
 					ends[1] = look.width - b.X - b.W
 					lines[y] = ends
+				}
+				if n == 8 && look.width == 407 && len(lines) != 2 {
+					t.Errorf("eight formats stand in %d rows, want four and four", len(lines))
 				}
 				for _, ends := range lines {
 					if math.Abs(float64(ends[0]-ends[1])) > 1 {

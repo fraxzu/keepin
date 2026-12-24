@@ -425,54 +425,82 @@ func rowsOf(n, columns int) []int {
 }
 
 // choices are the formats of one kind, or of any for "", as tiles of one
-// size. A row with a tile less stands in the middle of the others.
+// size: four in a row where their words fit, eight being four and four, else
+// three or two. A row with a tile less stands in the middle of the others.
 func choices(opts []planner.Option, k planner.Kind, on func(i int) bool, pick func(i int)) {
-	columns := 3
-	if textScale > 1.25 {
-		columns = 2
-	}
 	var shown []int // indexes in opts
 	for i, opt := range opts {
 		if k == "" || opt.Kind == k {
 			shown = append(shown, i)
 		}
 	}
-	rows := rowsOf(len(shown), columns)
-	if len(rows) == 0 {
+	if len(shown) == 0 {
 		return
 	}
-	// Two tracks for each tile, so that half a tile can stay free at the ends.
-	full := slices.Max(rows)
-	ui.Box().Style(s.Width(s.Fill), s.Gap(8), s.Columns(s.Repeat(2*full, s.Fr(1)))).Role(ui.RoleRadioGroup).Label(tr("Kualitas", "Quality")).Children(func() {
-		for r, n := range rows {
-			for c, i := range shown[:n] {
-				choice(opts[i], func() bool { return on(i) }, func() { pick(i) }).
-					Style(s.RowStart(r+1), s.ColumnStart(full-n+1+2*c), s.ColumnSpan(2))
+	const gap, side = 8, 4 // between the tiles, and beside their words
+	var texts []ui.Element
+	grid := ui.Box()
+	window := ui.Current().Size()
+	columns := ui.NewMemo(func() int {
+		var widest float32
+		for _, t := range texts {
+			widest = max(widest, t.Size().Get().Width)
+		}
+		room := grid.Size().Get().Width
+		if room <= 0 || widest <= 0 { // not laid out yet: the likely one
+			if window.Get().Width/textScale >= 380 {
+				return 4
 			}
-			shown = shown[n:]
+			return 3
+		}
+		for n := 4; n > 2; n-- {
+			if float32(n)*(widest+2*side+2)+float32(n-1)*gap <= room {
+				return n
+			}
+		}
+		return 2
+	})
+	// Two tracks for each tile, so that half a tile can stay free at the ends.
+	full := func() int { return slices.Max(rowsOf(len(shown), columns.Get())) }
+	place := func(at int) (row, column int) {
+		for r, n := range rowsOf(len(shown), columns.Get()) {
+			if at < n {
+				return r + 1, full() - n + 1 + 2*at
+			}
+			at -= n
+		}
+		return 1, 1
+	}
+	grid.Style(s.Width(s.Fill), s.Gap(gap), s.Columns(func() s.TrackList { return s.Repeat(2*full(), s.Fr(1)) })).
+		Role(ui.RoleRadioGroup).Label(tr("Kualitas", "Quality")).Children(func() {
+		for at, i := range shown {
+			choice(opts[i], side, &texts, func() bool { return on(i) }, func() { pick(i) }).
+				Style(s.RowStart(func() int { r, _ := place(at); return r }), s.ColumnStart(func() int { _, c := place(at); return c }), s.ColumnSpan(2))
 		}
 	})
 }
 
-func choice(opt planner.Option, chosen func() bool, pick func()) ui.Element {
-	head, sub := strings.ToUpper(string(opt.Container)), optionSize(opt)
+// choice is the tile of a format, whose texts it adds to texts. The codec is
+// said by the line under the tiles, and by the tile's label.
+func choice(opt planner.Option, side float32, texts *[]ui.Element, chosen func() bool, pick func()) ui.Element {
+	head := strings.ToUpper(string(opt.Container))
 	if opt.Kind == planner.Video {
 		head = planner.ClassLabel(opt.Class)
+		if _, short, ok := strings.Cut(head, "("); ok {
+			head = strings.TrimSuffix(short, ")") // 4K, of 2160p (4K)
+		}
 		if opt.FPS > 30 {
 			head += " " + number(opt.FPS)
 		}
-		if planner.IsAV1(opt.VideoCodec) {
-			sub = strings.TrimSuffix("AV1 · "+sub, " · ")
-		}
 	}
-	return ui.ButtonBase().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(56), s.Padding(8, 4), s.Radius(14), s.Direction(s.Vertical), s.Align(s.Center), s.Justify(s.Center), s.Gap(2),
+	return ui.ButtonBase().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(56), s.Padding(8, side), s.Radius(14), s.Direction(s.Vertical), s.Align(s.Center), s.Justify(s.Center), s.Gap(2),
 		s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Pressed(s.Background(s.Palette.SurfacePressed)),
 		s.When(chosen, s.Of(s.Background(s.Palette.Accent), s.BorderColor(s.Palette.Accent), s.TextColor(s.Palette.AccentText))),
 		ui.Animate(&ui.Transition{Colors: true})).
 		Role(ui.RoleRadio).Checked(chosen).Label(optionLabel(opt)).OnClick(pick).Children(func() {
-		ui.Text(head).Style(font(14), s.FontWeight(s.Semibold), s.TextAlign(s.Center))
-		if sub != "" {
-			ui.Text(sub).Style(tight(12), s.TextAlign(s.Center), s.TextColor(s.Palette.TextMuted), s.When(chosen, s.Of(s.TextColor(s.Palette.AccentText))))
+		*texts = append(*texts, ui.Text(head).Style(font(14), s.FontWeight(s.Semibold), s.NoWrap(true), s.NoShrink(true)))
+		if sub := optionSize(opt); sub != "" {
+			*texts = append(*texts, ui.Text(sub).Style(tight(12), s.NoWrap(true), s.NoShrink(true), s.TextColor(s.Palette.TextMuted), s.When(chosen, s.Of(s.TextColor(s.Palette.AccentText)))))
 		}
 	})
 }
