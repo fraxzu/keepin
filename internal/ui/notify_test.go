@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"keepin.my.id/desktop/internal/apperr"
+	"keepin.my.id/desktop/internal/components"
 	"keepin.my.id/desktop/internal/jobs"
 	"keepin.my.id/desktop/internal/settings"
 )
@@ -161,5 +162,60 @@ func TestNotifySwitchSaves(t *testing.T) {
 	h.settle()
 	if st, err := h.store.Load(); err != nil || st.Notifies() {
 		t.Fatalf("saved %v, %v", st.Notify, err)
+	}
+}
+
+func TestAJobRetriedIsCountedOnce(t *testing.T) {
+	o := &told{}
+	h := newP4Harness(t, p4Opts{edit: o.edit})
+	a, b := withKey(1, "Satu", jobs.Downloading), withKey(2, "Dua", jobs.Downloading)
+	h.step(a, b)
+	for range 2 {
+		b.State = jobs.Downloading
+		h.step(a, b)
+		b.State, b.Err = jobs.Failed, apperr.Offline
+		h.step(a, b)
+	}
+	a.State = jobs.Done
+	h.step(a, b)
+	if want := []string{"Antrean Keepin | 1 selesai · 1 gagal | "}; !slices.Equal(o.notes, want) {
+		t.Fatalf("told %q, want %q", o.notes, want)
+	}
+}
+
+// A component Keepin installs by itself asks nothing of the user; one whose
+// install fails leaves the queue at rest, which is told then.
+func TestToldOnceAnInstallFails(t *testing.T) {
+	o, comps := &told{}, newFakeComps(t)
+	comps.set(components.FFmpeg, func(s *components.Status) { s.Decision = components.Granted })
+	h := newP4Harness(t, p4Opts{edit: func(d *Deps) { o.edit(d); d.Components = comps }})
+	a := withKey(1, "Satu", jobs.Looking)
+	h.step(a)
+	a.State, a.Tool = jobs.WaitingTool, string(components.FFmpeg)
+	h.step(a)
+	if len(o.notes) != 0 {
+		t.Fatalf("told while Keepin starts the install: %q", o.notes)
+	}
+	comps.set(components.FFmpeg, func(s *components.Status) { s.Phase = components.Fetching })
+	h.settle()
+	h.step(a)
+	if len(o.notes) != 0 {
+		t.Fatalf("told while it installs: %q", o.notes)
+	}
+	comps.set(components.FFmpeg, func(s *components.Status) {
+		s.Phase, s.Err = components.Absent, apperr.New(apperr.Offline, "no network")
+	})
+	h.settle()
+	if want := []string{"Unduhan menunggu Anda | Satu.mp4 | a1"}; !slices.Equal(o.notes, want) {
+		t.Fatalf("told %q, want %q", o.notes, want)
+	}
+}
+
+func TestNotifySavedClearsTheOldFailure(t *testing.T) {
+	h := newP4Harness(t, p4Opts{edit: (&told{}).edit})
+	h.app.m.saveErr.Set("gagal")
+	h.app.m.setNotify(false)
+	if got := h.app.m.saveErr.Peek(); got != "" {
+		t.Fatalf("still says %q", got)
 	}
 }

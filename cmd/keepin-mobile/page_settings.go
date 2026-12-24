@@ -252,6 +252,9 @@ func (a *app) tints() {
 		if window.Get().Width >= 600 {
 			return s.Repeat(len(names), s.Fr(1))
 		}
+		if textScale > 1.25 {
+			return s.Repeat(2, s.Fr(1)) // room for the names
+		}
 		return s.Repeat(3, s.Fr(1))
 	})).Role(ui.RoleRadioGroup).Label(tr("Nuansa", "Color")).Children(func() {
 		for _, t := range settings.Tints() {

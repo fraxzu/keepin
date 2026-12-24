@@ -184,6 +184,9 @@ type entry struct {
 	// by the user, or Keepin closing; canceling a run the user canceled,
 	// whatever it ends with.
 	pausing, stopping, canceling bool
+	// again is a job resumed while its run was still being paused: it goes
+	// on as soon as that run has stopped.
+	again bool
 	// netTries counts the waits for the network in a row; netTimer is the
 	// next try.
 	netTries int
@@ -462,7 +465,7 @@ func (m *Manager) Pause(id int) {
 	}
 	switch {
 	case e.busy && (e.job.State == Looking || e.job.State == Downloading && e.job.Pausable):
-		e.pausing = true
+		e.pausing, e.again = true, false
 		e.cancel(engine.ErrStopped)
 		m.mu.Unlock()
 		return
@@ -485,6 +488,11 @@ func (m *Manager) Pause(id int) {
 func (m *Manager) Resume(id int) {
 	m.mu.Lock()
 	e := m.find(id)
+	if e != nil && e.busy && e.pausing {
+		e.again = true
+		m.mu.Unlock()
+		return
+	}
 	full := e != nil && e.job.State == NeedsAction && e.job.Err == apperr.DiskFull
 	if e == nil || e.busy || (e.job.State != Paused && e.job.State != WaitingNetwork && !full) {
 		m.mu.Unlock()
@@ -547,12 +555,30 @@ func (m *Manager) PauseAll() {
 	}
 }
 
-// ResumePaused goes on with every paused job, whoever paused it.
+// ResumePaused goes on with every paused job, whoever paused it, and with
+// those whose run is still being paused.
 func (m *Manager) ResumePaused() {
-	for _, j := range m.Snapshot() {
-		if j.State == Paused {
-			m.Resume(j.ID)
+	m.mu.Lock()
+	var ids []int
+	for _, e := range m.entries {
+		if e.job.State == Paused || e.busy && e.pausing {
+			ids = append(ids, e.job.ID)
 		}
+	}
+	m.mu.Unlock()
+	for _, id := range ids {
+		m.Resume(id)
+	}
+}
+
+// stoppedLocked leaves a job whose run was stopped to go on later paused,
+// or has it go on when the user asked for that meanwhile.
+func (m *Manager) stoppedLocked(e *entry) {
+	again := e.again && !e.stopping
+	e.job.State, e.job.Interrupted = Paused, e.stopping
+	e.pausing, e.stopping, e.again = false, false, false
+	if again {
+		m.resumeLocked(e)
 	}
 }
 
@@ -955,10 +981,10 @@ func (m *Manager) lookup(ctx context.Context, e *entry, gen int) {
 		if e.canceling {
 			e.job.State = Canceled
 			m.discardLocked(e)
-		} else {
-			e.job.State, e.job.Interrupted = Paused, e.stopping
+			e.canceling, e.pausing, e.stopping = false, false, false
+			return
 		}
-		e.canceling, e.pausing, e.stopping = false, false, false
+		m.stoppedLocked(e)
 		return
 	}
 	e.media = lk.Media
@@ -1097,8 +1123,7 @@ func (m *Manager) failLocked(e *entry, err error, ran bool) {
 	}
 	if e.pausing || e.stopping {
 		// Stopped to go on later; what it saved stays.
-		e.job.State, e.job.Interrupted = Paused, e.stopping
-		e.pausing, e.stopping = false, false
+		m.stoppedLocked(e)
 		return
 	}
 	if code == apperr.Canceled {

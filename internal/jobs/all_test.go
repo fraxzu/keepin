@@ -3,7 +3,9 @@ package jobs
 import (
 	"context"
 	"testing"
+	"time"
 
+	"keepin.my.id/desktop/internal/engine"
 	"keepin.my.id/desktop/internal/planner"
 	"keepin.my.id/desktop/internal/platform"
 )
@@ -35,6 +37,43 @@ func TestActOnTheWholeQueue(t *testing.T) {
 	if js := m.Snapshot(); len(js) != 1 || js[0].ID != 2 {
 		t.Fatalf("left %v", js)
 	}
+}
+
+// slowToStop is an engine whose transfer takes a while to stop.
+type slowToStop struct{ *fakeEngine }
+
+func (s slowToStop) Run(ctx context.Context, j engine.Job, p func(engine.Progress)) (*engine.Result, error) {
+	res, err := s.fakeEngine.Run(ctx, j, p)
+	if err != nil {
+		time.Sleep(50 * time.Millisecond)
+	}
+	return res, err
+}
+
+// Resuming all right after pausing all goes on with every job, the one
+// whose transfer is still stopping included; pausing it once more holds it.
+func TestResumeWhileStillPausing(t *testing.T) {
+	m := New(slowToStop{newFake()}, 1)
+	defer m.Shutdown(context.Background())
+	for _, id := range []string{"aaaaaaaaaa1", "aaaaaaaaaa2"} {
+		if _, err := m.AddChosen(media(id), opt1080, "D:/out"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	running := func(js []Job) bool { return js[0].State == Downloading && js[0].Pausable }
+	waitFor(t, m, "the first running", running)
+	m.PauseAll()
+	m.ResumePaused()
+	time.Sleep(120 * time.Millisecond)
+	js := waitFor(t, m, "going on", func(js []Job) bool { return count(js, Downloading) == 1 })
+	if count(js, Paused) != 0 {
+		t.Fatalf("left paused: %+v", js)
+	}
+	m.PauseAll()
+	m.ResumePaused()
+	m.PauseAll()
+	time.Sleep(120 * time.Millisecond)
+	waitFor(t, m, "all paused", func(js []Job) bool { return count(js, Paused) == 2 })
 }
 
 // A queue saved by an older Keepin names a cropped 4K video by its short

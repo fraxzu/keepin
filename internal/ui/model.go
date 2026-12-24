@@ -475,6 +475,7 @@ func (m *Model) compChanged(st components.Status) {
 		// waiting, and nothing starts again by itself.
 		delete(m.starting, st.Name)
 		m.held[st.Name] = true
+		m.tellEnded() // the queue rests now
 	}
 	// yt-dlp's stages are announced, not only drawn (PRD 5.6, 5.8): the
 	// transfer starting, the check, ready, and a failure; ready ends the
@@ -1007,7 +1008,7 @@ func (m *Model) jobsChanged(js []jobs.Job) {
 		}
 		m.recordJob(j, prev)
 		if j.State == jobs.Done || j.State.Attention() {
-			m.ended = append(m.ended, j)
+			m.ended = append(slices.DeleteFunc(m.ended, func(o jobs.Job) bool { return o.ID == j.ID }), j) // told once
 		}
 		switch j.State {
 		case jobs.Done:

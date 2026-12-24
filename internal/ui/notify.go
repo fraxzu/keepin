@@ -21,7 +21,7 @@ func (m *Model) tellEnded() {
 		if j.State.Busy() || j.State == jobs.Waiting || j.State == jobs.WaitingNetwork {
 			return // more to come
 		}
-		if j.State == jobs.WaitingTool && installing(m.comps.Peek()[components.Name(j.Tool)]) {
+		if tool := components.Name(j.Tool); j.State == jobs.WaitingTool && (m.starting[tool] || installing(m.comps.Peek()[tool])) {
 			return // goes on by itself once its component is there
 		}
 		now[j.ID] = j.State
@@ -112,7 +112,9 @@ func (m *Model) setNotify(on bool) {
 	if err != nil {
 		m.saveErr.Set(m.now("settings.savefailed"))
 		m.notify.Set(st.Notifies()) // what is really saved
+		return
 	}
+	m.saveErr.Set("")
 }
 
 // ShowQueue opens the queue: a notification was pressed.
