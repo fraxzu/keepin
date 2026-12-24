@@ -297,10 +297,10 @@ func settingRow(label func() string, value func() string, control func()) {
 func loadingState(m *Model) {
 	ui.Column().Style(card).Busy(true).Label(m.t("lookup.loading")).Children(func() {
 		ui.Row().Style(s.Gap(20), s.Width(s.Fill), s.Wrap(true)).Children(func() {
-			ui.Box().Style(s.Width(240), s.Height(135), s.Radius(imageRadius), s.Background(neutralBg))
+			ui.Box().Style(s.Width(240), s.Height(135), s.Radius(imageRadius), s.Background(neutralBg()))
 			ui.Column().Style(s.Grow(1), s.Gap(12), s.MinWidth(200)).Children(func() {
-				ui.Box().Style(s.Width(s.Percent(80)), s.Height(18), s.Radius(9), s.Background(neutralBg))
-				ui.Box().Style(s.Width(s.Percent(45)), s.Height(14), s.Radius(7), s.Background(neutralBg))
+				ui.Box().Style(s.Width(s.Percent(80)), s.Height(18), s.Radius(9), s.Background(neutralBg()))
+				ui.Box().Style(s.Width(s.Percent(45)), s.Height(14), s.Radius(7), s.Background(neutralBg()))
 				ui.Row().Style(s.Gap(10), s.Align(s.Center), s.MarginTop(8)).Children(func() {
 					ui.Spinner().Style(s.Width(18), s.Height(18)).Label(m.t("lookup.loading"))
 					ui.Text(m.t("lookup.loading")).Style(mutedText)
@@ -349,7 +349,7 @@ func resultState(m *Model, compact func() bool) {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(20), s.Wrap(true)).Children(func() {
 			// The picture keeps its own ratio, with neutral room around it;
 			// a picture that does not load never holds the result back.
-			ui.ZStack().Style(s.Width(240), s.Height(135), s.Radius(imageRadius), s.Background(neutralBg),
+			ui.ZStack().Style(s.Width(240), s.Height(135), s.Radius(imageRadius), s.Background(neutralBg()),
 				s.Overflow(s.Clip), s.NoShrink(true)).Children(func() {
 				ui.Show(func() bool { return m.thumb.Get() != nil }, func() {
 					ui.Image(func() ui.ImageSource { return m.thumb.Get() }).Fit(ui.Contain).
@@ -548,6 +548,7 @@ func formatRows(m *Model, compact func() bool) {
 		ui.Text(i18n.T(l, "format.none")).Style(mutedText, s.PaddingY(12))
 		return
 	}
+	chosen := chosenRow()
 	ui.RadioGroup(func() {
 		for i, o := range rows {
 			o := o
@@ -557,7 +558,9 @@ func formatRows(m *Model, compact func() bool) {
 				Style(s.Width(s.Fill), s.MinHeight(56), s.Gap(16), s.Align(s.Center), s.PaddingX(14), s.PaddingY(8),
 					s.Radius(12), s.Wrap(true), s.Direction(s.Horizontal), s.BorderWidth(1), s.BorderColor(s.Transparent),
 					s.Hover(s.Background(s.Palette.SurfaceHover)),
-					s.Checked(s.Background(chosenRow), s.BorderColor(controlEdge))).
+					s.Dynamic(func() s.Attr {
+						return s.Checked(s.Background(chosen()), s.BorderColor(controlEdge))
+					})).
 				Children(func() {
 					ui.Row().Style(s.Grow(1), s.Basis(0), s.MinWidth(200), s.Gap(10), s.Align(s.Center), s.Wrap(true)).Children(func() {
 						ui.Text(optionName(l, o)).Style(s.FontSize(sizeBody), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text), s.FontFeatures("tnum"), s.NoWrap(true))

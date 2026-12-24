@@ -166,7 +166,7 @@ func tile() ui.Element {
 func thumb(m *Model, key, title func() string, audio func() bool, size ...s.Attr) ui.Element {
 	b := ui.ButtonBase().OnClick(func() { m.openPreview(key()) }).
 		Label(m.tf("preview.of", func() []any { return []any{title()} })).Tooltip(m.t("preview.open"))
-	b.Style(append([]s.Attr{s.Background(neutralBg), s.Overflow(s.Clip), s.NoShrink(true), s.Padding(0),
+	b.Style(append([]s.Attr{s.Background(neutralBg()), s.Overflow(s.Clip), s.NoShrink(true), s.Padding(0),
 		s.Hover(s.Opacity(0.86))}, size...)...)
 	b.Children(func() { cover(m, key, audio, ui.Cover) })
 	return b
@@ -242,7 +242,7 @@ func previewDialog(m *Model) {
 		saved := func() bool { p := get().path; return p != "" && m.exists(p) }
 		panel.Style(s.Width(s.Fill), s.MaxWidth(620), s.Gap(14), s.Padding(20)).
 			Label(m.tf("preview.of", func() []any { return []any{get().title} }))
-		ui.ZStack().Style(s.Width(s.Fill), s.Height(320), s.Radius(imageRadius), s.Background(neutralBg), s.Overflow(s.Clip)).
+		ui.ZStack().Style(s.Width(s.Fill), s.Height(320), s.Radius(imageRadius), s.Background(neutralBg()), s.Overflow(s.Clip)).
 			Children(func() { cover(m, func() string { return key }, func() bool { return get().audio }, ui.Contain) })
 		ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
 			ui.Text(func() string { return get().title }).Style(subText, s.MaxLines(2), s.Ellipsis("…")).
@@ -318,13 +318,81 @@ func layoutPicker(m *Model) {
 	})
 }
 
+// tintPicker chooses the colors: a card for each, in its own colors as it
+// looks now, light or dark.
+func tintPicker(m *Model) {
+	order := settings.Tints()
+	idx := ui.NewSignal(indexOf(order, m.tint.Peek()))
+	ui.Effect(func() {
+		if t := order[idx.Get()]; t != m.tint.Peek() {
+			m.tint.Set(t)
+			m.save()
+		}
+	})
+	ui.Effect(func() { idx.Set(indexOf(order, m.tint.Get())) })
+	sg := ui.SegmentedBase(idx)
+	sg.Group.Style(s.Width(s.Fill), s.Gap(12), s.Wrap(true)).Label(m.t("settings.tint"))
+	sg.Group.Children(func() {
+		for _, name := range order {
+			label := func() string { return TintName(m.lang.Get(), name) }
+			c := sg.Segment()
+			c.Style(s.Grow(1), s.Basis(0), s.MinWidth(90), s.MaxWidth(160), s.Padding(8), s.Gap(8), s.Radius(16), s.BorderWidth(1),
+				s.BorderColor(hairline), s.Background(s.Palette.Surface), s.Align(s.Start), s.Direction(s.Vertical),
+				s.Hover(s.Background(s.Palette.SurfaceHover)),
+				s.Checked(s.BorderColor(s.Palette.Text), s.BorderWidth(2), s.Padding(7)))
+			c.Label(label)
+			c.Children(func() {
+				TintDrawing(name, 56)
+				ui.Text(label).Style(bodyText, s.FontWeight(s.Semibold), s.PaddingX(4), s.PaddingBottom(2))
+			})
+		}
+	})
+}
+
+// TintName names a tint in lang; Keepin's own has its name.
+func TintName(lang i18n.Lang, tint string) string {
+	if tint == settings.TintKeepin {
+		return "Keepin"
+	}
+	return i18n.T(lang, "settings.tint."+tint)
+}
+
+// TintDrawing draws a small window in the colors of a tint: its
+// navigation, two lines of text and its main button.
+func TintDrawing(tint string, height float32) ui.Element {
+	ctx := ui.Current()
+	of := func(role func(colors) [2]string) func() s.Color {
+		c := role(tints[tint])
+		light, dark := s.Hex(c[0]), s.Hex(c[1])
+		return func() s.Color {
+			if ctx.Theme().Dark {
+				return dark
+			}
+			return light
+		}
+	}
+	line := func(w float32, role func(colors) [2]string) {
+		ui.Box().Style(s.Width(s.Percent(w)), s.Height(4), s.Radius(2), s.Background(of(role)))
+	}
+	return ui.Row().Style(s.Width(s.Fill), s.Height(height), s.Radius(10), s.Overflow(s.Clip), s.BorderWidth(1),
+		s.BorderColor(of(func(c colors) [2]string { return c.hairline })),
+		s.Background(of(func(c colors) [2]string { return c.background }))).AccessHidden(true).Children(func() {
+		ui.Column().Style(s.Width(s.Percent(26)), s.Height(s.Fill), s.Background(of(func(c colors) [2]string { return c.nav })))
+		ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.PaddingX(8), s.Gap(5), s.Justify(s.Center)).Children(func() {
+			line(80, func(c colors) [2]string { return c.muted })
+			line(55, func(c colors) [2]string { return c.track })
+			ui.Box().Style(s.Width(s.Percent(70)), s.Height(12), s.Radius(6), s.Background(of(func(c colors) [2]string { return c.primary })))
+		})
+	})
+}
+
 // layoutDrawing draws a layout with a few boxes: its pictures dark, its
 // text light.
 func layoutDrawing(name string) {
 	box := func(w, h, r float32, strong bool) {
-		c := trackColor
+		c := trackColor()
 		if strong {
-			c = controlEdge
+			c = func() s.Color { return controlEdge }
 		}
 		ui.Box().Style(s.Width(w), s.Height(h), s.Radius(r), s.Background(c), s.NoShrink(true))
 	}
@@ -339,7 +407,7 @@ func layoutDrawing(name string) {
 			})
 		})
 	}
-	ui.Column().Style(s.Width(s.Fill), s.Height(64), s.Padding(8), s.Radius(10), s.Background(neutralBg), s.Justify(s.Center)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Height(64), s.Padding(8), s.Radius(10), s.Background(neutralBg()), s.Justify(s.Center)).Children(func() {
 		switch name {
 		case "compact":
 			for range 4 {

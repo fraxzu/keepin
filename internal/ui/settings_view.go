@@ -79,6 +79,13 @@ func settingsScreen(m *Model) {
 				})
 				ui.Column().Style(s.Width(s.Fill), s.Gap(10), s.PaddingY(6)).Children(func() {
 					ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+						ui.Text(m.t("settings.tint")).Style(bodyText)
+						ui.Text(m.t("settings.tint.note")).Style(metaText)
+					})
+					tintPicker(m)
+				})
+				ui.Column().Style(s.Width(s.Fill), s.Gap(10), s.PaddingY(6)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 						ui.Text(m.t("settings.layout")).Style(bodyText)
 						ui.Text(m.t("settings.layout.note")).Style(metaText)
 					})
@@ -132,7 +139,7 @@ func settingsScreen(m *Model) {
 							ui.Text(func() string { return i18n.T(m.lang.Get(), m.diagNote.Get()) }).Style(metaText)
 						})
 						ui.Show(func() bool { return m.diagOpen.Get() }, func() {
-							ui.Column().Style(s.Width(s.Fill), s.Gap(2), s.Padding(12), s.Radius(12), s.Background(neutralBg)).
+							ui.Column().Style(s.Width(s.Fill), s.Gap(2), s.Padding(12), s.Radius(12), s.Background(neutralBg())).
 								Label(m.t("settings.diag")).Children(func() {
 								ui.Show(func() bool { return len(m.diagEvents.Get()) == 0 }, func() {
 									ui.Text(m.t("settings.diag.empty")).Style(metaText)

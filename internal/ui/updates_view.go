@@ -51,7 +51,7 @@ func releaseBlock(m *Model, r releasenotes.Release, heading bool) {
 				ui.Text(func() string { return i18n.F(m.lang.Get(), "whatsnew.version", r.Version, r.Date) }).
 					Style(bodyText, s.FontWeight(s.Semibold)).Role(ui.RoleHeading).Level(3)
 				if r.Version == m.d.Version {
-					ui.Text(m.t("updates.current")).Style(metaText, s.PaddingX(8), s.PaddingY(2), s.Radius(pillRadius), s.Background(neutralBg))
+					ui.Text(m.t("updates.current")).Style(metaText, s.PaddingX(8), s.PaddingY(2), s.Radius(pillRadius), s.Background(neutralBg()))
 				}
 			})
 		}

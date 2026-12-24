@@ -233,10 +233,30 @@ func (a *app) lookSettings() {
 			}, func() string { return a.prefs.Get().Theme }, func(t string) { a.set(func(p *settings.Settings) { p.Theme = t }) })
 		})
 		rule()
+		choose(tr("Nuansa", "Color"), fixed(tr("Warna tombol dan latar, di Terang maupun Gelap.", "The color of the buttons and the background, in light and dark.")), a.tints)
+		rule()
 		press(tr("Bahasa", "Language"), fixed(i18n.Name(lang())), false, a.askLanguage)
 		if i18n.Draft(lang()) {
 			press(tr("Beri tahu kami", "Tell us"), fixed(tr("Terjemahan ini masih kami sempurnakan. Ada yang kurang pas?",
 				"We are still polishing this translation. Does something read wrong?")), false, a.open(i18n.Corrections(lang())))
+		}
+	})
+}
+
+// tints choose the colors: a card for each, in its own colors.
+func (a *app) tints() {
+	names := map[string]string{settings.TintKeepin: "Keepin", settings.TintSea: tr("Laut", "Sea"), settings.TintForest: tr("Hutan", "Forest"),
+		settings.TintDusk: tr("Senja", "Dusk"), settings.TintOrchid: tr("Anggrek", "Orchid")}
+	ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(8)).Role(ui.RoleRadioGroup).Label(tr("Nuansa", "Color")).Children(func() {
+		for _, t := range settings.Tints() {
+			on := func() bool { return a.prefs.Get().Tint == t }
+			ui.ButtonBase().Style(s.Width(s.Percent(31)), s.MaxWidth(132), s.Padding(6), s.Gap(6), s.Radius(16), s.Direction(s.Vertical), s.Align(s.Center),
+				s.BorderWidth(2), s.BorderColor(s.Palette.Border), s.Pressed(s.Background(s.Palette.SurfacePressed)),
+				s.When(on, s.Of(s.BorderColor(s.Palette.Text)))).
+				Role(ui.RoleRadio).Checked(on).Label(names[t]).OnClick(func() { a.set(func(p *settings.Settings) { p.Tint = t }) }).Children(func() {
+				kui.TintDrawing(t, 52)
+				ui.Text(names[t]).Style(font(13), s.FontWeight(s.Medium), s.TextAlign(s.Center), s.When(on, s.Of(s.FontWeight(s.Semibold))))
+			})
 		}
 	})
 }

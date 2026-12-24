@@ -152,7 +152,7 @@ func toolPanel(m *Model, name components.Name, why func() string, kind panelKind
 					}
 					return float64(st.Done) / float64(st.Total)
 				}).Label(func() string { return i18n.F(m.lang.Get(), "tool.progress", tn()) }).
-					Style(s.Grow(1), s.Height(6), s.Radius(3), s.Background(trackColor))
+					Style(s.Grow(1), s.Height(6), s.Radius(3), s.Background(trackColor()))
 				ui.Text(func() string {
 					st := get()
 					if st.Phase != components.Fetching || st.Total <= 0 {
@@ -367,7 +367,7 @@ func componentsGroup(m *Model) {
 						}
 						return float64(st.Done) / float64(st.Total)
 					}).Label(func() string { return i18n.F(m.lang.Get(), "tool.progress", tn()) }).
-						Style(s.Width(s.Fill), s.Height(6), s.Radius(3), s.Background(trackColor))
+						Style(s.Width(s.Fill), s.Height(6), s.Radius(3), s.Background(trackColor()))
 				})
 				// The last install's or removal's failure, with its code; a
 				// newer Keepin's record is explained once above the list.

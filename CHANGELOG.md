@@ -18,6 +18,8 @@ keeps every version there listed here.
   kept on your computer and go with their entry.
 - On Windows, a layout for the queue and the history, in Settings >
   Appearance: *Calm*, *Compact* or *Gallery*.
+- Four colors beside Keepin's own, on Windows and Android: *Sea*, *Forest*,
+  *Dusk* and *Orchid*, each in light and dark (Settings > Appearance > Color).
 - On Windows, a paused download shows how far it got.
 - On Windows, *Pause all*, *Continue all* and *Clear finished* for the whole
   queue.

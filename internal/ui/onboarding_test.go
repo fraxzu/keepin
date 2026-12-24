@@ -217,9 +217,7 @@ func TestRemovingYtDlpHoldsSearch(t *testing.T) {
 	h.until("settings", func() bool { _, ok := h.tt.AccessNamed("Hapus yt-dlp"); return ok })
 	h.hasAll("Wajib", i18nT("tool.required.impact"))
 	h.shot("83-pengaturan-ytdlp-wajib-terang")
-	h.tt.Scroll(ui.Point{X: 600, Y: 300}, 0, 260) // past the layouts
-	h.tt.Frame()
-	if err := h.tt.Click("Hapus yt-dlp"); err != nil {
+	if err := h.reach("Hapus yt-dlp"); err != nil {
 		t.Fatal(err)
 	}
 	if comps.count(&comps.removes) != 1 {

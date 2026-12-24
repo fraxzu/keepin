@@ -48,7 +48,7 @@ var (
 
 // StatusColors are the text and fill of a status: "success", "warning",
 // "error", "info", or neutral.
-func StatusColors(kind string) (fg, bg s.Color) { return statusColors(kind) }
+func StatusColors(kind string) (fg s.Color, bg func() s.Color) { return statusColors(kind) }
 
 // AppIcon draws Keepin's icon px pixels wide. Call it outside a window's
 // frame.

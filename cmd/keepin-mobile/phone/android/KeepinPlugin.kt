@@ -94,6 +94,8 @@ class KeepinPlugin : MyGoPlugin {
                 KeepinTexts.pause = args.getString("pause")
                 KeepinTexts.working = args.getString("working")
                 KeepinTexts.done = args.getString("done")
+                KeepinTexts.light = KeepinFieldColors.of(args.getJSONObject("light"))
+                KeepinTexts.dark = KeepinFieldColors.of(args.getJSONObject("dark"))
                 field?.texts()
                 // They come with the theme too, whose change no view hears of
                 // below Android 12.
@@ -308,6 +310,8 @@ internal object KeepinTexts {
     @Volatile var pause = "Jeda"
     @Volatile var working = "Unduhan berjalan"
     @Volatile var done = "Unduhan selesai"
+    @Volatile var light = KeepinFieldColors("#15110C", "#5F5A53", "#FFFFFF")
+    @Volatile var dark = KeepinFieldColors("#EDE8DF", "#A8A29A", "#222120")
 }
 
 /** The notifications, on channels the user can turn off one by one. */

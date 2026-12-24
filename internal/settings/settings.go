@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -39,6 +40,18 @@ const (
 	LayoutGallery = "gallery"
 )
 
+// Tint choices: the colors of the interface, each in light and dark.
+const (
+	TintKeepin = ""
+	TintSea    = "sea"
+	TintForest = "forest"
+	TintDusk   = "dusk"
+	TintOrchid = "orchid"
+)
+
+// Tints are the tints in the order they are offered.
+func Tints() []string { return []string{TintKeepin, TintSea, TintForest, TintDusk, TintOrchid} }
+
 // Settings are the user's preferences.
 type Settings struct {
 	SchemaVersion int `json:"schemaVersion"`
@@ -46,6 +59,9 @@ type Settings struct {
 	Language string `json:"language"`
 	// Theme is system, light or dark.
 	Theme string `json:"theme"`
+	// Tint is one of Tints, "" for Keepin's own colors. A newer member of
+	// schema 1.
+	Tint string `json:"tint,omitempty"`
 	// Layout is how the queue and the history are laid out: "" for the calm
 	// rows, "compact" or "gallery". A newer member of schema 1.
 	Layout string `json:"layout,omitempty"`
@@ -141,6 +157,9 @@ func (s Settings) Normalize() Settings {
 	case ThemeSystem, ThemeLight, ThemeDark:
 	default:
 		s.Theme = d.Theme
+	}
+	if !slices.Contains(Tints(), s.Tint) {
+		s.Tint = TintKeepin
 	}
 	if s.Layout != LayoutCompact && s.Layout != LayoutGallery {
 		s.Layout = LayoutCalm

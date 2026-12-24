@@ -4,6 +4,7 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"os"
 	"slices"
 	"sync"
 	"testing"
@@ -97,6 +98,19 @@ func (h *harness) has(name string) bool {
 	h.tt.Frame()
 	_, ok := h.tt.AccessNamed(name)
 	return ok
+}
+
+// reach clicks what name labels, scrolling down to it as a user does.
+func (h *harness) reach(name string) error {
+	var err error
+	for range 30 {
+		if err = h.tt.Click(name); err == nil {
+			return nil
+		}
+		h.tt.Scroll(ui.Point{X: 600, Y: 300}, 0, 80)
+		h.tt.Frame()
+	}
+	return err
 }
 
 // settle gives the pictures, decoded off the window's thread, time to show.
@@ -231,7 +245,7 @@ func TestLayoutPickerSaves(t *testing.T) {
 	}
 	h.settle()
 	h.shot("70-tata-letak-terang")
-	if err := h.tt.Click("Galeri. Kartu dengan gambar besar."); err != nil {
+	if err := h.reach("Galeri. Kartu dengan gambar besar."); err != nil {
 		t.Fatal(err)
 	}
 	h.tt.Frame()
@@ -245,4 +259,74 @@ func TestQueueWithoutPictures(t *testing.T) {
 	// Without a store the queue still works, with stand-ins.
 	h := newP4Harness(t, p4Opts{jobs: picJobs()})
 	h.goQueue()
+}
+
+func TestTintPickerSaves(t *testing.T) {
+	h := newP4Harness(t, p4Opts{jobs: picJobs(), pics: somePictures(), w: 960, h: 900})
+	h.tt.Key(ui.Cmd, ui.KeyComma)
+	h.until("settings", func() bool { return h.has("Anggrek") })
+	look := func() (*ui.Theme, more) {
+		c := h.app.m.ctx
+		m := moreOf[c.Theme().Background]
+		return c.Theme(), m
+	}
+	was, wasMore := look()
+	if was.Background != Theme("", was.Dark).Background {
+		t.Fatal("a new profile is not in Keepin's own colors")
+	}
+	for _, name := range settings.Tints()[1:] {
+		if err := h.reach(TintName("id", name)); err != nil {
+			t.Fatal(err)
+		}
+		h.settle()
+		if st, err := h.store.Load(); err != nil || st.Tint != name {
+			t.Fatalf("saved %q, %v; want %q", st.Tint, err, name)
+		}
+		now, nowMore := look()
+		if now.Accent != Theme(name, now.Dark).Accent || now.Accent == was.Accent || nowMore == wasMore {
+			t.Errorf("%s does not show", name)
+		}
+		h.shot("71-nuansa-" + name)
+	}
+	if err := h.tt.Click("Keepin"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	if now, _ := look(); now.Accent != was.Accent {
+		t.Error("Keepin's own colors did not come back")
+	}
+}
+
+func TestTintsHaveTheirOwnBackground(t *testing.T) {
+	// The colors ui.Theme has no place for are found by it.
+	if want := 2 * len(settings.Tints()); len(moreOf) != want || len(tints) != len(settings.Tints()) {
+		t.Fatalf("%d backgrounds and %d tints, want %d and %d", len(moreOf), len(tints), want, len(settings.Tints()))
+	}
+	if Theme("a later one", true).Background != Theme("", true).Background {
+		t.Error("an unknown tint is not Keepin's own")
+	}
+}
+
+// Pictures of every tint; KEEPIN_SHOTS names the folder.
+func TestTintShots(t *testing.T) {
+	if os.Getenv("KEEPIN_SHOTS") == "" {
+		t.Skip("set KEEPIN_SHOTS to a folder")
+	}
+	for _, name := range settings.Tints() {
+		for _, dark := range []bool{false, true} {
+			st := settings.Defaults()
+			st.Tint, st.Theme = name, settings.ThemeLight
+			if dark {
+				st.Theme = settings.ThemeDark
+			}
+			h := newP4Harness(t, p4Opts{jobs: picJobs(), hist: p4History(), pics: somePictures(), st: st, w: 960, h: 760})
+			id := "nuansa-" + TintName("id", name) + "-" + st.Theme
+			h.goQueue()
+			h.settle()
+			h.shot(id + "-antrean")
+			h.tt.Key(ui.Cmd, ui.KeyComma)
+			h.settle()
+			h.shot(id + "-pengaturan")
+		}
+	}
 }

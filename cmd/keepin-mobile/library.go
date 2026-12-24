@@ -20,6 +20,7 @@ import (
 	"keepin.my.id/desktop/internal/jobs"
 	"keepin.my.id/desktop/internal/planner"
 	"keepin.my.id/desktop/internal/settings"
+	kui "keepin.my.id/desktop/internal/ui"
 )
 
 // row is a finished download as the lists show it. The history and the
@@ -78,13 +79,18 @@ func (a *app) set(edit func(*settings.Settings)) {
 		a.say("")
 	}
 	a.prefs.Set(now)
-	if now.Language != was.Language || now.Theme != was.Theme {
+	if now.Language != was.Language || now.Theme != was.Theme || now.Tint != was.Tint {
 		a.dress()
 	}
 }
 
-// dress gives Android the theme and the words of its own part.
-func (a *app) dress() { a.phone.Dress(a.prefs.Peek().Theme, phoneTexts()) }
+// dress gives Android the theme, and the colors and words of its own part.
+func (a *app) dress() {
+	p, t := a.prefs.Peek(), phoneTexts()
+	t.Light.Text, t.Light.Hint, t.Light.Fill = kui.FieldColors(p.Tint, false)
+	t.Dark.Text, t.Dark.Hint, t.Dark.Fill = kui.FieldColors(p.Tint, true)
+	a.phone.Dress(p.Theme, t)
+}
 
 func (a *app) loadHistory() {
 	a.diag = &diag.Log{Dir: filepath.Join(a.root, "logs")}

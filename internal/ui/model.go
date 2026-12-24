@@ -308,6 +308,7 @@ type Model struct {
 	// could not be opened. pics holds the pictures in memory, oldest first
 	// in picOrder, and picKeys what the queue and the history name.
 	layout   *ui.Signal[string]
+	tint     *ui.Signal[string] // the colors, one of settings.Tints
 	preview  *ui.Signal[string]
 	playErr  *ui.Signal[bool]
 	pics     map[string]*ui.Signal[*ui.Bitmap]
@@ -397,6 +398,7 @@ func newModel(d Deps) *Model {
 		starting:    map[components.Name]bool{},
 		held:        map[components.Name]bool{},
 		layout:      ui.NewSignal(st.Layout),
+		tint:        ui.NewSignal(st.Tint),
 		notify:      ui.NewSignal(st.Notifies()),
 		preview:     ui.NewSignal(""),
 		playErr:     ui.NewSignal(false),
@@ -1046,6 +1048,7 @@ func (m *Model) save() {
 	st, err := m.d.Settings.Update(func(s *settings.Settings) {
 		s.Language = string(m.lang.Peek())
 		s.Theme = m.theme.Peek()
+		s.Tint = m.tint.Peek()
 		s.Layout = m.layout.Peek()
 		s.Folder = m.folder.Peek()
 		s.Quality = m.quality.Peek()
@@ -1058,6 +1061,7 @@ func (m *Model) save() {
 		if lerr == nil || errors.Is(lerr, settings.ErrNewer) {
 			m.lang.Set(i18n.Parse(back.Language))
 			m.theme.Set(back.Theme)
+			m.tint.Set(back.Tint)
 			m.layout.Set(back.Layout)
 			m.folder.Set(back.Folder)
 			m.quality.Set(back.Quality)

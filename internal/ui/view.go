@@ -43,7 +43,8 @@ func View(d Deps, onReady func(*App), onQuit func()) func() {
 			if d.Appearance != nil {
 				d.Appearance(theme) // the title bar and menus follow too
 			}
-			light, dark := Theme(false), Theme(true)
+			tint := m.tint.Get()
+			light, dark := Theme(tint, false), Theme(tint, true)
 			light.Font = fontFor(m.lang.Get())
 			dark.Font = light.Font
 			switch theme {
@@ -111,7 +112,7 @@ var settingsItem = navItem{scrSettings, "nav.settings", iconSettings, "Ctrl+,"}
 // sideNav is the navigation rail of a wide window (Astryx SideNav in an
 // AppShell): Download, Queue, History, and Settings at its foot.
 func sideNav(m *Model) {
-	ui.Column().Style(s.Width(navWidth), s.NoShrink(true), s.Height(s.Fill), s.Background(navBg),
+	ui.Column().Style(s.Width(navWidth), s.NoShrink(true), s.Height(s.Fill), s.Background(navBg()),
 		s.PaddingX(12), s.PaddingY(16), s.Gap(4)).Role(ui.RoleNavigation).Label(m.t("nav.label")).Children(func() {
 		ui.Row().Style(s.Gap(10), s.Align(s.Center), s.PaddingX(10), s.Height(44), s.MarginBottom(12)).Children(func() {
 			ui.Icon(iconLogo).Style(s.Width(26), s.Height(26), s.TextColor(s.Palette.Text))
@@ -127,7 +128,7 @@ func sideNav(m *Model) {
 
 // tabNav replaces the rail below 820 DIPs: a row of labeled tabs.
 func tabNav(m *Model) {
-	ui.Row().Style(s.Width(s.Fill), s.Background(navBg), s.PaddingX(12), s.PaddingY(8), s.Gap(4),
+	ui.Row().Style(s.Width(s.Fill), s.Background(navBg()), s.PaddingX(12), s.PaddingY(8), s.Gap(4),
 		s.Align(s.Center)).Role(ui.RoleNavigation).Label(m.t("nav.label")).Children(func() {
 		ui.Icon(iconLogo).Style(s.Width(22), s.Height(22), s.MarginRight(6), s.TextColor(s.Palette.Text))
 		for _, it := range append(append([]navItem{}, navItems...), settingsItem) {
@@ -163,7 +164,7 @@ func navButton(m *Model, it navItem, compact bool) {
 			// The count of jobs not finished, as in "Antrean 3" (PRD 5.3).
 			ui.Show(func() bool { return openJobs(m) > 0 }, func() {
 				ui.Text(func() string { return fmt.Sprint(openJobs(m)) }).Style(s.FontSize(sizeMeta), s.FontWeight(s.Semibold),
-					s.Background(neutralBg), s.Radius(pillRadius), s.PaddingX(8), s.PaddingY(1), s.FontFeatures("tnum"))
+					s.Background(neutralBg()), s.Radius(pillRadius), s.PaddingX(8), s.PaddingY(1), s.FontFeatures("tnum"))
 			})
 		}
 	})
@@ -364,7 +365,7 @@ func jobProgress(m *Model, get func() jobs.Job) {
 			}
 			return j.Fraction()
 		}).Label(m.tf("queue.progress", func() []any { return []any{jobName(get())} })).
-			Style(s.Width(s.Fill), s.Height(6), s.Radius(3), s.Background(trackColor),
+			Style(s.Width(s.Fill), s.Height(6), s.Radius(3), s.Background(trackColor()),
 				s.When(func() bool { return stoppedPart(get()) }, s.Of(s.Opacity(0.5))))
 	})
 }
