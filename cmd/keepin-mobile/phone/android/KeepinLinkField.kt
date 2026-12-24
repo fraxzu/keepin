@@ -34,8 +34,7 @@ internal class KeepinLinkField(context: Context, private val viewId: Long, font:
         importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO
         isSaveEnabled = false
         textSize = 15f
-        // Without its own typeface the field keeps Android's.
-        if (font.isNotEmpty()) runCatching { typeface = Typeface.createFromFile(font) }
+        useFont(font)
         gravity = Gravity.CENTER_VERTICAL or Gravity.START
         setPadding(0, 0, 0, 0)
         colors()
@@ -52,6 +51,12 @@ internal class KeepinLinkField(context: Context, private val viewId: Long, font:
     fun texts() {
         hint = KeepinTexts.hint
         contentDescription = KeepinTexts.field
+    }
+
+    // The file of the typeface chosen in Keepin; Android's own without one.
+    fun useFont(path: String) {
+        typeface = if (path.isEmpty()) Typeface.DEFAULT
+        else runCatching { Typeface.createFromFile(path) }.getOrDefault(Typeface.DEFAULT)
     }
 
     override fun onConfigurationChanged(config: Configuration) {

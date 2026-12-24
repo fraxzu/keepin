@@ -240,6 +240,8 @@ func (a *app) lookSettings() {
 			press(tr("Beri tahu kami", "Tell us"), fixed(tr("Terjemahan ini masih kami sempurnakan. Ada yang kurang pas?",
 				"We are still polishing this translation. Does something read wrong?")), false, a.open(i18n.Corrections(lang())))
 		}
+		rule()
+		press(tr("Jenis huruf", "Font"), func() string { return fontName(a.prefs.Get().Font) }, false, a.askFont)
 	})
 }
 
@@ -285,6 +287,52 @@ func (a *app) askLanguage() {
 				})
 			}
 		})
+	})
+}
+
+func fontName(font string) string {
+	if font == settings.FontSystem {
+		return tr("Font perangkat", "Device font")
+	}
+	return kui.FontName(lang(), font)
+}
+
+// askFont chooses the font, each named in itself.
+func (a *app) askFont() {
+	a.sheet.show(tr("Jenis huruf", "Font"), func() {
+		now := a.prefs.Peek().Font
+		families := map[string]*ui.Signal[string]{}
+		ui.Column().Style(s.Width(s.Fill), s.Padding(4, 10, 8, 10)).Children(func() { section(tr("Jenis huruf", "Font")) })
+		ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Role(ui.RoleRadioGroup).Label(tr("Jenis huruf", "Font")).Children(func() {
+			for _, f := range settings.Fonts() {
+				on := f == now
+				family := ui.NewSignal(kui.FontFamily(now))
+				families[f] = family
+				ui.ButtonBase().Style(s.Width(s.Fill), s.MinHeight(52), s.Padding(8, 10), s.Gap(14), s.Radius(14), s.Align(s.Center), s.Justify(s.Start),
+					s.Hover(s.Background(s.Palette.SurfaceHover)), s.Pressed(s.Background(s.Palette.SurfacePressed))).
+					Role(ui.RoleRadio).Checked(on).Label(fontName(f)).OnClick(func() {
+					a.sheet.close()
+					a.set(func(p *settings.Settings) { p.Font = f })
+				}).Children(func() {
+					weight := s.Medium
+					if on {
+						weight = s.Semibold
+					}
+					ui.Text(fontName(f)).Style(font(sizeBody), s.FontWeight(weight), s.Grow(1), s.Shrink(1), s.Font(family))
+					if on {
+						glyph(kui.IconCheck, 20)
+					}
+				})
+			}
+		})
+		// The first time, a phone takes a moment to read the fonts: the
+		// names turn to their own as each is there.
+		go func() {
+			for _, f := range settings.Fonts() {
+				family := kui.FontFamily(f)
+				a.onUI(func() { families[f].Set(family) })
+			}
+		}()
 	})
 }
 
@@ -463,7 +511,7 @@ func (a *app) aboutKeepin() {
 					section(tr("Lisensi", "License"))
 					ui.Text(tr("Keepin gratis dan sumbernya terbuka, di bawah Lisensi MIT atau GNU GPL 3.0, sesuai pilihanmu. Aplikasi ini memakai:",
 						"Keepin is free and open source, under the MIT License or the GNU GPL 3.0, at your option. This app uses:")).Style(mutedText())
-					ui.Text("MyGo (MIT)\nmp4ff (MIT)\nGo, golang.org/x (BSD-3-Clause)\nFigtree (SIL OFL 1.1)\nLAME (LGPL-2.0-or-later) · lame.sourceforge.io\nyt-dlp (Unlicense)\nCPython (PSF-2.0)\nOpenSSL (Apache-2.0)\ncertifi (MPL-2.0)\nAndroidX, Material, Kotlin (Apache-2.0)").Style(font(14), s.LineHeight(1.5))
+					ui.Text("MyGo (MIT)\nmp4ff (MIT)\nGo, golang.org/x (BSD-3-Clause)\nFigtree, Nunito, Lora, Atkinson Hyperlegible, JetBrains Mono, Comic Neue (SIL OFL 1.1)\nLAME (LGPL-2.0-or-later) · lame.sourceforge.io\nyt-dlp (Unlicense)\nCPython (PSF-2.0)\nOpenSSL (Apache-2.0)\ncertifi (MPL-2.0)\nAndroidX, Material, Kotlin (Apache-2.0)").Style(font(14), s.LineHeight(1.5))
 					button("secondary", nil, tr("Teks lisensi lengkap", "Full license texts"), a.open(notices)).Style(s.Width(s.Fill))
 					button("secondary", nil, tr("Buka kode sumber", "Open the source code"), a.open(source)).Style(s.Width(s.Fill))
 				})

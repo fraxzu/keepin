@@ -79,16 +79,18 @@ func (a *app) set(edit func(*settings.Settings)) {
 		a.say("")
 	}
 	a.prefs.Set(now)
-	if now.Language != was.Language || now.Theme != was.Theme || now.Tint != was.Tint {
+	if now.Language != was.Language || now.Theme != was.Theme || now.Tint != was.Tint || now.Font != was.Font {
 		a.dress()
 	}
 }
 
-// dress gives Android the theme, and the colors and words of its own part.
+// dress gives Android the theme, and the colors, font and words of its own
+// part.
 func (a *app) dress() {
 	p, t := a.prefs.Peek(), phoneTexts()
 	t.Light.Text, t.Light.Hint, t.Light.Fill = kui.FieldColors(p.Tint, false)
 	t.Dark.Text, t.Dark.Hint, t.Dark.Fill = kui.FieldColors(p.Tint, true)
+	t.Font = a.fontFile()
 	a.phone.Dress(p.Theme, t)
 }
 

@@ -100,6 +100,7 @@ class KeepinPlugin : MyGoPlugin {
                 // They come with the theme too, whose change no view hears of
                 // below Android 12.
                 field?.colors()
+                field?.useFont(args.optString("font"))
                 reply.success(null)
             }
             "picture" -> away(reply, "Picture") {

@@ -252,7 +252,8 @@ cmd/keepin-mobile/        the Android app (a host); phone/ is its Kotlin side,
                           python/ the Python that runs yt-dlp there, mp3/ the
                           MP3 converter, fetch/ gets what the APK carries
 cmd/keepin-release/       the owner's offline release tool: keys, signing (host)
-internal/ui/              MyGo screens, theme, Figtree font, icons (UI)
+internal/ui/              MyGo screens, theme, fonts, icons (UI)
+internal/varfont/         one weight out of a variable font, for Android (core)
 internal/jobs/            the download queue (core)
 internal/settings/        versioned settings file, atomic writes (core)
 internal/i18n/            strings, numbers and dates in every language (core)
@@ -335,7 +336,8 @@ a missing text then fails the tests of both apps.
 
 Figtree has no Cyrillic, Devanagari or Han. Windows draws them in Segoe UI,
 Nirmala UI and Microsoft YaHei UI (`fontFor` in `internal/ui/theme.go`), Android
-in its own fonts. To look at every language:
+in its own fonts. The other typefaces to choose from (`internal/ui/fonts.go`) lack
+some of these too and fall back the same way. To look at every language:
 
 ```powershell
 $env:KEEPIN_SHOTS = "C:\path\to\an\empty\folder"

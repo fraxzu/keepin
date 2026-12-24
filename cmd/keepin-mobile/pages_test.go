@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -26,6 +27,7 @@ import (
 	pics "keepin.my.id/desktop/internal/pictures"
 	"keepin.my.id/desktop/internal/platform/youtube"
 	"keepin.my.id/desktop/internal/settings"
+	kui "keepin.my.id/desktop/internal/ui"
 )
 
 func jpegOf(w, h int) []byte {
@@ -450,6 +452,51 @@ func TestSettings(t *testing.T) {
 	}
 	if !tt2.HasText("Download from a link") {
 		t.Fatalf("language after a restart: %q", tt2.Texts())
+	}
+}
+
+// The font chosen shows at once, in Android's own field too, and is there
+// after a restart.
+func TestFontChoice(t *testing.T) {
+	root := t.TempDir()
+	p := &fakePhone{}
+	a, tt := start(t, root, &fakeEngine{}, p)
+	shows(tt, pageSettings, a)
+	theme := func(a *app) string { return a.ctx.Theme().Font }
+	if theme(a) != "Figtree" {
+		t.Fatalf("a new profile is in %s", theme(a))
+	}
+	files := map[string]bool{}
+	fonts := settings.Fonts()
+	for _, f := range append(fonts[1:], fonts[0], settings.FontNunito) {
+		click(t, tt, "Jenis huruf")
+		settled(t, tt, "Font perangkat")
+		until(t, tt, "the choice", func() bool { _, ok := tt.AccessByRole(ui.RoleRadio, fontName(f)); return ok })
+		click(t, tt, fontName(f))
+		settled(t, tt, fontName(f))
+		if got := a.prefs.Peek().Font; got != f || theme(a) != kui.FontFamily(f) {
+			t.Fatalf("chose %q: %q in %s", f, got, theme(a))
+		}
+		if f == settings.FontSystem {
+			if p.texts.Font != "" {
+				t.Errorf("the link field has %s, not the device's own font", p.texts.Font)
+			}
+			continue
+		}
+		b, err := os.ReadFile(p.texts.Font)
+		if err != nil || !bytes.Equal(b, kui.FontFile(f)) || filepath.Dir(p.texts.Font) != root {
+			t.Errorf("%q: the link field has %s, %v", f, p.texts.Font, err)
+		}
+		files[p.texts.Font] = true
+	}
+	if len(files) != len(fonts)-1 {
+		t.Errorf("%d files: %v", len(files), files)
+	}
+	q := &fakePhone{}
+	b, _ := start(t, root, &fakeEngine{}, q)
+	b.dress()
+	if b.prefs.Peek().Font != settings.FontNunito || theme(b) != "Nunito" || q.texts.Font != p.texts.Font {
+		t.Errorf("after a restart: %q in %s, %s", b.prefs.Peek().Font, theme(b), q.texts.Font)
 	}
 }
 

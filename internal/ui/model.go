@@ -309,6 +309,7 @@ type Model struct {
 	// in picOrder, and picKeys what the queue and the history name.
 	layout   *ui.Signal[string]
 	tint     *ui.Signal[string] // the colors, one of settings.Tints
+	font     *ui.Signal[string] // the typeface, one of settings.Fonts
 	preview  *ui.Signal[string]
 	playErr  *ui.Signal[bool]
 	pics     map[string]*ui.Signal[*ui.Bitmap]
@@ -399,6 +400,7 @@ func newModel(d Deps) *Model {
 		held:        map[components.Name]bool{},
 		layout:      ui.NewSignal(st.Layout),
 		tint:        ui.NewSignal(st.Tint),
+		font:        ui.NewSignal(st.Font),
 		notify:      ui.NewSignal(st.Notifies()),
 		preview:     ui.NewSignal(""),
 		playErr:     ui.NewSignal(false),
@@ -1049,6 +1051,7 @@ func (m *Model) save() {
 		s.Language = string(m.lang.Peek())
 		s.Theme = m.theme.Peek()
 		s.Tint = m.tint.Peek()
+		s.Font = m.font.Peek()
 		s.Layout = m.layout.Peek()
 		s.Folder = m.folder.Peek()
 		s.Quality = m.quality.Peek()
@@ -1062,6 +1065,7 @@ func (m *Model) save() {
 			m.lang.Set(i18n.Parse(back.Language))
 			m.theme.Set(back.Theme)
 			m.tint.Set(back.Tint)
+			m.font.Set(back.Font)
 			m.layout.Set(back.Layout)
 			m.folder.Set(back.Folder)
 			m.quality.Set(back.Quality)

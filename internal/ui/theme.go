@@ -32,9 +32,6 @@ var figtreeSemiBold []byte
 
 var fontsOnce sync.Once
 
-// FontRegular is the file of Figtree Regular, for text the system draws.
-func FontRegular() []byte { return figtreeRegular }
-
 // RegisterFonts registers Figtree (SIL OFL 1.1), Keepin Web's typeface.
 // Characters Figtree lacks fall back to the system's: Segoe UI for
 // Cyrillic, Nirmala UI for Devanagari (see fontFor for Chinese).
@@ -50,15 +47,16 @@ func RegisterFonts() error {
 	return err
 }
 
-// fontFor is the font of an interface in lang. Chinese names its own:
+// fontFor is the font of an interface in lang, font being the one chosen in
+// the settings. Chinese names its own:
 // Windows falls back by its regional format, and outside China draws one
 // sentence in a Japanese font with the characters that one lacks in
 // another of another weight.
-func fontFor(lang i18n.Lang) string {
+func fontFor(font string, lang i18n.Lang) string {
 	if lang == i18n.ZH {
-		return "Figtree, Microsoft YaHei UI"
+		return FontFamily(font) + ", Microsoft YaHei UI"
 	}
-	return "Figtree"
+	return FontFamily(font)
 }
 
 // colors are the colors of one tint by role (PRD 5.7). Each pair is
@@ -259,7 +257,7 @@ func Theme(tint string, dark bool) *ui.Theme {
 	t.FocusRingWidth = 2 // PRD 5.8: a 2 dp focus indicator
 	t.FocusRingOffset = 2
 	t.Selection = h(col.primary).Alpha(0.18)
-	t.Font = "Figtree"
+	t.Font = figtree
 	t.FontSize = 15 // PRD 5.7: body 15 sp
 	t.Radius = 10
 	return &t

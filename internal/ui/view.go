@@ -45,7 +45,7 @@ func View(d Deps, onReady func(*App), onQuit func()) func() {
 			}
 			tint := m.tint.Get()
 			light, dark := Theme(tint, false), Theme(tint, true)
-			light.Font = fontFor(m.lang.Get())
+			light.Font = fontFor(m.font.Get(), m.lang.Get())
 			dark.Font = light.Font
 			switch theme {
 			case settings.ThemeLight:
@@ -156,6 +156,9 @@ func navButton(m *Model, it navItem, compact bool) {
 		b.Style(s.Width(s.Fill)).TooltipPlacement(ui.Placement{Side: ui.SideRight, Offset: 6})
 	} else {
 		b.TooltipPlacement(ui.Placement{Side: ui.SideBottom, Offset: 6})
+		// The wide typefaces take the room their names need from around them.
+		wide := func() bool { f := m.font.Get(); return f == settings.FontJetBrains || f == settings.FontLora }
+		b.Style(s.When(wide, s.Of(s.PaddingX(8), s.Gap(6))))
 	}
 	b.Children(func() {
 		ui.Icon(it.icon).Style(s.Width(18), s.Height(18))
