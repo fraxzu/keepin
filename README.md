@@ -305,8 +305,7 @@ terms of service, including
 Keepin is licensed under the [MIT License](LICENSE-MIT) **or** the
 [GNU General Public License v3.0 only](LICENSE-GPL), at your option
 (`SPDX-License-Identifier: MIT OR GPL-3.0-only`).
-- The Figtree font in `internal/ui/fonts/` stays under the SIL Open Font
-  License 1.1.
+- The fonts in `internal/ui/fonts/` stay under the SIL Open Font License 1.1.
 - Third-party components are listed in
   [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - See [docs/LICENSING.md](docs/LICENSING.md) for what each license covers.

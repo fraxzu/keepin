@@ -245,7 +245,7 @@ Pertahankan urutan baris saat progres berubah. Setiap baris memuat judul atau na
 | Kelompok | Kontrol | Bawaan yang diusulkan |
 | --- | --- | --- |
 | Unduhan | Folder, kualitas antrean, jumlah pekerjaan aktif | Folder Unduhan Windows dalam subfolder `Keepin`, MP4 hingga 1080p, 2 pekerjaan |
-| Tampilan | Sistem, Terang, Gelap. Daftar bahasa: Indonesia, Inggris, Spanyol, Rusia, Hindi, Portugis (Brasil) dan Tionghoa Sederhana, masing-masing dengan namanya sendiri. Teks yang belum diterjemahkan tampil dalam bahasa Inggris | Ikuti tema sistem, Indonesia |
+| Tampilan | Sistem, Terang, Gelap. Daftar bahasa: Indonesia, Inggris, Spanyol, Rusia, Hindi, Portugis (Brasil) dan Tionghoa Sederhana, masing-masing dengan namanya sendiri. Teks yang belum diterjemahkan tampil dalam bahasa Inggris. Nuansa warna: Keepin, Laut, Hutan, Senja, Anggrek. **Ikuti gambar video**. Jenis huruf: Figtree, Nunito, Lora, Atkinson Hyperlegible, JetBrains Mono, Comic Neue atau font perangkat. Di Windows, tata letak Antrean dan Riwayat: Tenang, Ringkas, Galeri | Ikuti tema sistem, Indonesia, nuansa Keepin, ikuti gambar mati, Figtree, Tenang |
 | Komponen | Beri yt-dlp label **Wajib**. Tampilkan ukuran, penerbit, versi terpasang dan tersedia, izin, progres, Pasang, Perbarui, Perbaiki dan Hapus sesuai keadaan. | Profil baru menunggu persetujuan yt-dlp. FFmpeg dan Deno opsional. |
 | Privasi | Simpan riwayat, hapus riwayat, tinjau data sementara | Riwayat lokal aktif, tanpa telemetri |
 | Pembaruan | Periksa sekarang, pembaruan otomatis, catatan rilis, versi aplikasi | Periksa saat dibuka paling sering sekali sehari, pasang saat aman |
@@ -272,7 +272,15 @@ Ukuran dan versi di atas hanya contoh. Ambil angka aktual dari manifes yang dise
 
 ### 5.7 Spesifikasi visual
 
-Rujukan identitas adalah `DESIGN.md`, `web/styles.css`, dan `web/index.html` di proyek Keepin Web. Logo berupa panah unduh dalam persegi membulat. Pertahankan gaya monokrom hangat, kontrol membulat, garis tipis, dan warna pastel untuk status. Gunakan font lokal Figtree beserta lisensinya dan cadangan Segoe UI untuk karakter yang belum tercakup.
+Rujukan identitas adalah `DESIGN.md`, `web/styles.css`, dan `web/index.html` di proyek Keepin Web. Logo berupa panah unduh dalam persegi membulat. Tampilan bawaan bergaya monokrom hangat, dengan kontrol membulat, garis tipis, dan warna pastel untuk status. Font bawaannya Figtree lokal beserta lisensinya, dengan cadangan Segoe UI untuk karakter yang belum tercakup.
+
+Pengguna dapat mengganti tampilan bawaan itu, di Windows dan Android:
+
+- **Nuansa** — selain monokrom Keepin ada Laut, Hutan, Senja dan Anggrek, masing-masing terang dan gelap (`internal/ui/theme.go`). Warna status sama di semua nuansa.
+- **Ikuti gambar video** — bawaan mati. Palet mengambil warna utama gambar video yang dibuka, atau yang sedang diunduh (`internal/pictures/hue.go`, `internal/ui/accent.go`). Gambar abu-abu atau tanpa gambar memakai nuansa pilihan. Warna dari gambar tidak disimpan.
+- **Jenis huruf** — Figtree, Nunito, Lora, Atkinson Hyperlegible, JetBrains Mono, Comic Neue atau font perangkat (`internal/ui/fonts.go`), semua font bawaan berlisensi SIL OFL. Di Android, `internal/varfont` mengambil tiap ketebalan dari font variabel.
+
+Di Android, pilihan format berupa ubin berukuran sama dalam baris yang rata. Tabel berikut adalah warna nuansa Keepin.
 
 | Peran | Terang | Gelap |
 | --- | --- | --- |
@@ -393,7 +401,7 @@ Pemeriksaan yt-dlp berlaku di lapisan aplikasi dan penjadwal sebelum pencarian s
 
 | Lapisan | Pilihan | Tanggung jawab |
 | --- | --- | --- |
-| Bahasa dan UI | Go, UI native [MyGo](https://github.com/egoist/mygo), Figtree lokal | Jendela, input, daftar virtual, aksesibilitas dan status. Gambar ulang hanya saat diperlukan. |
+| Bahasa dan UI | Go, UI native [MyGo](https://github.com/egoist/mygo), font lokal (bawaan Figtree) | Jendela, input, daftar virtual, aksesibilitas dan status. Gambar ulang hanya saat diperlukan. |
 | Integrasi Windows | API Windows melalui Go, misalnya `golang.org/x/sys/windows` | Folder sistem, dialog, Explorer, penutupan proses anak, penyimpanan per pengguna. |
 | Platform | Adapter YouTube native dan adapter [yt-dlp](https://github.com/yt-dlp/yt-dlp) | Baca metadata, saring pilihan, nyatakan alasan tidak tersedia dan kebutuhan komponen. |
 | Transfer | `net/http`, `context`, aliran byte Go | Batas waktu, pembatalan, transfer bertahap, jeda dan lanjut bila didukung. |
@@ -524,7 +532,7 @@ Gunakan lokasi folder Unduhan yang diberikan Windows, termasuk bila pengguna mem
 
 | Berkas | Isi minimum | Masa simpan |
 | --- | --- | --- |
-| `settings.json` | Versi skema, bahasa, tema, tata letak, folder, preferensi kualitas, batas aktif, riwayat, pembaruan, izin masing-masing alat | Sampai diubah pengguna atau data aplikasi dihapus. |
+| `settings.json` | Versi skema, bahasa, tema, nuansa, ikuti gambar video, jenis huruf, tata letak, folder, preferensi kualitas, batas aktif, riwayat, pembaruan, izin masing-masing alat | Sampai diubah pengguna atau data aplikasi dihapus. |
 | `history.json` | ID pekerjaan, judul, platform, format, ukuran, jalur akhir dan waktu selesai | Usulan 500 hasil terakhir. Bersihkan per entri atau seluruhnya. Mematikan riwayat menghentikan pencatatan baru. |
 | `queue.json` | ID, kelompok tempelan, nomor baris, identitas media, tautan publik minimum untuk pemulihan, opsi, tujuan, percobaan, status dan posisi tiap trek | Sampai pekerjaan selesai atau dibuang. Data pemulihan dijelaskan terpisah dari riwayat. |
 | `pictures\` | Gambar JPEG paling panjang 640 piksel, dinamai menurut ID pekerjaan. Tanpa alamat atau judul. | Dihapus saat pekerjaan atau entri riwayatnya dihapus. Tidak diambil ulang dari jaringan sebelum pengguna melanjutkan pekerjaan. |

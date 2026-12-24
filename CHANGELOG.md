@@ -4,12 +4,15 @@ All notable changes to Keepin are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
-Pre-releases (`-beta.N`, `-rc.N`) are published on the Beta channel. The
+From 0.5.0 on, versions are plain numbers (0.5.0, 0.5.1, 0.6.0); the
+releases before it carried `-beta.N`. The
 notes the app shows for each version live in
 [`internal/releasenotes/notes.json`](internal/releasenotes/notes.json); a test
 keeps every version there listed here.
 
 ## [Unreleased]
+
+## [0.5.0] - 2026-12-24
 
 ### Added
 
@@ -189,7 +192,9 @@ First public beta for Windows 10 and 11 (x64).
 - This build does not check for updates.
 - See the release's `KNOWN-ISSUES.md` for the full list.
 
-[Unreleased]: https://github.com/fraxzu/keepin/compare/v0.5.0-beta.3...HEAD
+[Unreleased]: https://github.com/fraxzu/keepin/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/fraxzu/keepin/compare/v0.5.0-beta.4...v0.5.0
+[0.5.0-beta.4]: https://github.com/fraxzu/keepin/compare/v0.5.0-beta.3...v0.5.0-beta.4
 [0.5.0-beta.3]: https://github.com/fraxzu/keepin/compare/v0.5.0-beta.2...v0.5.0-beta.3
 [0.5.0-beta.2]: https://github.com/fraxzu/keepin/compare/v0.5.0-beta.1...v0.5.0-beta.2
 [0.5.0-beta.1]: https://github.com/fraxzu/keepin/releases/tag/v0.5.0-beta.1

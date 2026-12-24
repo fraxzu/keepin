@@ -344,6 +344,20 @@ $env:KEEPIN_SHOTS = "C:\path\to\an\empty\folder"
 go test -count=1 -run "TestLanguageShots|TestShots" ./internal/ui ./cmd/keepin-mobile
 ```
 
+## Colors, fonts and format tiles
+
+- **Colors.** `tints` in [`internal/ui/theme.go`](../internal/ui/theme.go)
+  holds Keepin's warm monochrome, the default, and four colors that keep its
+  lightness. With *Follow the video's picture* on,
+  [`internal/pictures/hue.go`](../internal/pictures/hue.go) finds the picture's
+  main hue and `internal/ui/accent.go` makes the palette of it. `TestContrast`
+  checks them all.
+- **Fonts.** [`internal/ui/fonts.go`](../internal/ui/fonts.go) lists the
+  choices; Figtree is the default. Android shows a variable font at its default
+  weight only, so `internal/varfont` draws the weights out of it there.
+- **Format tiles.** On Android a video's formats are tiles of one size, shared
+  out over even rows (`rowsOf` in `cmd/keepin-mobile/page_download.go`).
+
 ## Release notes
 
 Each released version has notes in
