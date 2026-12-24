@@ -31,7 +31,7 @@ Um baixador nativo e leve para Windows e Android. Cole um link do YouTube, TikTo
 > [!NOTE]
 > Esta é uma tradução resumida do [README em inglês](README.md). Se houver diferenças, a versão em inglês é a mais recente.
 
-O Keepin está em **beta público**. Leia os [problemas conhecidos](README.md#known-issues) (em inglês) antes de instalar.
+Leia os [problemas conhecidos](README.md#known-issues) (em inglês) antes de instalar.
 
 <a id="features"></a>
 
