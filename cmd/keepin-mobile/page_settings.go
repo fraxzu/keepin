@@ -247,10 +247,16 @@ func (a *app) lookSettings() {
 func (a *app) tints() {
 	names := map[string]string{settings.TintKeepin: "Keepin", settings.TintSea: tr("Laut", "Sea"), settings.TintForest: tr("Hutan", "Forest"),
 		settings.TintDusk: tr("Senja", "Dusk"), settings.TintOrchid: tr("Anggrek", "Orchid")}
-	ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(8)).Role(ui.RoleRadioGroup).Label(tr("Nuansa", "Color")).Children(func() {
+	window := ui.Current().Size()
+	ui.Box().Style(s.Width(s.Fill), s.Gap(8), s.Columns(func() s.TrackList {
+		if window.Get().Width >= 600 {
+			return s.Repeat(len(names), s.Fr(1))
+		}
+		return s.Repeat(3, s.Fr(1))
+	})).Role(ui.RoleRadioGroup).Label(tr("Nuansa", "Color")).Children(func() {
 		for _, t := range settings.Tints() {
 			on := func() bool { return a.prefs.Get().Tint == t }
-			ui.ButtonBase().Style(s.Width(s.Percent(31)), s.MaxWidth(132), s.Padding(6), s.Gap(6), s.Radius(16), s.Direction(s.Vertical), s.Align(s.Center),
+			ui.ButtonBase().Style(s.Width(s.Fill), s.Padding(6), s.Gap(6), s.Radius(16), s.Direction(s.Vertical), s.Align(s.Center),
 				s.BorderWidth(2), s.BorderColor(s.Palette.Border), s.Pressed(s.Background(s.Palette.SurfacePressed)),
 				s.When(on, s.Of(s.BorderColor(s.Palette.Text)))).
 				Role(ui.RoleRadio).Checked(on).Label(names[t]).OnClick(func() { a.set(func(p *settings.Settings) { p.Tint = t }) }).Children(func() {

@@ -284,19 +284,40 @@ func (a *app) thumbnail(id, media string, ic *ui.SVG, side float32) ui.Element {
 	})
 }
 
-// segments choose one of a few values. They go to more lines where the text
-// is large.
+// segments choose one of a few values, each as wide as the others: in one
+// line where they fit, else four in two lines of two, else one below the
+// other, so that none stands alone in a line.
 func segments[T comparable](label string, values []T, name func(T) string, now func() T, pick func(T)) ui.Element {
 	_, track := kui.StatusColors("")
-	return ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Background(track), s.Radius(22), s.Padding(3), s.Gap(2)).Role(ui.RoleRadioGroup).Label(label).Children(func() {
+	const edge, gap, side = 3, 2, 10 // around the choices, between them, and beside their words
+	var texts []ui.Element
+	row := ui.Box()
+	columns := ui.NewMemo(func() int {
+		n, room := len(values), row.Size().Get().Width-2*edge
+		if room <= 0 {
+			return n // not laid out yet
+		}
+		var widest float32
+		for _, t := range texts {
+			widest = max(widest, t.Size().Get().Width)
+		}
+		for c := n; c > 1; c-- {
+			if n%c == 0 && float32(c)*(widest+2*side+2)+float32(c-1)*gap <= room {
+				return c
+			}
+		}
+		return 1
+	})
+	return row.Style(s.Width(s.Fill), s.Background(track), s.Radius(22), s.Padding(edge), s.Gap(gap),
+		s.Columns(func() s.TrackList { return s.Repeat(columns.Get(), s.Fr(1)) })).Role(ui.RoleRadioGroup).Label(label).Children(func() {
 		for _, v := range values {
 			on := func() bool { return now() == v }
-			ui.ButtonBase().Style(s.Grow(1), s.MinHeight(42), s.Padding(6, 10), s.Radius(20), s.Align(s.Center), s.Justify(s.Center),
+			ui.ButtonBase().Style(s.Width(s.Fill), s.MinHeight(42), s.Padding(6, side), s.Radius(20), s.Align(s.Center), s.Justify(s.Center),
 				s.BorderWidth(1), s.BorderColor(s.Transparent), s.TextColor(s.Palette.TextMuted),
 				s.When(on, s.Of(s.Background(s.Palette.Surface), s.TextColor(s.Palette.Text), s.BorderColor(s.Palette.BorderStrong))),
 				ui.Animate(&ui.Transition{Colors: true})).
 				Role(ui.RoleRadio).Checked(on).OnClick(func() { pick(v) }).Children(func() {
-				ui.Text(name(v)).Style(font(14), s.NoWrap(true), s.FontWeight(s.Medium), s.When(on, s.Of(s.FontWeight(s.Semibold))))
+				texts = append(texts, ui.Text(name(v)).Style(font(14), s.NoWrap(true), s.NoShrink(true), s.FontWeight(s.Medium), s.When(on, s.Of(s.FontWeight(s.Semibold)))))
 			})
 		}
 	})
