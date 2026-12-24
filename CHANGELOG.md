@@ -20,6 +20,9 @@ keeps every version there listed here.
   Appearance: *Calm*, *Compact* or *Gallery*.
 - Four colors beside Keepin's own, on Windows and Android: *Sea*, *Forest*,
   *Dusk* and *Orchid*, each in light and dark (Settings > Appearance > Color).
+- *Follow the video's picture*, on Windows and Android: the colors come from the
+  picture of the video you opened or are downloading. It is off until you turn
+  it on.
 - On Windows, a paused download shows how far it got.
 - On Windows, *Pause all*, *Continue all* and *Clear finished* for the whole
   queue.
