@@ -27,9 +27,12 @@ func TestCommittedIcon(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Notifications and Task Manager name the program by this.
-	if !bytes.Contains(resources, block("FileDescription", true, wide("Keepin"))) {
-		t.Error("the program has no name")
+	// Notifications and Task Manager name the program by the first, and its
+	// properties the maker by the second.
+	for _, name := range []string{"FileDescription", "CompanyName"} {
+		if !bytes.Contains(resources, block(name, true, wide("Keepin"))) {
+			t.Errorf("the program has no %s", name)
+		}
 	}
 	if n := int(le.Uint16(file[4:])); n != len(sizes) {
 		t.Fatalf("%d images", n)

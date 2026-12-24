@@ -12,11 +12,14 @@ keeps every version there listed here.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-25
+
 ### Fixed
 
 - On Windows, videos in the history without a picture, such as those saved
   before 0.5.0 or while the picture could not be fetched, get one made from the
   saved file. This happens on your computer, a few seconds after Keepin starts.
+- `Keepin.exe` names Keepin as its maker in its properties, which was empty.
 
 ## [0.5.0] - 2026-12-24
 
@@ -198,7 +201,8 @@ First public beta for Windows 10 and 11 (x64).
 - This build does not check for updates.
 - See the release's `KNOWN-ISSUES.md` for the full list.
 
-[Unreleased]: https://github.com/fraxzu/keepin/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/fraxzu/keepin/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/fraxzu/keepin/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/fraxzu/keepin/compare/v0.5.0-beta.4...v0.5.0
 [0.5.0-beta.4]: https://github.com/fraxzu/keepin/compare/v0.5.0-beta.3...v0.5.0-beta.4
 [0.5.0-beta.3]: https://github.com/fraxzu/keepin/compare/v0.5.0-beta.2...v0.5.0-beta.3

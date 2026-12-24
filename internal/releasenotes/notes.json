@@ -1,5 +1,17 @@
 [
   {
+    "version": "0.5.1",
+    "date": "2026-12-25",
+    "notes": {
+      "en": [
+        "On Windows, older videos in the history now get their picture too, made on your computer from the saved file."
+      ],
+      "id": [
+        "Di Windows, video lama di riwayat kini juga punya gambar, dibuat di komputermu dari file yang tersimpan."
+      ]
+    }
+  },
+  {
     "version": "0.5.0",
     "date": "2026-12-24",
     "notes": {

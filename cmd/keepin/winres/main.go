@@ -116,7 +116,7 @@ func version() []byte {
 	text := func(name, value string) []byte { return block(name, true, wide(value)) }
 	return block("VS_VERSION_INFO", false, fixed,
 		block("StringFileInfo", true, nil, block("040904b0", true, nil,
-			text("FileDescription", "Keepin"), text("InternalName", "Keepin"), text("OriginalFilename", "Keepin.exe"), text("ProductName", "Keepin"))),
+			text("CompanyName", "Keepin"), text("FileDescription", "Keepin"), text("InternalName", "Keepin"), text("OriginalFilename", "Keepin.exe"), text("ProductName", "Keepin"))),
 		block("VarFileInfo", true, nil, block("Translation", false, []byte{0x09, 0x04, 0xb0, 0x04})))
 }
 
