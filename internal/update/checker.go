@@ -437,9 +437,10 @@ func (c *Checker) Check(ctx context.Context) (*Artifact, error) {
 	if err == nil {
 		m, newer, err = Verify(raw, Check{Keys: c.cfg.Keys, Channel: c.served(ch), Running: c.cfg.Running, Last: last, Now: c.cfg.Now()})
 	}
-	// A pre-release running ahead of its channel, as after moving from
-	// Beta to Stable: the signed manifest says nothing newer is there.
-	if errors.Is(err, ErrDowngrade) && m != nil && DefaultChannel(c.cfg.Running) == ChannelBeta {
+	// The running app is ahead of its channel: a pre-release after moving
+	// from Beta to Stable, or a release installed by hand before the
+	// manifest names it. The signed manifest says nothing newer is there.
+	if errors.Is(err, ErrDowngrade) && m != nil {
 		err, newer = nil, false
 	}
 	c.mu.Lock()
@@ -448,19 +449,15 @@ func (c *Checker) Check(ctx context.Context) (*Artifact, error) {
 	next.SchemaVersion = 1
 	next.Channel = ch
 	if err != nil {
-		// Not taken: never "up to date" for it. A manifest that offers an
-		// older app also withdraws any offer kept.
+		// Not taken: never "up to date" for it.
 		next.FailedAt, next.Failure = c.cfg.Now().UTC(), "offline"
 		if errors.Is(err, ErrSignature) || errors.Is(err, ErrExpired) || errors.Is(err, ErrRollback) ||
-			errors.Is(err, ErrDowngrade) || errors.Is(err, ErrFormat) || errors.Is(err, ErrChannel) ||
+			errors.Is(err, ErrFormat) || errors.Is(err, ErrChannel) ||
 			errors.Is(err, ErrNewer) || errors.Is(err, ErrUnsafeAddr) {
 			next.Failure = "refused"
 		}
 		if errors.Is(err, errNoRelease) {
 			next.Failure = "none"
-		}
-		if errors.Is(err, ErrDowngrade) {
-			next.Available, next.Ready = nil, ""
 		}
 		c.saveLocked(next)
 		return nil, err

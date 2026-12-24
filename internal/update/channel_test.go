@@ -206,25 +206,20 @@ func TestStateOfAnotherChannelAtStart(t *testing.T) {
 	}
 }
 
-// A pre-release ahead of Stable's release, as after moving from Beta to
-// Stable, is current there; a release offered an older one still refuses
-// it, as before.
-func TestPreReleaseAheadOfStableIsCurrent(t *testing.T) {
+// A version ahead of its channel's release is current there, and never
+// offered the older one: a pre-release after moving from Beta to Stable, or
+// a release installed by hand before the manifest names it.
+func TestVersionAheadOfItsChannelIsCurrent(t *testing.T) {
 	h, s := newChannels(t), newSigner(t)
 	h.publish(t, s, ChannelStable, 4, "0.5.0")
-	c := h.checker(s, t.TempDir(), ChannelStable, "0.6.0-beta.2")
-	if a, err := c.Check(context.Background()); err != nil || a != nil {
-		t.Fatalf("beta build on stable: %+v %v", a, err)
-	}
-	if st := c.State(); st.CheckedAt.IsZero() || st.Failure != "" {
-		t.Errorf("not current: %+v", st)
-	}
-	r := h.checker(s, t.TempDir(), ChannelStable, "0.6.0")
-	if _, err := r.Check(context.Background()); !errors.Is(err, ErrDowngrade) {
-		t.Errorf("release offered an older one: %v", err)
-	}
-	if st := r.State(); st.Failure != "refused" {
-		t.Errorf("release offered an older one: %+v", st)
+	for _, running := range []string{"0.6.0-beta.2", "0.6.0"} {
+		c := h.checker(s, t.TempDir(), ChannelStable, running)
+		if a, err := c.Check(context.Background()); err != nil || a != nil {
+			t.Fatalf("%s on stable: %+v %v", running, a, err)
+		}
+		if st := c.State(); st.CheckedAt.IsZero() || st.Failure != "" || st.Available != nil {
+			t.Errorf("%s is not current: %+v", running, st)
+		}
 	}
 }
 
