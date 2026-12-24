@@ -265,6 +265,8 @@ var portuguese = map[string]string{
 	"settings.folder":                    "Pasta",
 	"settings.folder.denied":             "O Keepin não consegue gravar nesta pasta.",
 	"settings.folder.pick":               "Escolha a pasta de destino",
+	"settings.follow":                    "Seguir a imagem do vídeo",
+	"settings.follow.note":               "A cor de destaque vem da imagem do vídeo que você abriu ou está baixando.",
 	"settings.history":                   "Manter histórico",
 	"settings.history.note":              "O histórico fica neste computador, com no máximo os últimos 500 downloads. Desativá-lo interrompe novos registros; o histórico guardado permanece até você limpá-lo em Histórico.",
 	"settings.language":                  "Idioma",

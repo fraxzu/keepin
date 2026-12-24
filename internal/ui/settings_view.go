@@ -84,6 +84,20 @@ func settingsScreen(m *Model) {
 					})
 					tintPicker(m)
 				})
+				follow := ui.NewSignal(m.follow.Peek())
+				ui.Effect(func() { follow.Set(m.follow.Get()) }) // back to what is saved
+				ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center), s.PaddingY(6)).Children(func() {
+					ui.Column().Style(s.Grow(1), s.Gap(2), s.Basis(0), s.MinWidth(200)).Children(func() {
+						ui.Text(m.t("settings.follow")).Style(bodyText, s.TextColor(s.Palette.TextMuted))
+						ui.Text(m.t("settings.follow.note")).Style(metaText)
+					})
+					ui.Switch(follow, "").Label(m.t("settings.follow")).OnChange(func() {
+						if follow.Peek() != m.follow.Peek() {
+							m.follow.Set(follow.Peek())
+							m.save()
+						}
+					})
+				})
 				ui.Column().Style(s.Width(s.Fill), s.Gap(10), s.PaddingY(6)).Children(func() {
 					ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 						ui.Text(m.t("settings.layout")).Style(bodyText)

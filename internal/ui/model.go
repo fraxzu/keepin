@@ -307,13 +307,20 @@ type Model struct {
 	// of the video shown large ("" for none), playErr whether its file
 	// could not be opened. pics holds the pictures in memory, oldest first
 	// in picOrder, and picKeys what the queue and the history name.
-	layout   *ui.Signal[string]
-	tint     *ui.Signal[string] // the colors, one of settings.Tints
-	preview  *ui.Signal[string]
-	playErr  *ui.Signal[bool]
-	pics     map[string]*ui.Signal[*ui.Bitmap]
-	picOrder []string
-	picKeys  map[string]bool
+	layout *ui.Signal[string]
+	tint   *ui.Signal[string] // the colors, one of settings.Tints
+	// follow is whether the colors follow the video's picture instead:
+	// foundTint is what that of the video found asks for, "" for none, and
+	// jobTints those of the running jobs. shownTint is what shows.
+	follow    *ui.Signal[bool]
+	foundTint *ui.Signal[string]
+	jobTints  *PictureTints
+	shownTint *ui.Memo[string]
+	preview   *ui.Signal[string]
+	playErr   *ui.Signal[bool]
+	pics      map[string]*ui.Signal[*ui.Bitmap]
+	picOrder  []string
+	picKeys   map[string]bool
 
 	// notify is whether the end of the queue is told while another window
 	// is in use; ended are the jobs that ended since the last telling, and
@@ -399,6 +406,8 @@ func newModel(d Deps) *Model {
 		held:        map[components.Name]bool{},
 		layout:      ui.NewSignal(st.Layout),
 		tint:        ui.NewSignal(st.Tint),
+		follow:      ui.NewSignal(st.FollowPicture),
+		foundTint:   ui.NewSignal(""),
 		notify:      ui.NewSignal(st.Notifies()),
 		preview:     ui.NewSignal(""),
 		playErr:     ui.NewSignal(false),
@@ -419,6 +428,7 @@ func newModel(d Deps) *Model {
 		m.known[j.ID] = j.State // put back: not new
 	}
 	m.watchPictures()
+	m.followPictures()
 	c := m.ctx
 	if d.History != nil {
 		// Read again after each change, whoever made it (second review of
@@ -703,6 +713,7 @@ func (m *Model) search() {
 		m.gen++
 		m.result.Set(nil)
 		m.thumb.Set(nil)
+		m.foundTint.Set("")
 		m.pick.Set("")
 		m.asked = text
 		m.needTool(components.YtDlp)
@@ -715,6 +726,7 @@ func (m *Model) search() {
 	m.state.Set(lkLoading)
 	m.result.Set(nil)
 	m.thumb.Set(nil)
+	m.foundTint.Set("")
 	m.thumbErr.Set(false)
 	m.pick.Set("")
 	m.asked = text
@@ -780,6 +792,10 @@ func (m *Model) loadThumb(gen int, media *platform.Media) {
 		if err == nil {
 			bm, err = ui.DecodeBitmapScaled(data, 640)
 		}
+		tint := ""
+		if err == nil {
+			tint = tintOfData(data)
+		}
 		c.Post(func() {
 			if gen != m.gen {
 				return
@@ -789,6 +805,7 @@ func (m *Model) loadThumb(gen int, media *platform.Media) {
 				return
 			}
 			m.thumb.Set(bm)
+			m.foundTint.Set(tint)
 		})
 	}()
 }
@@ -827,6 +844,7 @@ func (m *Model) dropResult() {
 	m.state.Set(lkIdle)
 	m.result.Set(nil)
 	m.thumb.Set(nil)
+	m.foundTint.Set("")
 	m.thumbErr.Set(false)
 	m.pick.Set("")
 	m.lastPick = nil
@@ -971,6 +989,7 @@ func (m *Model) inQueue(opt planner.Option) bool {
 func (m *Model) jobsChanged(js []jobs.Job) {
 	left := len(js) != len(m.jobs.Peek())
 	m.jobs.Set(js)
+	m.jobTints.Keep(js)
 	m.queueErr.Set(queueErrText(cmp.Or(m.d.Jobs.SaveErr(), m.d.QueueErr))) // a load notice stays
 	if !slices.ContainsFunc(js, func(j jobs.Job) bool {
 		return j.Err == apperr.DiskFull && j.State == jobs.NeedsAction || j.Err == apperr.FolderDenied && j.State == jobs.Failed
@@ -1050,6 +1069,7 @@ func (m *Model) save() {
 		s.Language = string(m.lang.Peek())
 		s.Theme = m.theme.Peek()
 		s.Tint = m.tint.Peek()
+		s.FollowPicture = m.follow.Peek()
 		s.Layout = m.layout.Peek()
 		s.Folder = m.folder.Peek()
 		s.Quality = m.quality.Peek()
@@ -1063,6 +1083,7 @@ func (m *Model) save() {
 			m.lang.Set(i18n.Parse(back.Language))
 			m.theme.Set(back.Theme)
 			m.tint.Set(back.Tint)
+			m.follow.Set(back.FollowPicture)
 			m.layout.Set(back.Layout)
 			m.folder.Set(back.Folder)
 			m.quality.Set(back.Quality)

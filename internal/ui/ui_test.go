@@ -42,6 +42,8 @@ type fakeLooker struct {
 	late   map[string]chan struct{}
 	// needs is the component every lookup names as finding better.
 	needs string
+	// pic is the picture of every video; nil gives a greenish one.
+	pic []byte
 }
 
 type fakeVideo struct {
@@ -49,6 +51,7 @@ type fakeVideo struct {
 	opts  []planner.Option
 }
 
+func (f *fakeLooker) setPic(b []byte)          { f.mu.Lock(); f.pic = b; f.mu.Unlock() }
 func (f *fakeLooker) setBlock(c chan struct{}) { f.mu.Lock(); f.block = c; f.mu.Unlock() }
 
 var bunnyOptions = planner.Options(&platform.Media{Duration: 634566 * time.Millisecond, Streams: []platform.Stream{
@@ -101,10 +104,13 @@ func (f *fakeLooker) Lookup(ctx context.Context, text string) (*engine.Lookup, e
 // Thumbnail returns a generated 16:9 picture.
 func (f *fakeLooker) Thumbnail(ctx context.Context, m *platform.Media) ([]byte, error) {
 	f.mu.Lock()
-	block := f.thumbBlock
+	block, pic := f.thumbBlock, f.pic
 	f.mu.Unlock()
 	if block != nil {
 		<-block
+	}
+	if pic != nil {
+		return pic, nil
 	}
 	img := image.NewRGBA(image.Rect(0, 0, 320, 180))
 	for y := range 180 {

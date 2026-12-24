@@ -265,6 +265,8 @@ var chinese = map[string]string{
 	"settings.folder":                    "文件夹",
 	"settings.folder.denied":             "Keepin 无法写入此文件夹。",
 	"settings.folder.pick":               "选择目标文件夹",
+	"settings.follow":                    "跟随视频图片",
+	"settings.follow.note":               "强调色取自你打开或正在下载的视频的图片。",
 	"settings.history":                   "保留历史记录",
 	"settings.history.note":              "历史记录保存在这台电脑上，最多保留最近 500 个下载。关闭后不再新增记录；已有记录会一直保留，直到你在“历史记录”中清除。",
 	"settings.language":                  "语言",

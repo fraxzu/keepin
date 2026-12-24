@@ -18,6 +18,7 @@ import (
 	"keepin.my.id/desktop/internal/fsutil"
 	"keepin.my.id/desktop/internal/hostfs"
 	pics "keepin.my.id/desktop/internal/pictures"
+	kui "keepin.my.id/desktop/internal/ui"
 )
 
 const (
@@ -49,6 +50,8 @@ type pictures struct {
 	turns chan struct{}
 	// reads counts those under way; tests wait for them.
 	reads sync.WaitGroup
+	// tints are the colors the pictures of running downloads ask for.
+	tints *kui.PictureTints
 }
 
 // shown is a picture rows show; framed, that a frame was asked for it.
@@ -58,7 +61,9 @@ type shown struct {
 }
 
 func newPictures(dir string, ph device, onUI func(func())) *pictures {
-	return &pictures{dir: dir, phone: ph, onUI: onUI, shown: map[string]*shown{}, turns: make(chan struct{}, 2)}
+	p := &pictures{dir: dir, phone: ph, onUI: onUI, shown: map[string]*shown{}, turns: make(chan struct{}, 2)}
+	p.tints = kui.NewPictureTints(p.read, onUI)
+	return p
 }
 
 var pictureID = regexp.MustCompile(`^f?[0-9a-f]{1,32}$`)
@@ -125,6 +130,19 @@ func (p *pictures) load(id, media string, sig *ui.Signal[*ui.Bitmap]) {
 	}()
 }
 
+// read reads the picture of id as kept, nil without one, and gives it to got
+// off the window's thread.
+func (p *pictures) read(id string, got func(data []byte)) {
+	p.reads.Add(1)
+	go func() {
+		defer p.reads.Done()
+		p.turns <- struct{}{}
+		defer func() { <-p.turns }()
+		data, _ := os.ReadFile(p.path(id))
+		got(data)
+	}()
+}
+
 // frame asks Android for a picture out of a media file.
 func (p *pictures) frame(id, media, file string) ([]byte, error) {
 	if err := os.MkdirAll(p.dir, 0o700); err != nil {
@@ -163,6 +181,7 @@ func (p *pictures) renew(id string) {
 	if s := p.shown[id]; s != nil {
 		p.load(id, "", s.Signal)
 	}
+	p.tints.Renew(id)
 }
 
 // move gives the picture of one name to another.

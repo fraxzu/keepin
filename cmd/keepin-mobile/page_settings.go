@@ -234,6 +234,9 @@ func (a *app) lookSettings() {
 		})
 		rule()
 		choose(tr("Nuansa", "Color"), fixed(tr("Warna tombol dan latar, di Terang maupun Gelap.", "The color of the buttons and the background, in light and dark.")), a.tints)
+		a.toggle(tr("Ikuti gambar video", "Follow the video's picture"),
+			fixed(tr("Warna aksen diambil dari gambar video yang dibuka atau sedang diunduh.", "The accent color comes from the picture of the video you opened or are downloading.")),
+			func(p settings.Settings) bool { return p.FollowPicture }, func(p *settings.Settings, on bool) { p.FollowPicture = on })
 		rule()
 		press(tr("Bahasa", "Language"), fixed(i18n.Name(lang())), false, a.askLanguage)
 		if i18n.Draft(lang()) {

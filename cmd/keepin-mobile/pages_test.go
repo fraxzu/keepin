@@ -26,6 +26,7 @@ import (
 	pics "keepin.my.id/desktop/internal/pictures"
 	"keepin.my.id/desktop/internal/platform/youtube"
 	"keepin.my.id/desktop/internal/settings"
+	kui "keepin.my.id/desktop/internal/ui"
 )
 
 func jpegOf(w, h int) []byte {
@@ -529,5 +530,89 @@ func TestRowsOf(t *testing.T) {
 		if got := rowsOf(c.n, c.columns); !slices.Equal(got, c.want) {
 			t.Errorf("%d in %d columns: %v, want %v", c.n, c.columns, got, c.want)
 		}
+	}
+}
+
+// The colors follow the video found, then the one downloading, and Android's
+// own field with them, which hears of a change once.
+func TestColorsFollowThePicture(t *testing.T) {
+	plain := func(r, g, b uint8) []byte {
+		img := image.NewRGBA(image.Rect(0, 0, 320, 180))
+		for i := 0; i < len(img.Pix); i += 4 {
+			copy(img.Pix[i:], []byte{r, g, b, 255})
+		}
+		return pics.Encode(img)
+	}
+	step, release := make(chan struct{}), make(chan struct{})
+	e := &picEngine{pics: make(chan []byte, 1), fakeEngine: fakeEngine{
+		look: func(context.Context) (*engine.Lookup, error) { return video(), nil },
+		run: func(ctx context.Context, job engine.Job, p func(engine.Progress)) (*engine.Result, error) {
+			for n := int64(1); ; n++ {
+				p(engine.Progress{Stage: engine.StageDownloading, Done: n, Total: 1000})
+				select {
+				case <-step:
+				case <-release:
+					path := filepath.Join(job.Dir, "Video uji.mp4")
+					_ = os.MkdirAll(job.Dir, 0o700)
+					return &engine.Result{Path: path, Size: 5}, os.WriteFile(path, []byte("video"), 0o600)
+				case <-ctx.Done():
+					return nil, context.Cause(ctx)
+				}
+			}
+		},
+	}}
+	p := &fakePhone{}
+	a, tt := startEngine(t, t.TempDir(), e, p)
+	in := func(tint string) {
+		t.Helper()
+		until(t, tt, "the colors of "+tint, func() bool {
+			now := a.ctx.Theme()
+			_, _, light := kui.FieldColors(tint, false)
+			text, hint, dark := kui.FieldColors(tint, true)
+			return now.Accent == kui.Theme(tint, now.Dark).Accent && p.texts.Light.Fill == light &&
+				p.texts.Dark.Text == text && p.texts.Dark.Hint == hint && p.texts.Dark.Fill == dark
+		})
+	}
+	const blue = "hue:270"
+	e.pics <- plain(30, 60, 220)
+	a.share(watch)
+	until(t, tt, "picture", func() bool { return a.thumb.Peek() != nil })
+	in(settings.TintKeepin) // off: nothing changes
+
+	shows(tt, pageSettings, a)
+	click(t, tt, "Ikuti gambar video")
+	if !a.prefs.Peek().FollowPicture {
+		t.Fatal("the switch is not saved")
+	}
+	in(blue)
+	shows(tt, pageDownload, a)
+	click(t, tt, "Unduh video")
+	until(t, tt, "download", func() bool { js := a.jobs.Peek(); return len(js) == 1 && js[0].State == jobs.Downloading })
+	if a.lookup.Peek() != nil {
+		t.Fatal("the result is still shown")
+	}
+	in(blue)
+	told := len(p.themes)
+	for n := range int64(20) {
+		step <- struct{}{}
+		until(t, tt, "progress", func() bool { return a.jobs.Peek()[0].Done >= n+2 })
+	}
+	if len(p.themes) != told {
+		t.Errorf("Android dressed %d times as the numbers changed", len(p.themes)-told)
+	}
+	// Another tint shows once nothing is downloading.
+	a.set(func(s *settings.Settings) { s.Tint = settings.TintSea })
+	in(blue)
+	close(release)
+	in(settings.TintSea)
+
+	// A gray picture leaves the chosen one, and the setting stays.
+	e.pics <- plain(90, 90, 90)
+	a.recent = lookupCache{}
+	a.share("https://www.youtube.com/watch?v=bbbbbbbbbbb")
+	until(t, tt, "gray picture", func() bool { return a.thumb.Peek() != nil && a.thumbTint.Peek() != "" })
+	in(settings.TintSea)
+	if got := a.settings.Current(); !got.FollowPicture || got.Tint != settings.TintSea {
+		t.Errorf("saved %+v", got)
 	}
 }

@@ -31,7 +31,7 @@ func contrast(a, b string) float64 {
 
 // TestContrast checks Keepin's colors against WCAG 2.2 (PRD 5.8): 4.5:1
 // for text, 3:1 for the edges of controls and focus indicators, in both
-// themes of every tint, on every surface the text sits on.
+// themes of every tint and hue, on every surface the text sits on.
 func TestContrast(t *testing.T) {
 	for _, name := range settings.Tints() {
 		c, ok := tints[name]
@@ -39,6 +39,9 @@ func TestContrast(t *testing.T) {
 			t.Fatalf("no colors for %q", name)
 		}
 		t.Run("tint "+name, func(t *testing.T) { checkContrast(t, c) })
+	}
+	for name, c := range hues { // what a video's picture may ask for
+		t.Run(name, func(t *testing.T) { checkContrast(t, c) })
 	}
 }
 

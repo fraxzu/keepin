@@ -29,7 +29,7 @@ func TestLoadMissingGivesDefaults(t *testing.T) {
 func TestSaveAndReload(t *testing.T) {
 	dir := t.TempDir()
 	st := &Store{Path: filepath.Join(dir, "Keepin", "settings.json")}
-	want := Settings{Language: "en", Theme: ThemeDark, Tint: TintSea, Quality: "720", MaxActive: 3, Folder: dir}
+	want := Settings{Language: "en", Theme: ThemeDark, Tint: TintSea, FollowPicture: true, Quality: "720", MaxActive: 3, Folder: dir}
 	if err := st.Save(want); err != nil {
 		t.Fatal(err)
 	}
