@@ -267,3 +267,17 @@ func TestAPlainVersionTakenBack(t *testing.T) {
 	r.release("0.5.1", "stable", "beta")
 	p.install("0.5.0-beta.4", "0.5.1")
 }
+
+// A version installed by hand from its release page, minutes before the
+// manifests name it, is current: they verified, and only have nothing newer.
+func TestAVersionAheadOfItsManifestIsCurrent(t *testing.T) {
+	r := newRepo(t)
+	r.release("0.5.0", "stable", "beta", "android-stable", "android-beta")
+	for _, product := range []string{"", update.Android} {
+		for _, ch := range []string{"stable", "beta"} {
+			p := r.profile(product, ch, "0.5.1")
+			p.current("0.5.1", ch)
+			p.current("0.6.0-beta.1", ch)
+		}
+	}
+}
