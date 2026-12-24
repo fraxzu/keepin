@@ -69,6 +69,8 @@ func (a *app) view() {
 	// What the queue did before there was a window to tell.
 	c.Post(func() { a.changed(a.queue.Snapshot()) })
 	ui.Effect(a.inputChanged)
+	tint := ui.NewMemo(a.tint)
+	ui.Watch(tint.Get, func(_, _ string) { a.dress() })
 	type look struct {
 		lang  i18n.Lang
 		scale float32
@@ -83,7 +85,6 @@ func (a *app) view() {
 		return look{i18n.Parse(a.prefs.Get().Language), min(max(scale, 0.8), 2)}
 	}, func(l look) {
 		textScale = l.scale
-		tint := ui.NewMemo(func() string { return a.prefs.Get().Tint })
 		// Other colors alone leave the pages as they are.
 		ui.Effect(func() {
 			light, dark := kui.Theme(tint.Get(), false), kui.Theme(tint.Get(), true)

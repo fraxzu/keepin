@@ -46,6 +46,7 @@ func (m *Model) watchPictures() {
 			if sig := m.pics[key]; sig != nil {
 				m.loadPicture(key, sig)
 			}
+			m.jobTints.Renew(key)
 		})
 	})
 	m.picKeys = m.pictureKeys()
@@ -54,6 +55,26 @@ func (m *Model) watchPictures() {
 		keys := m.picKeys
 		go m.d.Pictures.Keep(keys)
 	}
+}
+
+// followPictures decides the colors that show: the chosen tint, or with
+// the setting on those of the picture of the video found or downloading.
+func (m *Model) followPictures() {
+	m.jobTints = NewPictureTints(func(key string, got func([]byte)) {
+		if m.d.Pictures != nil {
+			go func() { got(m.d.Pictures.Get(key)) }()
+		}
+	}, m.ctx.Post)
+	m.shownTint = ui.NewMemo(func() string {
+		if !m.follow.Get() {
+			return m.tint.Get()
+		}
+		found := ""
+		if m.state.Get() == lkResult { // several links pasted put the video away
+			found = m.foundTint.Get()
+		}
+		return m.jobTints.Tint(m.tint.Get(), found, m.jobs.Get())
+	})
 }
 
 // pictureKeys are the keys of the queue's jobs and the history's entries.

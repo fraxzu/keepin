@@ -193,12 +193,21 @@ var (
 // place for.
 type more struct{ nav, track, chosenRow, neutralBg s.Color }
 
-// moreOf holds them by the theme's background, which no two share.
-var moreOf = func() map[s.Color]more {
-	all := map[s.Color]more{}
-	for _, c := range tints {
-		for i := range 2 {
-			all[s.Hex(c.background[i])] = more{s.Hex(c.nav[i]), s.Hex(c.track[i]), s.Hex(c.chosenRow[i]), s.Hex(c.neutralBg[i])}
+// lookKey tells the theme of one tint from any other's. The background alone
+// does not: that of two hues side by side may be the same.
+type lookKey struct{ background, pressed s.Color }
+
+func keyOf(t *ui.Theme) lookKey { return lookKey{t.Background, t.SurfacePressed} }
+
+// moreOf holds them by the theme, for every tint and every hue.
+var moreOf = func() map[lookKey]more {
+	all := map[lookKey]more{}
+	for _, group := range []map[string]colors{tints, hues} {
+		for _, c := range group {
+			for i := range 2 {
+				all[lookKey{s.Hex(c.background[i]), s.Hex(c.pressed[i])}] =
+					more{s.Hex(c.nav[i]), s.Hex(c.track[i]), s.Hex(c.chosenRow[i]), s.Hex(c.neutralBg[i])}
+			}
 		}
 	}
 	return all
@@ -211,9 +220,9 @@ func themed(role func(more) s.Color) func() s.Color {
 	c := ui.Current()
 	return func() s.Color {
 		t := c.Theme()
-		m, ok := moreOf[t.Background]
+		m, ok := moreOf[keyOf(t)]
 		if !ok { // before the first theme is set
-			m = moreOf[Theme(settings.TintKeepin, t.Dark).Background]
+			m = moreOf[keyOf(Theme(settings.TintKeepin, t.Dark))]
 		}
 		return role(m)
 	}
@@ -223,13 +232,10 @@ func trackColor() func() s.Color { return themed(func(m more) s.Color { return m
 func neutralBg() func() s.Color  { return themed(func(m more) s.Color { return m.neutralBg }) }
 func chosenRow() func() s.Color  { return themed(func(m more) s.Color { return m.chosenRow }) }
 
-// Theme returns the light or dark theme of a tint of settings, Keepin's
-// own for one it does not know.
+// Theme returns the light or dark theme of a tint of settings or of a
+// picture's hue (PictureTints), Keepin's own for one it does not know.
 func Theme(tint string, dark bool) *ui.Theme {
-	col, ok := tints[tint]
-	if !ok {
-		col = tints[settings.TintKeepin]
-	}
+	col := colorsOf(tint)
 	var t ui.Theme
 	i := 0
 	if dark {
@@ -268,11 +274,7 @@ func Theme(tint string, dark bool) *ui.Theme {
 // FieldColors are the colors of a text field Android draws itself on a
 // Surface: its text, its hint and its fill, as #rrggbb.
 func FieldColors(tint string, dark bool) (text, hint, fill string) {
-	c, ok := tints[tint]
-	if !ok {
-		c = tints[settings.TintKeepin]
-	}
-	i := 0
+	c, i := colorsOf(tint), 0
 	if dark {
 		i = 1
 	}

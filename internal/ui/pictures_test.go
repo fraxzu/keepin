@@ -25,9 +25,23 @@ type fakePictures struct {
 	kept    map[string]bool
 	removed []string
 	fn      func(string)
+	reads   map[string]int
 }
 
-func (f *fakePictures) Get(key string) []byte { f.mu.Lock(); defer f.mu.Unlock(); return f.data[key] }
+func (f *fakePictures) Get(key string) []byte {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.reads == nil {
+		f.reads = map[string]int{}
+	}
+	f.reads[key]++
+	return f.data[key]
+}
+func (f *fakePictures) readsOf(key string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.reads[key]
+}
 func (f *fakePictures) Keep(k map[string]bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -267,7 +281,7 @@ func TestTintPickerSaves(t *testing.T) {
 	h.until("settings", func() bool { return h.has("Anggrek") })
 	look := func() (*ui.Theme, more) {
 		c := h.app.m.ctx
-		m := moreOf[c.Theme().Background]
+		m := moreOf[keyOf(c.Theme())]
 		return c.Theme(), m
 	}
 	was, wasMore := look()
@@ -297,10 +311,10 @@ func TestTintPickerSaves(t *testing.T) {
 	}
 }
 
-func TestTintsHaveTheirOwnBackground(t *testing.T) {
-	// The colors ui.Theme has no place for are found by it.
-	if want := 2 * len(settings.Tints()); len(moreOf) != want || len(tints) != len(settings.Tints()) {
-		t.Fatalf("%d backgrounds and %d tints, want %d and %d", len(moreOf), len(tints), want, len(settings.Tints()))
+func TestThemesAreToldApart(t *testing.T) {
+	// The colors ui.Theme has no place for are found by lookKey.
+	if want := 2 * (len(settings.Tints()) + len(hues)); len(moreOf) != want || len(tints) != len(settings.Tints()) {
+		t.Fatalf("%d looks and %d tints, want %d and %d", len(moreOf), len(tints), want, len(settings.Tints()))
 	}
 	if Theme("a later one", true).Background != Theme("", true).Background {
 		t.Error("an unknown tint is not Keepin's own")

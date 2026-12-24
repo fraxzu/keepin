@@ -43,7 +43,7 @@ func View(d Deps, onReady func(*App), onQuit func()) func() {
 			if d.Appearance != nil {
 				d.Appearance(theme) // the title bar and menus follow too
 			}
-			tint := m.tint.Get()
+			tint := m.shownTint.Get()
 			light, dark := Theme(tint, false), Theme(tint, true)
 			light.Font = fontFor(m.lang.Get())
 			dark.Font = light.Font

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"keepin.my.id/desktop/cmd/keepin-mobile/phone"
 	"keepin.my.id/desktop/internal/apperr"
 	"keepin.my.id/desktop/internal/diag"
@@ -79,16 +80,29 @@ func (a *app) set(edit func(*settings.Settings)) {
 		a.say("")
 	}
 	a.prefs.Set(now)
-	if now.Language != was.Language || now.Theme != was.Theme || now.Tint != was.Tint {
+	if now.Language != was.Language || now.Theme != was.Theme { // the view follows the colors
 		a.dress()
 	}
 }
 
+// tint is the tint that shows: the chosen one, or with the setting on that of
+// the picture of the video found or downloading.
+func (a *app) tint() string {
+	p, found := a.prefs.Get(), ""
+	if !p.FollowPicture {
+		return p.Tint
+	}
+	if a.lookup.Get() != nil {
+		found = a.thumbTint.Get()
+	}
+	return a.pictures.tints.Tint(p.Tint, found, a.jobs.Get())
+}
+
 // dress gives Android the theme, and the colors and words of its own part.
 func (a *app) dress() {
-	p, t := a.prefs.Peek(), phoneTexts()
-	t.Light.Text, t.Light.Hint, t.Light.Fill = kui.FieldColors(p.Tint, false)
-	t.Dark.Text, t.Dark.Hint, t.Dark.Fill = kui.FieldColors(p.Tint, true)
+	p, t, tint := a.prefs.Peek(), phoneTexts(), ui.Untrack(a.tint)
+	t.Light.Text, t.Light.Hint, t.Light.Fill = kui.FieldColors(tint, false)
+	t.Dark.Text, t.Dark.Hint, t.Dark.Fill = kui.FieldColors(tint, true)
 	a.phone.Dress(p.Theme, t)
 }
 

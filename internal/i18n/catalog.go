@@ -385,6 +385,8 @@ var catalog = map[string][2]string{
 	"queue.resumeall":              {"Lanjutkan semua", "Continue all"},
 	"queue.clear":                  {"Bersihkan yang selesai", "Clear finished"},
 	"queue.clear.note":             {"File yang sudah diunduh tetap ada.", "The downloaded files stay."},
+	"settings.follow":              {"Ikuti gambar video", "Follow the video's picture"},
+	"settings.follow.note":         {"Warna aksen diambil dari gambar video yang dibuka atau sedang diunduh.", "The accent color comes from the picture of the video you opened or are downloading."},
 	"settings.tint":                {"Nuansa", "Color"},
 	"settings.tint.note":           {"Warna tombol dan latar, di Terang maupun Gelap.", "The color of the buttons and the background, in light and dark."},
 	"settings.tint.sea":            {"Laut", "Sea"},

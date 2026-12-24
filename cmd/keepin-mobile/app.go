@@ -28,6 +28,7 @@ import (
 	"keepin.my.id/desktop/internal/platform"
 	"keepin.my.id/desktop/internal/platform/youtube"
 	"keepin.my.id/desktop/internal/settings"
+	kui "keepin.my.id/desktop/internal/ui"
 	"keepin.my.id/desktop/internal/update"
 )
 
@@ -127,6 +128,7 @@ type app struct {
 	selected      *ui.Signal[int]
 	thumb         *ui.Signal[*ui.Bitmap]
 	thumbErr      *ui.Signal[bool]
+	thumbTint     *ui.Signal[string] // the colors it asks for, "" without it
 	jobs          *ui.Signal[[]jobs.Job]
 	// listed is the history, files what Keepin's folder holds.
 	listed, files *ui.Signal[[]row]
@@ -162,7 +164,7 @@ func newApp(root string, eng jobs.Engine, ph device) *app {
 		diagnostic: ui.NewSignal(""), details: ui.NewSignal(false),
 		connection: ui.NewSignal(phone.Connection{}), refused: ui.NewSignal(""), noGallery: ui.NewSignal(false),
 		lookup: ui.NewSignal[*engine.Lookup](nil), selected: ui.NewSignal(0),
-		thumb: ui.NewSignal[*ui.Bitmap](nil), thumbErr: ui.NewSignal(false),
+		thumb: ui.NewSignal[*ui.Bitmap](nil), thumbErr: ui.NewSignal(false), thumbTint: ui.NewSignal(""),
 		jobs:   ui.NewSignalFunc[[]jobs.Job](nil, nil),
 		listed: ui.NewSignalFunc[[]row](nil, nil), files: ui.NewSignalFunc[[]row](nil, nil),
 	}
@@ -252,6 +254,7 @@ func (a *app) changed(js []jobs.Job) {
 	a.service.follow(js)
 	a.onUI(func() {
 		a.jobs.Set(js)
+		a.pictures.tints.Keep(js)
 		a.settle(js)
 	})
 }
@@ -649,6 +652,7 @@ func (a *app) dropPicture() {
 	a.shot = nil
 	a.thumb.Set(nil)
 	a.thumbErr.Set(false)
+	a.thumbTint.Set("")
 }
 
 // loadThumb fetches the video's picture. It comes from the platform's
@@ -679,8 +683,10 @@ func (a *app) loadThumb(m *platform.Media) {
 			return err
 		})
 		var bm *ui.Bitmap
+		tint := ""
 		if err == nil {
 			img = pics.Fit(img, previewSide)
+			tint = kui.TintOf(img)
 			bm = ui.NewBitmap(img)
 			now.small = pics.Encode(pics.Fit(img, keptSide))
 		} else {
@@ -692,6 +698,7 @@ func (a *app) loadThumb(m *platform.Media) {
 			}
 			a.thumbErr.Set(err != nil)
 			a.thumb.Set(bm)
+			a.thumbTint.Set(tint)
 		})
 	}()
 }
@@ -733,6 +740,7 @@ func (a *app) download() {
 		return
 	}
 	if shot := a.shot; shot != nil && shot.media == r.Media {
+		a.pictures.tints.Give(j.Key, a.thumbTint.Peek())
 		go func() {
 			<-shot.done
 			a.pictures.put(j.Key, shot.small)

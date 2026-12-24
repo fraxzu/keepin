@@ -62,6 +62,10 @@ type Settings struct {
 	// Tint is one of Tints, "" for Keepin's own colors. A newer member of
 	// schema 1.
 	Tint string `json:"tint,omitempty"`
+	// FollowPicture is whether the colors follow the picture of the video
+	// opened or downloading, and Tint shows without one. A newer member of
+	// schema 1.
+	FollowPicture bool `json:"followPicture,omitempty"`
 	// Layout is how the queue and the history are laid out: "" for the calm
 	// rows, "compact" or "gallery". A newer member of schema 1.
 	Layout string `json:"layout,omitempty"`

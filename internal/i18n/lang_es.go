@@ -265,6 +265,8 @@ var spanish = map[string]string{
 	"settings.folder":                    "Carpeta",
 	"settings.folder.denied":             "Keepin no puede escribir en esta carpeta.",
 	"settings.folder.pick":               "Elige la carpeta de destino",
+	"settings.follow":                    "Seguir la imagen del video",
+	"settings.follow.note":               "El color de acento se toma de la imagen del video que abriste o que se está descargando.",
 	"settings.history":                   "Guardar historial",
 	"settings.history.note":              "El historial se guarda en este equipo, como máximo las últimas 500 descargas. Si lo desactivas, no se añaden entradas nuevas; lo guardado se conserva hasta que lo borres en Historial.",
 	"settings.language":                  "Idioma",
