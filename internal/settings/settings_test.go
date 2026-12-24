@@ -29,7 +29,7 @@ func TestLoadMissingGivesDefaults(t *testing.T) {
 func TestSaveAndReload(t *testing.T) {
 	dir := t.TempDir()
 	st := &Store{Path: filepath.Join(dir, "Keepin", "settings.json")}
-	want := Settings{Language: "en", Theme: ThemeDark, Tint: TintSea, FollowPicture: true, Quality: "720", MaxActive: 3, Folder: dir}
+	want := Settings{Language: "en", Theme: ThemeDark, Tint: TintSea, FollowPicture: true, Font: FontLora, Quality: "720", MaxActive: 3, Folder: dir}
 	if err := st.Save(want); err != nil {
 		t.Fatal(err)
 	}
@@ -57,9 +57,9 @@ func TestByteOrderMark(t *testing.T) {
 }
 
 func TestNormalize(t *testing.T) {
-	s := Settings{Language: "fr", Theme: "neon", Tint: "plaid", Quality: "4k", MaxActive: 9, Folder: "relative/dir"}.Normalize()
+	s := Settings{Language: "fr", Theme: "neon", Tint: "plaid", Font: "papyrus", Quality: "4k", MaxActive: 9, Folder: "relative/dir"}.Normalize()
 	d := Defaults()
-	if s.Language != d.Language || s.Theme != d.Theme || s.Tint != TintKeepin || s.Quality != d.Quality || s.MaxActive != d.MaxActive || s.Folder != "" {
+	if s.Language != d.Language || s.Theme != d.Theme || s.Tint != TintKeepin || s.Font != FontFigtree || s.Quality != d.Quality || s.MaxActive != d.MaxActive || s.Folder != "" {
 		t.Fatalf("normalized %+v", s)
 	}
 }

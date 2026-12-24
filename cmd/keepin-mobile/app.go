@@ -104,6 +104,8 @@ type app struct {
 	pictures  *pictures
 	diag      *diag.Log
 	updates   *updates
+	// fontAt is the file fontFile last wrote, of the font fontOf.
+	fontOf, fontAt string
 
 	// page is the one shown; prefs are the settings as last saved.
 	page  *ui.Signal[int]

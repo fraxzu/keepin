@@ -52,6 +52,22 @@ const (
 // Tints are the tints in the order they are offered.
 func Tints() []string { return []string{TintKeepin, TintSea, TintForest, TintDusk, TintOrchid} }
 
+// Font choices: the typeface of the interface.
+const (
+	FontFigtree   = ""
+	FontNunito    = "nunito"
+	FontLora      = "lora"
+	FontAtkinson  = "atkinson"
+	FontJetBrains = "jetbrains"
+	FontComic     = "comic"
+	FontSystem    = "system" // the device's own
+)
+
+// Fonts are the fonts in the order they are offered.
+func Fonts() []string {
+	return []string{FontFigtree, FontNunito, FontLora, FontAtkinson, FontJetBrains, FontComic, FontSystem}
+}
+
 // Settings are the user's preferences.
 type Settings struct {
 	SchemaVersion int `json:"schemaVersion"`
@@ -66,6 +82,8 @@ type Settings struct {
 	// opened or downloading, and Tint shows without one. A newer member of
 	// schema 1.
 	FollowPicture bool `json:"followPicture,omitempty"`
+	// Font is one of Fonts, "" for Figtree. A newer member of schema 1.
+	Font string `json:"font,omitempty"`
 	// Layout is how the queue and the history are laid out: "" for the calm
 	// rows, "compact" or "gallery". A newer member of schema 1.
 	Layout string `json:"layout,omitempty"`
@@ -164,6 +182,9 @@ func (s Settings) Normalize() Settings {
 	}
 	if !slices.Contains(Tints(), s.Tint) {
 		s.Tint = TintKeepin
+	}
+	if !slices.Contains(Fonts(), s.Font) {
+		s.Font = FontFigtree
 	}
 	if s.Layout != LayoutCompact && s.Layout != LayoutGallery {
 		s.Layout = LayoutCalm

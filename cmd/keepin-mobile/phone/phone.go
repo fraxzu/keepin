@@ -165,6 +165,8 @@ type Texts struct {
 	// Light and Dark color the link field in the two themes.
 	Light FieldColors `json:"light"`
 	Dark  FieldColors `json:"dark"`
+	// Font is the file of the link field's typeface, "" for Android's own.
+	Font string `json:"font"`
 }
 
 // FieldColors are the colors of the link field, as #rrggbb.

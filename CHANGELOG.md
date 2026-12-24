@@ -23,6 +23,9 @@ keeps every version there listed here.
 - *Follow the video's picture*, on Windows and Android: the colors come from the
   picture of the video you opened or are downloading. It is off until you turn
   it on.
+- The font of the app, on Windows and Android: Figtree, Nunito, Lora, Atkinson
+  Hyperlegible, JetBrains Mono, Comic Neue or the device's own (Settings >
+  Appearance > Font).
 - On Windows, a paused download shows how far it got.
 - On Windows, *Pause all*, *Continue all* and *Clear finished* for the whole
   queue.

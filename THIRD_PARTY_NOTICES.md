@@ -17,11 +17,21 @@ list follows `go version -m dist\Keepin.exe`.
 | [golang.org/x/net](https://pkg.go.dev/golang.org/x/net) | v0.59.0 | BSD-3-Clause | Keepin.exe | Used by MyGo |
 | [golang.org/x/text](https://pkg.go.dev/golang.org/x/text) | v0.43.0 | BSD-3-Clause | Keepin.exe | Used by MyGo and go-text |
 | [Figtree](https://github.com/erikdkennedy/figtree) (Regular, Medium, SemiBold) | upstream `032dfa7f` | SIL OFL 1.1 | Keepin.exe | Keepin's typeface, embedded; also in `internal/ui/fonts/` |
+| [Nunito](https://github.com/googlefonts/nunito) (variable) | `google/fonts` `ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9` | SIL OFL 1.1 | Keepin.exe | A typeface to choose in the settings, embedded unmodified; also in `internal/ui/fonts/nunito/` |
+| [Lora](https://github.com/cyrealtype/Lora-Cyrillic) (variable, with Reserved Font Name "Lora") | `google/fonts` `ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9` | SIL OFL 1.1 | Keepin.exe | A typeface to choose in the settings, embedded unmodified; also in `internal/ui/fonts/lora/` |
+| [Atkinson Hyperlegible Next](https://github.com/googlefonts/atkinson-hyperlegible-next) (variable) | `google/fonts` `ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9` | SIL OFL 1.1 | Keepin.exe | A typeface to choose in the settings, embedded unmodified; also in `internal/ui/fonts/atkinson/` |
+| [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) (variable) | `google/fonts` `ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9` | SIL OFL 1.1 | Keepin.exe | A typeface to choose in the settings, embedded unmodified; also in `internal/ui/fonts/jetbrains/` |
+| [Comic Neue](https://github.com/crozynski/comicneue) (Regular, Bold) | `google/fonts` `ba5b6e57f9ba58c967fbe54dafb5eaa12fcc77c9` | SIL OFL 1.1 | Keepin.exe | A typeface to choose in the settings, embedded unmodified; also in `internal/ui/fonts/comic/` |
 | [github.com/ProtonMail/go-crypto](https://github.com/ProtonMail/go-crypto) | v1.5.2 | BSD-3-Clause | Keepin.exe | Verifying yt-dlp's signed checksum list (OpenPGP), Phase 3 |
 | [github.com/cloudflare/circl](https://github.com/cloudflare/circl) | v1.6.3 | BSD-3-Clause | Keepin.exe | Cryptography used by go-crypto |
 | [golang.org/x/crypto](https://pkg.go.dev/golang.org/x/crypto) | v0.57.0 | BSD-3-Clause | Keepin.exe | Cryptography used by go-crypto |
 
 The icons in `internal/ui/icons.go` are Keepin's own.
+
+The Android app carries the same font files. Android shows a variable font at
+its default weight only, so the app draws the weights it needs of Nunito,
+Atkinson Hyperlegible Next and JetBrains Mono out of those files on the phone,
+for its own display. Lora, whose name is reserved, is used as published.
 
 The Android app also compiles in
 [golang.org/x/image](https://pkg.go.dev/golang.org/x/image) v0.46.0
@@ -281,6 +291,20 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
+
+## Nunito, Lora, Atkinson Hyperlegible Next, JetBrains Mono, Comic Neue — SIL Open Font License 1.1
+
+```
+Copyright 2014 The Nunito Project Authors (https://github.com/googlefonts/nunito)
+Copyright 2011 The Lora Project Authors (https://github.com/cyrealtype/Lora-Cyrillic), with Reserved Font Name "Lora".
+Copyright 2020-2024 The Atkinson Hyperlegible Next Project Authors (https://github.com/googlefonts/atkinson-hyperlegible-next)
+Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+Copyright 2014 The Comic Neue Project Authors (https://github.com/crozynski/comicneue)
+```
+
+Each is licensed under the SIL Open Font License, Version 1.1, whose text is
+the one under Figtree above. Each font's own copy is the `OFL.txt` beside it in
+`internal/ui/fonts/`.
 
 ## purego — Apache License 2.0
 

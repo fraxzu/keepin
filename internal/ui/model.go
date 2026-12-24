@@ -309,6 +309,7 @@ type Model struct {
 	// in picOrder, and picKeys what the queue and the history name.
 	layout *ui.Signal[string]
 	tint   *ui.Signal[string] // the colors, one of settings.Tints
+	font   *ui.Signal[string] // the typeface, one of settings.Fonts
 	// follow is whether the colors follow the video's picture instead:
 	// foundTint is what that of the video found asks for, "" for none, and
 	// jobTints those of the running jobs. shownTint is what shows.
@@ -408,6 +409,7 @@ func newModel(d Deps) *Model {
 		tint:        ui.NewSignal(st.Tint),
 		follow:      ui.NewSignal(st.FollowPicture),
 		foundTint:   ui.NewSignal(""),
+		font:        ui.NewSignal(st.Font),
 		notify:      ui.NewSignal(st.Notifies()),
 		preview:     ui.NewSignal(""),
 		playErr:     ui.NewSignal(false),
@@ -1070,6 +1072,7 @@ func (m *Model) save() {
 		s.Theme = m.theme.Peek()
 		s.Tint = m.tint.Peek()
 		s.FollowPicture = m.follow.Peek()
+		s.Font = m.font.Peek()
 		s.Layout = m.layout.Peek()
 		s.Folder = m.folder.Peek()
 		s.Quality = m.quality.Peek()
@@ -1084,6 +1087,7 @@ func (m *Model) save() {
 			m.theme.Set(back.Theme)
 			m.tint.Set(back.Tint)
 			m.follow.Set(back.FollowPicture)
+			m.font.Set(back.Font)
 			m.layout.Set(back.Layout)
 			m.folder.Set(back.Folder)
 			m.quality.Set(back.Quality)

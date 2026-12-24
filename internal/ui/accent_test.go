@@ -143,7 +143,7 @@ func TestLatePictureOfTheRunningJob(t *testing.T) {
 func TestFollowSwitch(t *testing.T) {
 	const label = "Ikuti gambar video"
 	pics := &fakePictures{data: map[string][]byte{"b2": redPic}}
-	h := newP4Harness(t, p4Opts{jobs: picJobs(), pics: pics, w: 960, h: 900})
+	h := newP4Harness(t, p4Opts{jobs: picJobs(), pics: pics, w: 960, h: 1200})
 	h.looker.setPic(bluePic)
 	h.search(bunnyURL)
 	h.until("picture", func() bool { return h.app.m.thumb.Peek() != nil })

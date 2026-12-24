@@ -80,7 +80,7 @@ func (a *app) set(edit func(*settings.Settings)) {
 		a.say("")
 	}
 	a.prefs.Set(now)
-	if now.Language != was.Language || now.Theme != was.Theme { // the view follows the colors
+	if now.Language != was.Language || now.Theme != was.Theme || now.Font != was.Font { // the view follows the colors
 		a.dress()
 	}
 }
@@ -98,11 +98,13 @@ func (a *app) tint() string {
 	return a.pictures.tints.Tint(p.Tint, found, a.jobs.Get())
 }
 
-// dress gives Android the theme, and the colors and words of its own part.
+// dress gives Android the theme, and the colors, font and words of its own
+// part.
 func (a *app) dress() {
 	p, t, tint := a.prefs.Peek(), phoneTexts(), ui.Untrack(a.tint)
 	t.Light.Text, t.Light.Hint, t.Light.Fill = kui.FieldColors(tint, false)
 	t.Dark.Text, t.Dark.Hint, t.Dark.Fill = kui.FieldColors(tint, true)
+	t.Font = a.fontFile()
 	a.phone.Dress(p.Theme, t)
 }
 

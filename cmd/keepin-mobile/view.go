@@ -85,10 +85,13 @@ func (a *app) view() {
 		return look{i18n.Parse(a.prefs.Get().Language), min(max(scale, 0.8), 2)}
 	}, func(l look) {
 		textScale = l.scale
-		// Other colors alone leave the pages as they are.
+		face := ui.NewMemo(func() string { return a.prefs.Get().Font })
+		// Other colors or another font alone leave the pages as they are.
 		ui.Effect(func() {
 			light, dark := kui.Theme(tint.Get(), false), kui.Theme(tint.Get(), true)
 			light.FontSize, dark.FontSize = sizeBody*l.scale, sizeBody*l.scale
+			light.Font = kui.FontFamily(face.Get())
+			dark.Font = light.Font
 			c.SetThemes(light, dark)
 		})
 		a.shell()
