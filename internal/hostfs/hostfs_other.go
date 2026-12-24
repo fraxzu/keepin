@@ -3,7 +3,9 @@
 package hostfs
 
 import (
+	"context"
 	"errors"
+	"image"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -70,4 +72,9 @@ func OpenURL(u string) error {
 		return err
 	}
 	return errors.New("hostfs: opening a browser is not supported here")
+}
+
+// Thumbnail is Windows-only; Android draws a frame through its own part.
+func Thumbnail(context.Context, string, int) (image.Image, error) {
+	return nil, errors.New("hostfs: thumbnails are not supported here")
 }

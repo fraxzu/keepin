@@ -126,6 +126,18 @@ func (s *Store) Len() int {
 	return len(s.entries)
 }
 
+// Has reports whether the history holds an entry of key.
+func (s *Store) Has(key string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, e := range s.entries {
+		if e.Key == key {
+			return true
+		}
+	}
+	return false
+}
+
 // Add records a finished download once: a job already recorded changes
 // nothing. The oldest entries beyond Limit go.
 func (s *Store) Add(e Entry) error {

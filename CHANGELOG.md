@@ -12,6 +12,12 @@ keeps every version there listed here.
 
 ## [Unreleased]
 
+### Fixed
+
+- On Windows, videos in the history without a picture, such as those saved
+  before 0.5.0 or while the picture could not be fetched, get one made from the
+  saved file. This happens on your computer, a few seconds after Keepin starts.
+
 ## [0.5.0] - 2026-12-24
 
 ### Added
