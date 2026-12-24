@@ -25,7 +25,7 @@ plays everywhere. No account, no ads, no telemetry.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/download-dark.png" />
-  <img src="docs/images/download-light.png" alt="Keepin's Download screen: a YouTube link looked up, with its title, length and the qualities it offers, from 4K AV1 to 360p H.264, each with its size" width="880" />
+  <img src="docs/images/download-light.png" alt="Keepin's Download screen: a YouTube link looked up, with its picture, title, length and the qualities it offers, from 4K AV1 to 480p H.264, each with its size" width="880" />
 </picture>
 
 </div>
@@ -82,14 +82,14 @@ These are the Windows app's; [Android](#android) has its own list below.
     <td width="50%">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/images/queue-dark.png" />
-        <img src="docs/images/queue-light.png" alt="The Queue screen: downloads in progress with speed and time left, one waiting for yt-dlp, one waiting its turn, one done and one that failed with Try again" />
+        <img src="docs/images/queue-light.png" alt="The Queue screen: two films downloading with their pictures, speed and time left, one paused and one waiting its turn" />
       </picture>
       <p align="center"><sub>The queue</sub></p>
     </td>
     <td width="50%">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/images/whatsnew-dark.png" />
-        <img src="docs/images/whatsnew-light.png" alt="The What's New dialog shown after an update, listing what changed in Keepin 0.5.0-beta.1" />
+        <img src="docs/images/whatsnew-light.png" alt="The What's New dialog shown after an update, listing what changed in Keepin 0.5.0" />
       </picture>
       <p align="center"><sub>What's New after an update</sub></p>
     </td>
@@ -175,19 +175,17 @@ MyGo. It needs Android 8 or later on an ARM64 phone.
 
 <table>
   <tr>
-    <td width="50%">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/android-download-dark.png" />
-        <img src="docs/images/android-download-light.png" alt="Keepin for Android, the Download page in Indonesian: a YouTube link looked up, with its picture, title and the qualities it offers" />
-      </picture>
+    <td width="33%">
+      <img src="docs/images/android-download.png" alt="Keepin for Android, the Download page in Indonesian: a YouTube link looked up, with its picture, title and length" />
       <p align="center"><sub>Download</sub></p>
     </td>
-    <td width="50%">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcset="docs/images/android-history-dark.png" />
-        <img src="docs/images/android-history-light.png" alt="Keepin for Android, the History page in Indonesian: finished downloads with their pictures, a search field and a platform filter" />
-      </picture>
-      <p align="center"><sub>History</sub></p>
+    <td width="33%">
+      <img src="docs/images/android-formats.png" alt="The same page further down: the qualities the video offers, from 4K at 60 frames per second to 144p, each with its size" />
+      <p align="center"><sub>Formats</sub></p>
+    </td>
+    <td width="33%">
+      <img src="docs/images/android-colors.png" alt="Keepin for Android, Settings in Indonesian: the theme, five colors, and the switch that takes the accent color from the video&#39;s picture" />
+      <p align="center"><sub>Colors</sub></p>
     </td>
   </tr>
 </table>
@@ -201,7 +199,7 @@ to 14 are untested.
 ## Updates
 
 **0.5.0-beta.1 does not check for updates:** install a newer version by hand
-once. The screenshots use sample release data.
+once.
 
 - **Stable and Beta channels.** Stable gets tested releases. Beta gets
   pre-releases earlier. Pre-release builds follow Beta until you choose
@@ -225,7 +223,7 @@ once. The screenshots use sample release data.
     <td width="50%">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/images/settings-updates-dark.png" />
-        <img src="docs/images/settings-updates-light.png" alt="Settings, Updates: the Stable or Beta channel, automatic checks turned on, version 0.5.0-beta.2 available with Release notes, Download the update and Check now, then What's new and Update history" />
+        <img src="docs/images/settings-updates-light.png" alt="Settings, Updates: the Stable or Beta channel, automatic checks turned on, Keepin up to date with Check now, then What's new and Update history" />
       </picture>
       <p align="center"><sub>Settings → Updates</sub></p>
     </td>
@@ -308,6 +306,9 @@ Keepin is licensed under the [MIT License](LICENSE-MIT) **or** the
 - Third-party components are listed in
   [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - See [docs/LICENSING.md](docs/LICENSING.md) for what each license covers.
+- The screenshots are of Keepin 0.5.0 itself. The films in them are
+  [Blender's open movies](https://studio.blender.org/films/), shared under
+  Creative Commons Attribution licenses.
 
 Keepin is built with [MyGo](https://github.com/egoist/mygo),
 [mp4ff](https://github.com/Eyevinn/mp4ff) and the Go standard library, and
