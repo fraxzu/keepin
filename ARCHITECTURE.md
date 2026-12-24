@@ -18,7 +18,7 @@ run time. The comparison that preceded the decision is kept in
 │        cmd/keepin-release (owner's offline release tool)      │
 │        cmd/keepin-mobile (Android app, preview)               │
 ├───────────────────────────────────────────────────────────────┤
-│ UI (MyGo): internal/ui — screens, theme, Figtree, icons       │
+│ UI (MyGo): internal/ui — screens, theme, fonts, icons         │
 ├───────────────────────────────────────────────────────────────┤
 │ OS adapters and host packages: internal/hostfs (storage,      │
 │   data folder, Explorer), internal/hostexec (components in    │

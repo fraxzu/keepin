@@ -57,8 +57,9 @@ is organized.
    ARM64 check compiling (see [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)).
    MyGo and OS APIs belong to the UI and host layers only.
 5. For UI changes:
-   - Follow Keepin's look: Figtree, warm monochrome, pill controls,
-     hairline borders, light and dark.
+   - Follow Keepin's look: pill controls, hairline borders, light and dark,
+     with Figtree and warm monochrome by default. Settings offers other colors
+     and fonts, so check that the change works with them too.
    - Keep every control reachable by keyboard, with a name a screen reader
      reads out.
    - Add or update the strings in Indonesian and English
