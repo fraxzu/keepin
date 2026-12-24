@@ -582,7 +582,7 @@ func formatRows(m *Model, compact func() bool) {
 					// Choose / Selected: what a click does, and what is.
 					ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Height(32), s.PaddingX(12), s.Radius(pillRadius),
 						s.BorderWidth(1), s.BorderColor(controlEdge), s.TextColor(s.Palette.Text), s.FontSize(sizeMeta),
-						s.When(on, s.Of(s.Background(s.Palette.Text), s.TextColor(s.Palette.Background), s.BorderColor(s.Palette.Text), s.FontWeight(s.Semibold)))).
+						s.When(on, s.Of(s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText), s.BorderColor(s.Palette.Accent), s.FontWeight(s.Semibold)))).
 						Children(func() {
 							ui.Show(on, func() { ui.Icon(iconCheck).Style(s.Width(14), s.Height(14)) })
 							ui.Text(func() string {
