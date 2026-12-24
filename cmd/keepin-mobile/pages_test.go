@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -23,8 +24,10 @@ import (
 	"keepin.my.id/desktop/internal/history"
 	"keepin.my.id/desktop/internal/jobs"
 	"keepin.my.id/desktop/internal/link"
+	pics "keepin.my.id/desktop/internal/pictures"
 	"keepin.my.id/desktop/internal/platform/youtube"
 	"keepin.my.id/desktop/internal/settings"
+	kui "keepin.my.id/desktop/internal/ui"
 )
 
 func jpegOf(w, h int) []byte {
@@ -33,7 +36,7 @@ func jpegOf(w, h int) []byte {
 		img.Pix[i] = 200
 	}
 	img.Set(0, 0, color.Black)
-	return encode(img)
+	return pics.Encode(img)
 }
 
 func files(t *testing.T, root string, names ...string) string {
@@ -87,7 +90,7 @@ func TestDecodePictures(t *testing.T) {
 	if left, _ := os.ReadDir(p.dir); len(left) != 0 {
 		t.Fatalf("left %d files", len(left))
 	}
-	if b := fit(image.NewRGBA(image.Rect(0, 0, 1080, 1920)), 480).Bounds(); b.Dx() != 270 || b.Dy() != 480 {
+	if b := pics.Fit(image.NewRGBA(image.Rect(0, 0, 1080, 1920)), 480).Bounds(); b.Dx() != 270 || b.Dy() != 480 {
 		t.Fatalf("a tall picture became %v", b)
 	}
 }
@@ -429,11 +432,13 @@ func TestSettings(t *testing.T) {
 	until(t, tt, "folder", func() bool { return tt.HasText("Video saya") })
 	tt.Advance(time.Second)
 	click(t, tt, "Gelap")
+	click(t, tt, "Bahasa")
+	settled(t, tt, "English")
 	click(t, tt, "English")
 	if !tt.HasExactText("Settings") || tt.HasText("Pengaturan") || p.texts.Pause != "Pause" || p.themes[len(p.themes)-1] != settings.ThemeDark {
 		t.Fatalf("language or theme: %q, %+v, %v", tt.Texts(), p.texts, p.themes)
 	}
-	t.Cleanup(func() { english.Store(false) })
+	t.Cleanup(func() { setLang("id") })
 	close(finish)
 	until(t, tt, "copies", func() bool { p.mu.Lock(); defer p.mu.Unlock(); return len(p.copied) == 2 && gallery.Load() == 2 })
 	until(t, tt, "files", func() bool { return len(a.files.Peek()) == 2 })
@@ -447,6 +452,51 @@ func TestSettings(t *testing.T) {
 	}
 	if !tt2.HasText("Download from a link") {
 		t.Fatalf("language after a restart: %q", tt2.Texts())
+	}
+}
+
+// The font chosen shows at once, in Android's own field too, and is there
+// after a restart.
+func TestFontChoice(t *testing.T) {
+	root := t.TempDir()
+	p := &fakePhone{}
+	a, tt := start(t, root, &fakeEngine{}, p)
+	shows(tt, pageSettings, a)
+	theme := func(a *app) string { return a.ctx.Theme().Font }
+	if theme(a) != "Figtree" {
+		t.Fatalf("a new profile is in %s", theme(a))
+	}
+	files := map[string]bool{}
+	fonts := settings.Fonts()
+	for _, f := range append(fonts[1:], fonts[0], settings.FontNunito) {
+		click(t, tt, "Jenis huruf")
+		settled(t, tt, "Font perangkat")
+		until(t, tt, "the choice", func() bool { _, ok := tt.AccessByRole(ui.RoleRadio, fontName(f)); return ok })
+		click(t, tt, fontName(f))
+		settled(t, tt, fontName(f))
+		if got := a.prefs.Peek().Font; got != f || theme(a) != kui.FontFamily(f) {
+			t.Fatalf("chose %q: %q in %s", f, got, theme(a))
+		}
+		if f == settings.FontSystem {
+			if p.texts.Font != "" {
+				t.Errorf("the link field has %s, not the device's own font", p.texts.Font)
+			}
+			continue
+		}
+		b, err := os.ReadFile(p.texts.Font)
+		if err != nil || !bytes.Equal(b, kui.FontFile(f)) || filepath.Dir(p.texts.Font) != root {
+			t.Errorf("%q: the link field has %s, %v", f, p.texts.Font, err)
+		}
+		files[p.texts.Font] = true
+	}
+	if len(files) != len(fonts)-1 {
+		t.Errorf("%d files: %v", len(files), files)
+	}
+	q := &fakePhone{}
+	b, _ := start(t, root, &fakeEngine{}, q)
+	b.dress()
+	if b.prefs.Peek().Font != settings.FontNunito || theme(b) != "Nunito" || q.texts.Font != p.texts.Font {
+		t.Errorf("after a restart: %q in %s, %s", b.prefs.Peek().Font, theme(b), q.texts.Font)
 	}
 }
 
@@ -479,8 +529,8 @@ func TestReportInEnglish(t *testing.T) {
 	if reportText(report) != report {
 		t.Error("changed in Indonesian")
 	}
-	english.Store(true)
-	defer english.Store(false)
+	setLang("en")
+	defer setLang("id")
 	if got := reportText(report); got != "Visitor session used again\nSession · HTTP/2.0 200\nPlayer · no answer\nConnection used again" {
 		t.Errorf("%q", got)
 	}
@@ -494,8 +544,8 @@ func TestReportStepsInEnglish(t *testing.T) {
 	yt.BaseURL = server.URL
 	ctx, seen := youtube.WithDiagnostics(context.Background())
 	_, _ = yt.Fetch(ctx, "aaaaaaaaaaa") // steps are shown after a request
-	english.Store(true)
-	defer english.Store(false)
+	setLang("en")
+	defer setLang("id")
 	check := func(ctx context.Context, d *youtube.Diagnostics, step youtube.Step, err error, want string) {
 		t.Helper()
 		youtube.NoteStep(ctx, step, err)
@@ -514,16 +564,102 @@ func TestReportStepsInEnglish(t *testing.T) {
 	check(gone, seen, youtube.StepYtDlp, gone.Err(), "yt-dlp · cancelled")
 }
 
-// The formats fill every row: none ends in a gap, nor in one tile alone
-// while another arrangement avoids it.
+// The rows of the formats look the same from both ends where they can, and
+// none has one tile alone while another arrangement avoids it.
 func TestRowsOf(t *testing.T) {
 	for _, c := range []struct {
 		n, columns int
 		want       []int
 	}{{0, 3, nil}, {1, 3, []int{1}}, {2, 3, []int{2}}, {3, 3, []int{3}}, {4, 3, []int{2, 2}}, {5, 3, []int{3, 2}}, {6, 3, []int{3, 3}},
-		{7, 3, []int{3, 2, 2}}, {8, 3, []int{3, 3, 2}}, {10, 3, []int{3, 3, 2, 2}}, {4, 2, []int{2, 2}}, {5, 2, []int{2, 2, 1}}} {
+		{7, 3, []int{2, 3, 2}}, {8, 3, []int{3, 2, 3}}, {9, 3, []int{3, 3, 3}},
+		{10, 3, []int{2, 3, 3, 2}}, {11, 3, []int{3, 3, 3, 2}}, {4, 2, []int{2, 2}}, {5, 2, []int{2, 1, 2}}, {7, 2, []int{2, 2, 2, 1}},
+		{8, 4, []int{4, 4}}, {7, 4, []int{4, 3}}, {6, 4, []int{3, 3}}, {5, 4, []int{3, 2}}, {9, 4, []int{3, 3, 3}}, {10, 4, []int{3, 4, 3}}} {
 		if got := rowsOf(c.n, c.columns); !slices.Equal(got, c.want) {
 			t.Errorf("%d in %d columns: %v, want %v", c.n, c.columns, got, c.want)
 		}
+	}
+}
+
+// The colors follow the video found, then the one downloading, and Android's
+// own field with them, which hears of a change once.
+func TestColorsFollowThePicture(t *testing.T) {
+	plain := func(r, g, b uint8) []byte {
+		img := image.NewRGBA(image.Rect(0, 0, 320, 180))
+		for i := 0; i < len(img.Pix); i += 4 {
+			copy(img.Pix[i:], []byte{r, g, b, 255})
+		}
+		return pics.Encode(img)
+	}
+	step, release := make(chan struct{}), make(chan struct{})
+	e := &picEngine{pics: make(chan []byte, 1), fakeEngine: fakeEngine{
+		look: func(context.Context) (*engine.Lookup, error) { return video(), nil },
+		run: func(ctx context.Context, job engine.Job, p func(engine.Progress)) (*engine.Result, error) {
+			for n := int64(1); ; n++ {
+				p(engine.Progress{Stage: engine.StageDownloading, Done: n, Total: 1000})
+				select {
+				case <-step:
+				case <-release:
+					path := filepath.Join(job.Dir, "Video uji.mp4")
+					_ = os.MkdirAll(job.Dir, 0o700)
+					return &engine.Result{Path: path, Size: 5}, os.WriteFile(path, []byte("video"), 0o600)
+				case <-ctx.Done():
+					return nil, context.Cause(ctx)
+				}
+			}
+		},
+	}}
+	p := &fakePhone{}
+	a, tt := startEngine(t, t.TempDir(), e, p)
+	in := func(tint string) {
+		t.Helper()
+		until(t, tt, "the colors of "+tint, func() bool {
+			now := a.ctx.Theme()
+			_, _, light := kui.FieldColors(tint, false)
+			text, hint, dark := kui.FieldColors(tint, true)
+			return now.Accent == kui.Theme(tint, now.Dark).Accent && p.texts.Light.Fill == light &&
+				p.texts.Dark.Text == text && p.texts.Dark.Hint == hint && p.texts.Dark.Fill == dark
+		})
+	}
+	const blue = "hue:270"
+	e.pics <- plain(30, 60, 220)
+	a.share(watch)
+	until(t, tt, "picture", func() bool { return a.thumb.Peek() != nil })
+	in(settings.TintKeepin) // off: nothing changes
+
+	shows(tt, pageSettings, a)
+	click(t, tt, "Ikuti gambar video")
+	if !a.prefs.Peek().FollowPicture {
+		t.Fatal("the switch is not saved")
+	}
+	in(blue)
+	shows(tt, pageDownload, a)
+	click(t, tt, "Unduh video")
+	until(t, tt, "download", func() bool { js := a.jobs.Peek(); return len(js) == 1 && js[0].State == jobs.Downloading })
+	if a.lookup.Peek() != nil {
+		t.Fatal("the result is still shown")
+	}
+	in(blue)
+	told := len(p.themes)
+	for n := range int64(20) {
+		step <- struct{}{}
+		until(t, tt, "progress", func() bool { return a.jobs.Peek()[0].Done >= n+2 })
+	}
+	if len(p.themes) != told {
+		t.Errorf("Android dressed %d times as the numbers changed", len(p.themes)-told)
+	}
+	// Another tint shows once nothing is downloading.
+	a.set(func(s *settings.Settings) { s.Tint = settings.TintSea })
+	in(blue)
+	close(release)
+	in(settings.TintSea)
+
+	// A gray picture leaves the chosen one, and the setting stays.
+	e.pics <- plain(90, 90, 90)
+	a.recent = lookupCache{}
+	a.share("https://www.youtube.com/watch?v=bbbbbbbbbbb")
+	until(t, tt, "gray picture", func() bool { return a.thumb.Peek() != nil && a.thumbTint.Peek() != "" })
+	in(settings.TintSea)
+	if got := a.settings.Current(); !got.FollowPicture || got.Tint != settings.TintSea {
+		t.Errorf("saved %+v", got)
 	}
 }

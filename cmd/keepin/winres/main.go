@@ -1,6 +1,7 @@
-// Command winres writes Keepin's icon in the forms Windows reads: an object
-// file that go build links into Keepin.exe, for Explorer, the Start menu and
-// search, and an .ico for the installer. Run it from the repository's root
+// Command winres writes Keepin's icon and name in the forms Windows reads: an
+// object file that go build links into Keepin.exe, for Explorer, the Start
+// menu, search, notifications and Task Manager, and an .ico for the
+// installer. Run it from the repository's root
 // after the mark changes:
 //
 //	go run ./cmd/keepin/winres
@@ -12,6 +13,7 @@ import (
 	"image/png"
 	"log"
 	"os"
+	"unicode/utf16"
 
 	kui "keepin.my.id/desktop/internal/ui"
 )
@@ -73,8 +75,54 @@ func icon(images [][]byte) []byte {
 	return append(out, bytes.Join(images, nil)...)
 }
 
+// block is a part of a version resource: its size, its value's (counted in
+// characters for text), its kind, its name, its value and its parts, each
+// from a multiple of four bytes.
+func block(name string, text bool, value []byte, parts ...[]byte) []byte {
+	size, kind := len(value), uint16(0)
+	if text {
+		size, kind = size/2, 1
+	}
+	b := le.AppendUint16([]byte{0, 0}, uint16(size))
+	b = append(le.AppendUint16(b, kind), wide(name)...)
+	for _, p := range append([][]byte{value}, parts...) {
+		for len(p) > 0 && len(b)%4 != 0 {
+			b = append(b, 0)
+		}
+		b = append(b, p...)
+	}
+	le.PutUint16(b, uint16(len(b)))
+	return b
+}
+
+// wide is s in UTF-16 with its closing zero.
+func wide(s string) []byte {
+	var b []byte
+	for _, u := range append(utf16.Encode([]rune(s)), 0) {
+		b = le.AppendUint16(b, u)
+	}
+	return b
+}
+
+// version names the program: without it Windows calls it by its file,
+// "Keepin.exe", in notifications and Task Manager. It gives no version
+// number, which this file, kept in Git, would get wrong: Settings has it.
+func version() []byte {
+	fixed := make([]byte, 52)
+	le.PutUint32(fixed, 0xFEEF04BD)
+	le.PutUint32(fixed[4:], 0x10000)
+	le.PutUint32(fixed[32:], 0x40004) // for Windows NT and later
+	le.PutUint32(fixed[36:], 1)       // a program
+	text := func(name, value string) []byte { return block(name, true, wide(value)) }
+	return block("VS_VERSION_INFO", false, fixed,
+		block("StringFileInfo", true, nil, block("040904b0", true, nil,
+			text("FileDescription", "Keepin"), text("InternalName", "Keepin"), text("OriginalFilename", "Keepin.exe"), text("ProductName", "Keepin"))),
+		block("VarFileInfo", true, nil, block("Translation", false, []byte{0x09, 0x04, 0xb0, 0x04})))
+}
+
 // coff is an object file whose one section, .rsrc, holds the images (type
-// 3, numbered from 1) and the group that names them (type 14, number 1).
+// 3, numbered from 1), the group that names them (type 14, number 1) and
+// the program's name (type 16, number 1).
 // See https://learn.microsoft.com/windows/win32/debug/pe-format.
 func coff(images [][]byte) []byte {
 	group := le.AppendUint16([]byte{0, 0, 1, 0}, uint16(len(images)))
@@ -84,12 +132,12 @@ func coff(images [][]byte) []byte {
 	types := []struct {
 		id   uint32
 		data [][]byte
-	}{{3, images}, {14, [][]byte{group}}}
+	}{{3, images}, {14, [][]byte{group}}, {16, [][]byte{version()}}}
 
 	// Three levels of folders (type, number, language), then an entry for
 	// each piece of data, then the data.
 	const folder, item, english = 16, 8, 0x409
-	n := len(images) + 1
+	n := len(images) + 2
 	leaves := folder + item*len(types) + folder*len(types) + item*n // the language folders
 	entries := leaves + (folder+item)*n
 	table := make([]byte, entries+16*n)

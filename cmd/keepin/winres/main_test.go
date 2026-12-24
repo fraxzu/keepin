@@ -20,12 +20,16 @@ func TestCommittedIcon(t *testing.T) {
 	}
 	defer obj.Close()
 	section := obj.Section(".rsrc")
-	if section == nil || int(section.NumberOfRelocations) != len(sizes)+1 {
+	if section == nil || int(section.NumberOfRelocations) != len(sizes)+2 {
 		t.Fatalf("section %+v", section)
 	}
 	resources, err := section.Data()
 	if err != nil {
 		t.Fatal(err)
+	}
+	// Notifications and Task Manager name the program by this.
+	if !bytes.Contains(resources, block("FileDescription", true, wide("Keepin"))) {
+		t.Error("the program has no name")
 	}
 	if n := int(le.Uint16(file[4:])); n != len(sizes) {
 		t.Fatalf("%d images", n)

@@ -70,12 +70,17 @@ func TestShots(t *testing.T) {
 		short bool
 	}{{"kecil", 320, 640, 1, false, "id", true}, {"sedang", 407, 904, 1, true, "id", true}, {"terang", 407, 904, 1, false, "id", false},
 		{"panjang", 407, 1400, 1, true, "id", false},
-		{"besar", 800, 1100, 1, false, "en", false}, {"huruf", 360, 800, 1.5, true, "id", false}} {
-		t.Run(v.name, func(t *testing.T) { shoot(t, out, v.name, v.w, v.h, v.scale, v.dark, v.lang, v.short) })
+		{"besar", 800, 1100, 1, false, "en", false}, {"huruf", 360, 800, 1.5, true, "id", false},
+		{"es", 407, 904, 1, false, "es", false}, {"ru", 407, 904, 1, false, "ru", false}, {"hi", 407, 904, 1, false, "hi", false},
+		{"pt-BR", 320, 640, 1.5, false, "pt-BR", false}, {"zh-CN", 407, 904, 1, false, "zh-CN", false}} {
+		t.Run(v.name, func(t *testing.T) { shoot(t, out, v.name, v.w, v.h, v.scale, v.dark, v.lang, "", v.short) })
+	}
+	for _, f := range settings.Fonts()[1:] {
+		t.Run(f, func(t *testing.T) { shoot(t, out, "huruf-"+f, 360, 800, 1, false, "id", f, false) })
 	}
 }
 
-func shoot(t *testing.T, out, name string, w, h, scale float32, dark bool, lang string, short bool) {
+func shoot(t *testing.T, out, name string, w, h, scale float32, dark bool, lang, face string, short bool) {
 	// Not t.TempDir, whose removal fails on Windows while a picture is read.
 	root, _ := os.MkdirTemp("", "keepin-shots")
 	defer os.RemoveAll(root)
@@ -83,7 +88,7 @@ func shoot(t *testing.T, out, name string, w, h, scale float32, dark bool, lang 
 	os.MkdirAll(dir, 0o700)
 	os.MkdirAll(filepath.Join(root, "pictures"), 0o700)
 	st := settings.Store{Path: filepath.Join(root, "settings.json")}
-	st.Update(func(s *settings.Settings) { s.Language, s.MaxActive = lang, 2 })
+	st.Update(func(s *settings.Settings) { s.Language, s.Font, s.MaxActive = lang, face, 2 })
 	hist := history.New(filepath.Join(root, "history.json"), nil)
 	hist.Load()
 	now := time.Now()
@@ -214,6 +219,12 @@ func shoot(t *testing.T, out, name string, w, h, scale float32, dark bool, lang 
 	a.sheet.close()
 	a.page.Set(pageSettings)
 	save("7-pengaturan")
+	a.askLanguage()
+	save("7-bahasa")
+	a.sheet.close()
+	a.askFont()
+	save("7-huruf")
+	a.sheet.close()
 	for range 12 {
 		tt.Scroll(ui.Point{X: w / 2, Y: h / 2}, 0, 400)
 		tt.Frame()

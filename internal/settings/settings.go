@@ -12,12 +12,14 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"keepin.my.id/desktop/internal/apperr"
 	"keepin.my.id/desktop/internal/fsutil"
+	"keepin.my.id/desktop/internal/i18n"
 	"keepin.my.id/desktop/internal/planner"
 )
 
@@ -31,13 +33,60 @@ const (
 	ThemeDark   = "dark"
 )
 
+// Layout choices.
+const (
+	LayoutCalm    = ""
+	LayoutCompact = "compact"
+	LayoutGallery = "gallery"
+)
+
+// Tint choices: the colors of the interface, each in light and dark.
+const (
+	TintKeepin = ""
+	TintSea    = "sea"
+	TintForest = "forest"
+	TintDusk   = "dusk"
+	TintOrchid = "orchid"
+)
+
+// Tints are the tints in the order they are offered.
+func Tints() []string { return []string{TintKeepin, TintSea, TintForest, TintDusk, TintOrchid} }
+
+// Font choices: the typeface of the interface.
+const (
+	FontFigtree   = ""
+	FontNunito    = "nunito"
+	FontLora      = "lora"
+	FontAtkinson  = "atkinson"
+	FontJetBrains = "jetbrains"
+	FontComic     = "comic"
+	FontSystem    = "system" // the device's own
+)
+
+// Fonts are the fonts in the order they are offered.
+func Fonts() []string {
+	return []string{FontFigtree, FontNunito, FontLora, FontAtkinson, FontJetBrains, FontComic, FontSystem}
+}
+
 // Settings are the user's preferences.
 type Settings struct {
 	SchemaVersion int `json:"schemaVersion"`
-	// Language is "id" or "en".
+	// Language is the code of one of i18n.Languages.
 	Language string `json:"language"`
 	// Theme is system, light or dark.
 	Theme string `json:"theme"`
+	// Tint is one of Tints, "" for Keepin's own colors. A newer member of
+	// schema 1.
+	Tint string `json:"tint,omitempty"`
+	// FollowPicture is whether the colors follow the picture of the video
+	// opened or downloading, and Tint shows without one. A newer member of
+	// schema 1.
+	FollowPicture bool `json:"followPicture,omitempty"`
+	// Font is one of Fonts, "" for Figtree. A newer member of schema 1.
+	Font string `json:"font,omitempty"`
+	// Layout is how the queue and the history are laid out: "" for the calm
+	// rows, "compact" or "gallery". A newer member of schema 1.
+	Layout string `json:"layout,omitempty"`
 	// Folder is the destination; empty means Downloads\Keepin.
 	Folder string `json:"folder,omitempty"`
 	// Quality is the queue preference (planner.Preference).
@@ -52,6 +101,9 @@ type Settings struct {
 	// missing means on. A newer member of schema 1: an older Keepin
 	// ignores it.
 	History *bool `json:"history,omitempty"`
+	// Notify is whether Keepin tells that its queue ended while another
+	// window is in use; missing means on. A newer member of schema 1.
+	Notify *bool `json:"notify,omitempty"`
 	// AutoUpdate is whether Keepin checks for updates by itself while open
 	// (PRD 9.4); missing means on.
 	AutoUpdate *bool `json:"autoUpdate,omitempty"`
@@ -94,6 +146,9 @@ const MaxVersions = 20
 // AutoUpdates reports whether Keepin checks for updates by itself.
 func (s Settings) AutoUpdates() bool { return s.AutoUpdate == nil || *s.AutoUpdate }
 
+// Notifies reports whether the end of the queue is told.
+func (s Settings) Notifies() bool { return s.Notify == nil || *s.Notify }
+
 // KeepHistory reports whether finished downloads are recorded.
 func (s Settings) KeepHistory() bool { return s.History == nil || *s.History }
 
@@ -119,13 +174,20 @@ func Defaults() Settings {
 // Normalize replaces values out of range with the defaults.
 func (s Settings) Normalize() Settings {
 	d := Defaults()
-	if s.Language != "id" && s.Language != "en" {
-		s.Language = d.Language
-	}
+	s.Language = string(i18n.Parse(s.Language)) // Indonesian when unknown
 	switch s.Theme {
 	case ThemeSystem, ThemeLight, ThemeDark:
 	default:
 		s.Theme = d.Theme
+	}
+	if !slices.Contains(Tints(), s.Tint) {
+		s.Tint = TintKeepin
+	}
+	if !slices.Contains(Fonts(), s.Font) {
+		s.Font = FontFigtree
+	}
+	if s.Layout != LayoutCompact && s.Layout != LayoutGallery {
+		s.Layout = LayoutCalm
 	}
 	if _, err := planner.ParsePreference(s.Quality); err != nil {
 		s.Quality = d.Quality

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"keepin.my.id/desktop/internal/apperr"
+	"keepin.my.id/desktop/internal/i18n"
 )
 
 func TestLoadMissingGivesDefaults(t *testing.T) {
@@ -28,7 +29,7 @@ func TestLoadMissingGivesDefaults(t *testing.T) {
 func TestSaveAndReload(t *testing.T) {
 	dir := t.TempDir()
 	st := &Store{Path: filepath.Join(dir, "Keepin", "settings.json")}
-	want := Settings{Language: "en", Theme: ThemeDark, Quality: "720", MaxActive: 3, Folder: dir}
+	want := Settings{Language: "en", Theme: ThemeDark, Tint: TintSea, FollowPicture: true, Font: FontLora, Quality: "720", MaxActive: 3, Folder: dir}
 	if err := st.Save(want); err != nil {
 		t.Fatal(err)
 	}
@@ -56,9 +57,9 @@ func TestByteOrderMark(t *testing.T) {
 }
 
 func TestNormalize(t *testing.T) {
-	s := Settings{Language: "fr", Theme: "neon", Quality: "4k", MaxActive: 9, Folder: "relative/dir"}.Normalize()
+	s := Settings{Language: "fr", Theme: "neon", Tint: "plaid", Font: "papyrus", Quality: "4k", MaxActive: 9, Folder: "relative/dir"}.Normalize()
 	d := Defaults()
-	if s.Language != d.Language || s.Theme != d.Theme || s.Quality != d.Quality || s.MaxActive != d.MaxActive || s.Folder != "" {
+	if s.Language != d.Language || s.Theme != d.Theme || s.Tint != TintKeepin || s.Font != FontFigtree || s.Quality != d.Quality || s.MaxActive != d.MaxActive || s.Folder != "" {
 		t.Fatalf("normalized %+v", s)
 	}
 }
@@ -326,5 +327,27 @@ func TestCopyTo(t *testing.T) {
 	}
 	if s = (Settings{CopyTo: `C:\x`, CopyToName: "x"}).Normalize(); s.CopyTo != "" || s.CopyToName != "" {
 		t.Errorf("%+v", s)
+	}
+}
+
+// Every language of the interface is kept as chosen. One this Keepin does
+// not know, as an older one reads a newer one's, gives Indonesian, and the
+// other settings stay.
+func TestLanguages(t *testing.T) {
+	for _, l := range i18n.Languages() {
+		p := filepath.Join(t.TempDir(), "settings.json")
+		if err := (&Store{Path: p}).Save(Settings{Language: string(l.Lang)}); err != nil {
+			t.Fatal(err)
+		}
+		if s, err := (&Store{Path: p}).Load(); err != nil || s.Language != string(l.Lang) {
+			t.Errorf("%s: read back %q, %v", l.Lang, s.Language, err)
+		}
+	}
+	p := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(p, []byte(`{"schemaVersion": 1, "language": "xx", "theme": "dark", "maxActive": 3}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := (&Store{Path: p}).Load(); err != nil || s.Language != "id" || s.Theme != ThemeDark || s.MaxActive != 3 {
+		t.Errorf("%+v, %v", s, err)
 	}
 }

@@ -159,6 +159,9 @@ func (m *Manager) Restore(q Saved) {
 			Done: r.Done, Total: r.Total, Duplicate: r.Duplicate}
 		if r.Option != nil {
 			e.job.Option, e.job.HasOption, e.job.OptionID = *r.Option, true, r.Option.ID
+			if o := &e.job.Option; o.Width > 0 && o.Height > 0 {
+				o.Class = platform.ClassOf(o.Width, o.Height) // an older Keepin's short side
+			}
 		}
 		switch {
 		case r.Resume != nil && r.Resume.Final != "":

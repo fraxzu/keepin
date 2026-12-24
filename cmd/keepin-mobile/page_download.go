@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -138,12 +139,12 @@ func connectionText(c phone.Connection) string {
 		name = "VPN"
 	}
 	if c.Portal {
-		return name + tr(" · Masuk ke jaringan dulu", " · Sign in to the network first")
+		return name + " · " + tr("Masuk ke jaringan dulu", "Sign in to the network first")
 	}
 	if !c.Validated {
-		return name + tr(" · Internet belum terdeteksi", " · No internet detected yet")
+		return name + " · " + tr("Internet belum terdeteksi", "No internet detected yet")
 	}
-	return name + tr(" · Internet tersambung", " · Internet connected")
+	return name + " · " + tr("Internet tersambung", "Internet connected")
 }
 
 // banner is a message near what it is about.
@@ -193,7 +194,7 @@ func (a *app) sourceButton(page string) {
 	if err != nil {
 		return
 	}
-	button("secondary", nil, tr("Buka di ", "Open in ")+l.Platform.Name(), func() {
+	button("secondary", nil, trf("Buka di %s", "Open in %s", l.Platform.Name()), func() {
 		if a.phone.OpenExternal(l.URL) != nil {
 			a.toast(tr("Tautan tidak bisa dibuka.", "The link could not be opened."), "", nil)
 		}
@@ -241,7 +242,7 @@ func (a *app) preview(r *engine.Lookup) {
 		a.formats(r)
 		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.TextColor(s.Palette.TextMuted)).Children(func() {
 			glyph(kui.IconFolder, 18)
-			ui.Text(func() string { return tr("Disimpan di ", "Saved in ") + placeText(a.places()) }).
+			ui.Text(func() string { return trf("Disimpan di %s", "Saved in %s", placeText(a.places())) }).
 				Style(mutedText(), s.Grow(1), s.Shrink(1), s.Basis(0))
 			ui.ButtonBase().Style(s.MinHeight(40), s.PaddingX(10), s.Radius(round), s.TextColor(s.Palette.Text), s.Pressed(s.Background(s.Palette.SurfacePressed))).
 				Label(tr("Ubah lokasi simpan", "Change where files are saved")).OnClick(func() { a.page.Set(pageSettings) }).Children(func() {
@@ -348,9 +349,7 @@ func optionLabel(opt planner.Option) string {
 	if opt.Container == planner.MP3 {
 		label = "MP3" // its codec has the same name
 	}
-	if english.Load() {
-		label = strings.ReplaceAll(label, "Tanpa audio", "No sound")
-	}
+	label = strings.ReplaceAll(label, "Tanpa audio", tr("Tanpa audio", "No sound"))
 	if size := optionSize(opt); size != "" {
 		label += " · " + size
 	}
@@ -369,9 +368,9 @@ func (a *app) formats(r *engine.Lookup) {
 		if len(kinds) > 1 {
 			segments(tr("Jenis file", "Kind of file"), []planner.Kind{planner.Video, planner.Audio}, func(k planner.Kind) string {
 				if k == planner.Audio {
-					return "Audio"
+					return tr("Audio", "Audio")
 				}
-				return "Video"
+				return tr("Video", "Video")
 			}, kind, func(k planner.Kind) {
 				if kind() == k {
 					return
@@ -397,62 +396,111 @@ func (a *app) formats(r *engine.Lookup) {
 	})
 }
 
-// rowsOf shares n tiles out over rows of at most columns, the fuller rows
-// first, so that no row has a gap: 8 are 3, 3 and 2, and 4 are 2 and 2.
+// rowsOf shares n tiles out over rows of at most columns, none more than one
+// short of the fullest, in an order that looks the same from both ends
+// where one does: 7 are 2, 3 and 2, 8 are 3, 2 and 3, and 4 are 2 and 2.
 func rowsOf(n, columns int) []int {
-	var rows []int
-	for left := (n + columns - 1) / columns; left > 0; left-- {
-		row := (n + left - 1) / left
-		rows = append(rows, row)
-		n -= row
+	if n <= 0 {
+		return nil
+	}
+	count := (n + columns - 1) / columns
+	full := (n + count - 1) / count
+	short := count*full - n // rows with a tile less
+	rows := make([]int, count)
+	for i := range rows {
+		rows[i] = full
+	}
+	if short%2 == 1 {
+		at := count - 1
+		if count%2 == 1 {
+			at = count / 2
+		}
+		rows[at]--
+	}
+	for i, left := 0, short/2; left > 0; i, left = i+1, left-1 {
+		rows[i]--
+		rows[count-1-i]--
 	}
 	return rows
 }
 
-// choices are the formats of one kind, or of any for "", as tiles. The tiles
-// of a row share its whole width.
+// choices are the formats of one kind, or of any for "", as tiles of one
+// size: four in a row where their words fit, eight being four and four, else
+// three or two. A row with a tile less stands in the middle of the others.
 func choices(opts []planner.Option, k planner.Kind, on func(i int) bool, pick func(i int)) {
-	columns := 3
-	if textScale > 1.25 {
-		columns = 2
-	}
 	var shown []int // indexes in opts
 	for i, opt := range opts {
 		if k == "" || opt.Kind == k {
 			shown = append(shown, i)
 		}
 	}
-	ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Role(ui.RoleRadioGroup).Label(tr("Kualitas", "Quality")).Children(func() {
-		for _, n := range rowsOf(len(shown), columns) {
-			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Stretch)).Children(func() {
-				for _, i := range shown[:n] {
-					choice(opts[i], func() bool { return on(i) }, func() { pick(i) })
-				}
-			})
-			shown = shown[n:]
+	if len(shown) == 0 {
+		return
+	}
+	const gap, side = 8, 4 // between the tiles, and beside their words
+	var texts []ui.Element
+	grid := ui.Box()
+	window := ui.Current().Size()
+	columns := ui.NewMemo(func() int {
+		var widest float32
+		for _, t := range texts {
+			widest = max(widest, t.Size().Get().Width)
+		}
+		room := grid.Size().Get().Width
+		if room <= 0 || widest <= 0 { // not laid out yet: the likely one
+			if window.Get().Width/textScale >= 380 {
+				return 4
+			}
+			return 3
+		}
+		for n := 4; n > 2; n-- {
+			if float32(n)*(widest+2*side+2)+float32(n-1)*gap <= room {
+				return n
+			}
+		}
+		return 2
+	})
+	// Two tracks for each tile, so that half a tile can stay free at the ends.
+	full := func() int { return slices.Max(rowsOf(len(shown), columns.Get())) }
+	place := func(at int) (row, column int) {
+		for r, n := range rowsOf(len(shown), columns.Get()) {
+			if at < n {
+				return r + 1, full() - n + 1 + 2*at
+			}
+			at -= n
+		}
+		return 1, 1
+	}
+	grid.Style(s.Width(s.Fill), s.Gap(gap), s.Columns(func() s.TrackList { return s.Repeat(2*full(), s.Fr(1)) })).
+		Role(ui.RoleRadioGroup).Label(tr("Kualitas", "Quality")).Children(func() {
+		for at, i := range shown {
+			choice(opts[i], side, &texts, func() bool { return on(i) }, func() { pick(i) }).
+				Style(s.RowStart(func() int { r, _ := place(at); return r }), s.ColumnStart(func() int { _, c := place(at); return c }), s.ColumnSpan(2))
 		}
 	})
 }
 
-func choice(opt planner.Option, chosen func() bool, pick func()) {
-	head, sub := strings.ToUpper(string(opt.Container)), optionSize(opt)
+// choice is the tile of a format, whose texts it adds to texts. The codec is
+// said by the line under the tiles, and by the tile's label.
+func choice(opt planner.Option, side float32, texts *[]ui.Element, chosen func() bool, pick func()) ui.Element {
+	head := strings.ToUpper(string(opt.Container))
 	if opt.Kind == planner.Video {
 		head = planner.ClassLabel(opt.Class)
+		if _, short, ok := strings.Cut(head, "("); ok {
+			head = strings.TrimSuffix(short, ")") // 4K, of 2160p (4K)
+		}
 		if opt.FPS > 30 {
 			head += " " + number(opt.FPS)
 		}
-		if planner.IsAV1(opt.VideoCodec) {
-			sub = strings.TrimSuffix("AV1 · "+sub, " · ")
-		}
 	}
-	ui.ButtonBase().Style(s.Grow(1), s.Shrink(1), s.Basis(0), s.MinWidth(0), s.MinHeight(56), s.Padding(8, 4), s.Radius(14), s.Direction(s.Vertical), s.Align(s.Center), s.Justify(s.Center), s.Gap(2),
+	return ui.ButtonBase().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(56), s.Padding(8, side), s.Radius(14), s.Direction(s.Vertical), s.Align(s.Center), s.Justify(s.Center), s.Gap(2),
 		s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Pressed(s.Background(s.Palette.SurfacePressed)),
 		s.When(chosen, s.Of(s.Background(s.Palette.Accent), s.BorderColor(s.Palette.Accent), s.TextColor(s.Palette.AccentText))),
 		ui.Animate(&ui.Transition{Colors: true})).
 		Role(ui.RoleRadio).Checked(chosen).Label(optionLabel(opt)).OnClick(pick).Children(func() {
-		ui.Text(head).Style(font(14), s.FontWeight(s.Semibold), s.TextAlign(s.Center))
-		if sub != "" {
-			ui.Text(sub).Style(tight(12), s.TextAlign(s.Center), s.TextColor(s.Palette.TextMuted), s.When(chosen, s.Of(s.TextColor(s.Palette.AccentText))))
+		*texts = append(*texts, ui.Text(head).Style(font(14), s.FontWeight(s.Semibold), s.NoWrap(true), s.NoShrink(true)))
+		if sub := optionSize(opt); sub != "" {
+			*texts = append(*texts, ui.Text(sub).Style(tight(12), s.NoWrap(true), s.NoShrink(true), s.TextColor(s.Palette.TextMuted), s.When(chosen, s.Of(s.TextColor(s.Palette.AccentText)))))
 		}
 	})
 }

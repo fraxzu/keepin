@@ -68,6 +68,23 @@ func (s State) Busy() bool {
 // Attention reports a state that waits on the user.
 func (s State) Attention() bool { return s == WaitingTool || s == NeedsAction || s == Failed }
 
+// CanPause reports a job that pausing stops without losing what it saved.
+// A yt-dlp transfer would start over (PRD 8.2.4).
+func (j Job) CanPause() bool {
+	switch j.State {
+	case Downloading:
+		for _, st := range j.Option.Streams {
+			if st.Fetcher != "" {
+				return false
+			}
+		}
+		return j.Pausable
+	case Waiting, Looking, WaitingNetwork, WaitingTool:
+		return true
+	}
+	return false
+}
+
 // Job is a snapshot of one job, safe to keep and read anywhere.
 type Job struct {
 	ID int
@@ -167,6 +184,9 @@ type entry struct {
 	// by the user, or Keepin closing; canceling a run the user canceled,
 	// whatever it ends with.
 	pausing, stopping, canceling bool
+	// again is a job resumed while its run was still being paused: it goes
+	// on as soon as that run has stopped.
+	again bool
 	// netTries counts the waits for the network in a row; netTimer is the
 	// next try.
 	netTries int
@@ -223,6 +243,9 @@ type Manager struct {
 	// OnDone is called once for each job that saved its file, outside the
 	// lock: the history's entry (PRD 10.2).
 	OnDone func(Job)
+	// Found is called, outside the lock, when a job's media was read: by the
+	// choice that made it, or by its own lookup. Its picture is kept then.
+	Found func(Job, *platform.Media)
 	// NetWaits are the waits before each new try of a job waiting for the
 	// network, the last repeating.
 	NetWaits []time.Duration
@@ -318,10 +341,18 @@ func (m *Manager) AddChosen(media *platform.Media, opt planner.Option, dir strin
 		m.waitToolLocked(e)
 	}
 	j := e.job
+	m.foundLocked(e, media)
 	m.mu.Unlock()
 	m.notify(true)
 	m.schedule()
 	return j, nil
+}
+
+// foundLocked tells Found of a job's media, without holding up the queue.
+func (m *Manager) foundLocked(e *entry, media *platform.Media) {
+	if m.Found != nil {
+		go m.Found(e.job, media)
+	}
 }
 
 // AddLines queues every usable line of a bulk paste, in order, with the
@@ -434,7 +465,7 @@ func (m *Manager) Pause(id int) {
 	}
 	switch {
 	case e.busy && (e.job.State == Looking || e.job.State == Downloading && e.job.Pausable):
-		e.pausing = true
+		e.pausing, e.again = true, false
 		e.cancel(engine.ErrStopped)
 		m.mu.Unlock()
 		return
@@ -457,6 +488,11 @@ func (m *Manager) Pause(id int) {
 func (m *Manager) Resume(id int) {
 	m.mu.Lock()
 	e := m.find(id)
+	if e != nil && e.busy && e.pausing {
+		e.again = true
+		m.mu.Unlock()
+		return
+	}
 	full := e != nil && e.job.State == NeedsAction && e.job.Err == apperr.DiskFull
 	if e == nil || e.busy || (e.job.State != Paused && e.job.State != WaitingNetwork && !full) {
 		m.mu.Unlock()
@@ -501,6 +537,57 @@ func (m *Manager) ResumeAll() {
 	for _, j := range m.Snapshot() {
 		if j.State == Paused && j.Interrupted {
 			m.Resume(j.ID)
+		}
+	}
+}
+
+// PauseAll pauses every job that can be, those waiting first, so that none
+// of them starts in the place of one just paused. A job that would lose
+// what it saved goes on.
+func (m *Manager) PauseAll() {
+	js := m.Snapshot()
+	for _, busy := range []bool{false, true} {
+		for _, j := range js {
+			if j.CanPause() && j.State.Busy() == busy {
+				m.Pause(j.ID)
+			}
+		}
+	}
+}
+
+// ResumePaused goes on with every paused job, whoever paused it, and with
+// those whose run is still being paused.
+func (m *Manager) ResumePaused() {
+	m.mu.Lock()
+	var ids []int
+	for _, e := range m.entries {
+		if e.job.State == Paused || e.busy && e.pausing {
+			ids = append(ids, e.job.ID)
+		}
+	}
+	m.mu.Unlock()
+	for _, id := range ids {
+		m.Resume(id)
+	}
+}
+
+// stoppedLocked leaves a job whose run was stopped to go on later paused,
+// or has it go on when the user asked for that meanwhile.
+func (m *Manager) stoppedLocked(e *entry) {
+	again := e.again && !e.stopping
+	e.job.State, e.job.Interrupted = Paused, e.stopping
+	e.pausing, e.stopping, e.again = false, false, false
+	if again {
+		m.resumeLocked(e)
+	}
+}
+
+// ClearFinished takes the jobs that are done or canceled off the queue. The
+// saved files stay, and so does a failed job, which can be tried again.
+func (m *Manager) ClearFinished() {
+	for _, j := range m.Snapshot() {
+		if j.State == Done || j.State == Canceled {
+			m.Remove(j.ID)
 		}
 	}
 }
@@ -894,14 +981,15 @@ func (m *Manager) lookup(ctx context.Context, e *entry, gen int) {
 		if e.canceling {
 			e.job.State = Canceled
 			m.discardLocked(e)
-		} else {
-			e.job.State, e.job.Interrupted = Paused, e.stopping
+			e.canceling, e.pausing, e.stopping = false, false, false
+			return
 		}
-		e.canceling, e.pausing, e.stopping = false, false, false
+		m.stoppedLocked(e)
 		return
 	}
 	e.media = lk.Media
 	e.job.describe(lk.Media)
+	m.foundLocked(e, lk.Media)
 	if e.job.HasOption {
 		// Read again to go on: the format chosen before, if still offered.
 		if opt, ok := planner.Find(lk.Options, e.job.OptionID); ok {
@@ -1035,8 +1123,7 @@ func (m *Manager) failLocked(e *entry, err error, ran bool) {
 	}
 	if e.pausing || e.stopping {
 		// Stopped to go on later; what it saved stays.
-		e.job.State, e.job.Interrupted = Paused, e.stopping
-		e.pausing, e.stopping = false, false
+		m.stoppedLocked(e)
 		return
 	}
 	if code == apperr.Canceled {

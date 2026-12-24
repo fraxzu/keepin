@@ -25,7 +25,7 @@ func versionCode(version string) (int, error) {
 
 func TestVersionCode(t *testing.T) {
 	last := 500 // 0.5.0-beta.2, before the codes were set by hand
-	for _, v := range []string{"0.5.0-beta.3", "0.5.0-beta.10", "0.5.0", "0.5.1-beta.1", "0.6.0-beta.1", "1.0.0"} {
+	for _, v := range []string{"0.5.0-beta.3", "0.5.0-beta.10", "0.5.0", "0.5.1", "0.6.0-beta.1", "0.6.0", "1.0.0"} {
 		code, err := versionCode(v)
 		if err != nil || code <= last {
 			t.Errorf("%s: %d after %d, %v", v, code, last, err)

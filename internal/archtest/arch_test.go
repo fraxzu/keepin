@@ -31,6 +31,7 @@ var core = []string{
 	"media/mp4probe",
 	"media/mp4test",
 	"media/webm",
+	"pictures",
 	"planner",
 	"platform",
 	"platform/facebook",
@@ -42,6 +43,7 @@ var core = []string{
 	"transfer",
 	"update",
 	"owned",
+	"varfont",
 }
 
 // forbidden are imports the core must not take: OS-specific APIs, process

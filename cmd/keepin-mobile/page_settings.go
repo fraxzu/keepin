@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui/mobile"
 	"keepin.my.id/desktop/internal/diag"
 	"keepin.my.id/desktop/internal/hostfs"
+	"keepin.my.id/desktop/internal/i18n"
 	"keepin.my.id/desktop/internal/planner"
 	"keepin.my.id/desktop/internal/settings"
 	kui "keepin.my.id/desktop/internal/ui"
@@ -34,11 +35,11 @@ func (a *app) places() settings.Settings {
 func placeText(p settings.Settings) string {
 	switch folder := p.CopyToName; {
 	case p.Gallery && p.CopyTo != "":
-		return tr("Keepin, galeri, dan folder ", "Keepin, the gallery and the folder ") + folder
+		return trf("Keepin, galeri, dan folder %s", "Keepin, the gallery and the folder %s", folder)
 	case p.Gallery:
 		return tr("Keepin dan galeri", "Keepin and the gallery")
 	case p.CopyTo != "":
-		return tr("Keepin dan folder ", "Keepin and the folder ") + folder
+		return trf("Keepin dan folder %s", "Keepin and the folder %s", folder)
 	}
 	return "Keepin"
 }
@@ -140,7 +141,7 @@ func (a *app) downloadSettings() {
 	group(tr("Unduhan", "Downloads"), func() {
 		press(tr("Lokasi simpan", "Where files are saved"), func() string {
 			if p := a.prefs.Get(); p.CopyTo != "" {
-				return tr("Di Keepin, dan disalin ke folder ", "In Keepin, and copied to the folder ") + p.CopyToName
+				return trf("Di Keepin, dan disalin ke folder %s", "In Keepin, and copied to the folder %s", p.CopyToName)
 			}
 			return tr("Di Keepin", "In Keepin")
 		}, false, a.askPlace)
@@ -159,13 +160,13 @@ func (a *app) downloadSettings() {
 			segments(tr("Format bawaan", "Default format"), kinds, func(k string) string {
 				switch planner.Preference(k) {
 				case planner.PrefM4A:
-					return "Audio M4A"
+					return trf("Audio %s", "Audio %s", "M4A")
 				case planner.PrefMP3:
-					return "Audio MP3"
+					return trf("Audio %s", "Audio %s", "MP3")
 				case planner.PrefOpus:
-					return "Audio WebM"
+					return trf("Audio %s", "Audio %s", "WebM")
 				}
-				return "Video MP4"
+				return trf("Video %s", "Video %s", "MP4")
 			}, kind, func(k string) {
 				if k == kind() {
 					return
@@ -204,7 +205,7 @@ func (a *app) askPlace() {
 				"Keepin always keeps files in its own folder, so that History and Play work. Choose another folder to get a copy there by itself.")).Style(mutedText())
 		})
 		if a.prefs.Peek().CopyTo != "" {
-			a.sheet.action(kui.IconCheck, tr("Di Keepin saja", "In Keepin only"), tr("Berhenti menyalin ke folder ", "Stop copying to the folder ")+a.prefs.Peek().CopyToName, false, func() {
+			a.sheet.action(kui.IconCheck, tr("Di Keepin saja", "In Keepin only"), trf("Berhenti menyalin ke folder %s", "Stop copying to the folder %s", a.prefs.Peek().CopyToName), false, func() {
 				a.set(func(p *settings.Settings) { p.CopyTo, p.CopyToName = "", "" })
 			})
 		}
@@ -232,11 +233,118 @@ func (a *app) lookSettings() {
 			}, func() string { return a.prefs.Get().Theme }, func(t string) { a.set(func(p *settings.Settings) { p.Theme = t }) })
 		})
 		rule()
-		choose(tr("Bahasa", "Language"), nil, func() {
-			segments(tr("Bahasa", "Language"), []string{"id", "en"}, func(l string) string {
-				return map[string]string{"id": "Indonesia", "en": "English"}[l]
-			}, func() string { return a.prefs.Get().Language }, func(l string) { a.set(func(p *settings.Settings) { p.Language = l }) })
+		choose(tr("Nuansa", "Color"), fixed(tr("Warna tombol dan latar, di Terang maupun Gelap.", "The color of the buttons and the background, in light and dark.")), a.tints)
+		a.toggle(tr("Ikuti gambar video", "Follow the video's picture"),
+			fixed(tr("Warna aksen diambil dari gambar video yang dibuka atau sedang diunduh.", "The accent color comes from the picture of the video you opened or are downloading.")),
+			func(p settings.Settings) bool { return p.FollowPicture }, func(p *settings.Settings, on bool) { p.FollowPicture = on })
+		rule()
+		press(tr("Bahasa", "Language"), fixed(i18n.Name(lang())), false, a.askLanguage)
+		if i18n.Draft(lang()) {
+			press(tr("Beri tahu kami", "Tell us"), fixed(tr("Terjemahan ini masih kami sempurnakan. Ada yang kurang pas?",
+				"We are still polishing this translation. Does something read wrong?")), false, a.open(i18n.Corrections(lang())))
+		}
+		rule()
+		press(tr("Jenis huruf", "Font"), func() string { return fontName(a.prefs.Get().Font) }, false, a.askFont)
+	})
+}
+
+// tints choose the colors: a card for each, in its own colors.
+func (a *app) tints() {
+	names := map[string]string{settings.TintKeepin: "Keepin", settings.TintSea: tr("Laut", "Sea"), settings.TintForest: tr("Hutan", "Forest"),
+		settings.TintDusk: tr("Senja", "Dusk"), settings.TintOrchid: tr("Anggrek", "Orchid")}
+	window := ui.Current().Size()
+	ui.Box().Style(s.Width(s.Fill), s.Gap(8), s.Columns(func() s.TrackList {
+		if window.Get().Width >= 600 {
+			return s.Repeat(len(names), s.Fr(1))
+		}
+		if textScale > 1.25 {
+			return s.Repeat(2, s.Fr(1)) // room for the names
+		}
+		return s.Repeat(3, s.Fr(1))
+	})).Role(ui.RoleRadioGroup).Label(tr("Nuansa", "Color")).Children(func() {
+		for _, t := range settings.Tints() {
+			on := func() bool { return a.prefs.Get().Tint == t }
+			ui.ButtonBase().Style(s.Width(s.Fill), s.Padding(6), s.Gap(6), s.Radius(16), s.Direction(s.Vertical), s.Align(s.Center),
+				s.BorderWidth(2), s.BorderColor(s.Palette.Border), s.Pressed(s.Background(s.Palette.SurfacePressed)),
+				s.When(on, s.Of(s.BorderColor(s.Palette.Text)))).
+				Role(ui.RoleRadio).Checked(on).Label(names[t]).OnClick(func() { a.set(func(p *settings.Settings) { p.Tint = t }) }).Children(func() {
+				kui.TintDrawing(t, 52)
+				ui.Text(names[t]).Style(font(13), s.FontWeight(s.Medium), s.TextAlign(s.Center), s.When(on, s.Of(s.FontWeight(s.Semibold))))
+			})
+		}
+	})
+}
+
+// askLanguage chooses the language, each named in itself.
+func (a *app) askLanguage() {
+	a.sheet.show(tr("Bahasa", "Language"), func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(4, 10, 8, 10)).Children(func() { section(tr("Bahasa", "Language")) })
+		ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Role(ui.RoleRadioGroup).Label(tr("Bahasa", "Language")).Children(func() {
+			for _, l := range i18n.Languages() {
+				on := l.Lang == lang()
+				ui.ButtonBase().Style(s.Width(s.Fill), s.MinHeight(52), s.Padding(8, 10), s.Gap(14), s.Radius(14), s.Align(s.Center), s.Justify(s.Start),
+					s.Hover(s.Background(s.Palette.SurfaceHover)), s.Pressed(s.Background(s.Palette.SurfacePressed))).
+					Role(ui.RoleRadio).Checked(on).Label(l.Name).OnClick(func() {
+					a.sheet.close()
+					a.set(func(p *settings.Settings) { p.Language = string(l.Lang) })
+				}).Children(func() {
+					weight := s.Medium
+					if on {
+						weight = s.Semibold
+					}
+					ui.Text(l.Name).Style(font(sizeBody), s.FontWeight(weight), s.Grow(1), s.Shrink(1))
+					if on {
+						glyph(kui.IconCheck, 20)
+					}
+				})
+			}
 		})
+	})
+}
+
+func fontName(font string) string {
+	if font == settings.FontSystem {
+		return tr("Font perangkat", "Device font")
+	}
+	return kui.FontName(lang(), font)
+}
+
+// askFont chooses the font, each named in itself.
+func (a *app) askFont() {
+	a.sheet.show(tr("Jenis huruf", "Font"), func() {
+		now := a.prefs.Peek().Font
+		families := map[string]*ui.Signal[string]{}
+		ui.Column().Style(s.Width(s.Fill), s.Padding(4, 10, 8, 10)).Children(func() { section(tr("Jenis huruf", "Font")) })
+		ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Role(ui.RoleRadioGroup).Label(tr("Jenis huruf", "Font")).Children(func() {
+			for _, f := range settings.Fonts() {
+				on := f == now
+				family := ui.NewSignal(kui.FontFamily(now))
+				families[f] = family
+				ui.ButtonBase().Style(s.Width(s.Fill), s.MinHeight(52), s.Padding(8, 10), s.Gap(14), s.Radius(14), s.Align(s.Center), s.Justify(s.Start),
+					s.Hover(s.Background(s.Palette.SurfaceHover)), s.Pressed(s.Background(s.Palette.SurfacePressed))).
+					Role(ui.RoleRadio).Checked(on).Label(fontName(f)).OnClick(func() {
+					a.sheet.close()
+					a.set(func(p *settings.Settings) { p.Font = f })
+				}).Children(func() {
+					weight := s.Medium
+					if on {
+						weight = s.Semibold
+					}
+					ui.Text(fontName(f)).Style(font(sizeBody), s.FontWeight(weight), s.Grow(1), s.Shrink(1), s.Font(family))
+					if on {
+						glyph(kui.IconCheck, 20)
+					}
+				})
+			}
+		})
+		// The first time, a phone takes a moment to read the fonts: the
+		// names turn to their own as each is there.
+		go func() {
+			for _, f := range settings.Fonts() {
+				family := kui.FontFamily(f)
+				a.onUI(func() { families[f].Set(family) })
+			}
+		}()
 	})
 }
 
@@ -253,15 +361,15 @@ func (a *app) privacySettings(shown func() bool) {
 			var kept int64
 			n := 0
 			a.pictures.each(func(_ string, size int64) { kept += size; n++ })
-			text := size(total) + " · " + number(len(files)) + tr(" file", " files")
+			text := size(total) + " · " + trf("%d file", "%d files", len(files))
 			if free, ferr := hostfs.FreeSpace(a.root); ferr == nil {
-				text += " · " + size(int64(free)) + tr(" kosong di HP", " free on the phone")
+				text += " · " + trf("%s kosong di HP", "%s free on the phone", size(int64(free)))
 			}
 			a.onUI(func() {
 				if err == nil {
 					usage.Set(text)
 				}
-				pics.Set(size(kept) + " · " + number(n) + tr(" gambar", " pictures"))
+				pics.Set(size(kept) + " · " + trf("%d gambar", "%d pictures", n))
 			})
 		}()
 	}
@@ -276,7 +384,7 @@ func (a *app) privacySettings(shown func() bool) {
 			func(p settings.Settings) bool { return p.KeepHistory() }, func(p *settings.Settings, on bool) { p.History = &on })
 		rule()
 		press(tr("Hapus semua riwayat", "Clear all history"), func() string {
-			return number(len(a.listed.Get())) + tr(" catatan. File tidak ikut dihapus.", " entries. No file is deleted.")
+			return trf("%d catatan. File tidak ikut dihapus.", "%d entries. No file is deleted.", len(a.listed.Get()))
 		}, false, a.askClear).Disabled(func() bool { return len(a.listed.Get()) == 0 })
 		rule()
 		press(tr("Penyimpanan terpakai", "Storage used"), usage.Get, false, func() { a.page.Set(pageHistory) })
@@ -403,7 +511,7 @@ func (a *app) aboutKeepin() {
 			kui.LogoMark(s.Palette.Text, 40)
 			ui.Column().Style(s.Grow(1), s.Shrink(1), s.Gap(2)).Children(func() {
 				ui.Text("Keepin").Style(font(sizeHead), s.FontWeight(s.Semibold))
-				ui.Text(tr("Versi ", "Version ") + a.appVersion() + " · Android").Style(mutedText())
+				ui.Text(trf("Versi %s", "Version %s", a.appVersion()) + " · Android").Style(mutedText())
 			})
 		})
 		rule()
@@ -415,7 +523,7 @@ func (a *app) aboutKeepin() {
 					section(tr("Lisensi", "License"))
 					ui.Text(tr("Keepin gratis dan sumbernya terbuka, di bawah Lisensi MIT atau GNU GPL 3.0, sesuai pilihanmu. Aplikasi ini memakai:",
 						"Keepin is free and open source, under the MIT License or the GNU GPL 3.0, at your option. This app uses:")).Style(mutedText())
-					ui.Text("MyGo (MIT)\nmp4ff (MIT)\nGo, golang.org/x (BSD-3-Clause)\nFigtree (SIL OFL 1.1)\nLAME (LGPL-2.0-or-later) · lame.sourceforge.io\nyt-dlp (Unlicense)\nCPython (PSF-2.0)\nOpenSSL (Apache-2.0)\ncertifi (MPL-2.0)\nAndroidX, Material, Kotlin (Apache-2.0)").Style(font(14), s.LineHeight(1.5))
+					ui.Text("MyGo (MIT)\nmp4ff (MIT)\nGo, golang.org/x (BSD-3-Clause)\nFigtree, Nunito, Lora, Atkinson Hyperlegible, JetBrains Mono, Comic Neue (SIL OFL 1.1)\nLAME (LGPL-2.0-or-later) · lame.sourceforge.io\nyt-dlp (Unlicense)\nCPython (PSF-2.0)\nOpenSSL (Apache-2.0)\ncertifi (MPL-2.0)\nAndroidX, Material, Kotlin (Apache-2.0)").Style(font(14), s.LineHeight(1.5))
 					button("secondary", nil, tr("Teks lisensi lengkap", "Full license texts"), a.open(notices)).Style(s.Width(s.Fill))
 					button("secondary", nil, tr("Buka kode sumber", "Open the source code"), a.open(source)).Style(s.Width(s.Fill))
 				})

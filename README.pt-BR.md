@@ -44,7 +44,7 @@ O Keepin está em **beta público**. Leia os [problemas conhecidos](README.md#kn
 - **Fila** com opções para pausar, continuar e tentar de novo. Um download interrompido continua a partir dos dados já salvos.
 - **Histórico** com busca e filtro por plataforma.
 - **Pequeno e nativo:** um único programa em Go com [MyGo](https://github.com/egoist/mygo), sem motor de navegador.
-- O aplicativo está em indonésio e inglês, com temas claro e escuro.
+- O aplicativo está em sete idiomas, incluindo português do Brasil, com tema claro e escuro.
 
 ## Download
 

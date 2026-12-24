@@ -62,18 +62,37 @@ const (
 	kindError   = "error"
 )
 
-func statusColors(kind string) (fg, bg s.Color) {
+// statusText is the text color of a status.
+func statusText(kind string) s.Color {
 	switch kind {
 	case kindSuccess:
-		return successFg, successBg
+		return successFg
 	case kindWarning:
-		return warningFg, warningBg
+		return warningFg
 	case kindError:
-		return errorFg, errorBg
+		return errorFg
 	case kindInfo:
-		return infoFg, infoBg
+		return infoFg
 	}
-	return s.Palette.TextMuted, neutralBg
+	return s.Palette.TextMuted
+}
+
+// statusColors are the text and fill of a status. The fill is a function,
+// as the neutral one follows the tint.
+func statusColors(kind string) (fg s.Color, bg func() s.Color) {
+	is := func(c s.Color) func() s.Color { return func() s.Color { return c } }
+	fg = statusText(kind)
+	switch kind {
+	case kindSuccess:
+		return fg, is(successBg)
+	case kindWarning:
+		return fg, is(warningBg)
+	case kindError:
+		return fg, is(errorBg)
+	case kindInfo:
+		return fg, is(infoBg)
+	}
+	return fg, neutralBg()
 }
 
 // badge is a status or category tag in a pastel pill (Astryx Badge: for
@@ -88,10 +107,7 @@ func badge[V ui.StringValue](kind string, text V) ui.Element {
 // beside its text (Astryx: StatusDot + Text), so color never speaks alone.
 func statusDot(kind func() string) ui.Element {
 	return ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.NoShrink(true),
-		s.Background(func() s.Color {
-			fg, _ := statusColors(kind())
-			return fg
-		}))
+		s.Background(func() s.Color { return statusText(kind()) }))
 }
 
 // banner is a persistent message near what it is about, with its action
@@ -139,7 +155,7 @@ func sectionTitle(text func() string) ui.Element {
 // turns from muted to full text in semibold, so the choice never rests on
 // a fill alone.
 func segmented(ch *ui.ChoiceElement, n int) *ui.ChoiceElement {
-	ch.Style(s.Background(neutralBg), s.Radius(pillRadius), s.BorderColor(hairline))
+	ch.Style(s.Background(neutralBg()), s.Radius(pillRadius), s.BorderColor(hairline))
 	for i := 0; i < n; i++ {
 		ch.Choice(i).Style(s.Radius(pillRadius), s.PaddingX(14), s.TextColor(s.Palette.TextMuted),
 			s.Hover(s.TextColor(s.Palette.Text)),

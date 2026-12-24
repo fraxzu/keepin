@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -15,6 +16,7 @@ import (
 	"keepin.my.id/desktop/internal/diag"
 	"keepin.my.id/desktop/internal/engine"
 	"keepin.my.id/desktop/internal/hostfs"
+	"keepin.my.id/desktop/internal/i18n"
 	"keepin.my.id/desktop/internal/link"
 	"keepin.my.id/desktop/internal/platform/facebook"
 	"keepin.my.id/desktop/internal/platform/tikwm"
@@ -40,7 +42,7 @@ func main() {
 		a.dress()
 		go a.askGallery()
 		w := mygo.NewWindow(mygo.WindowOptions{Title: "Keepin", Width: 392, Height: 820, Content: ui.View(a.view)})
-		field, err := phone.NewLinkField(w, fontFile(root), func(text string, submit bool) {
+		field, err := phone.NewLinkField(w, a.fontFile(), func(text string, submit bool) {
 			a.input.Set(text)
 			if submit {
 				a.check()
@@ -68,15 +70,24 @@ func main() {
 	}
 }
 
-// fontFile keeps Keepin's typeface where Android's own field can read it.
-func fontFile(root string) string {
-	path, font := filepath.Join(root, "Figtree-Regular.ttf"), kui.FontRegular()
-	if st, err := os.Stat(path); err == nil && st.Size() == int64(len(font)) {
-		return path
+// fontFile keeps the typeface chosen where Android's own field can read it;
+// "" is Android's own. Call it on the window's thread.
+func (a *app) fontFile() string {
+	name := a.prefs.Peek().Font
+	if a.fontAt != "" && a.fontOf == name {
+		return a.fontAt
 	}
-	if err := os.WriteFile(path, font, 0o600); err != nil {
+	font := kui.FontFile(name)
+	if font == nil {
 		return ""
 	}
+	path := filepath.Join(a.root, strings.ReplaceAll(kui.FontName(i18n.EN, name), " ", "")+"-Regular.ttf")
+	if st, err := os.Stat(path); err != nil || st.Size() != int64(len(font)) {
+		if err := os.WriteFile(path, font, 0o600); err != nil {
+			return ""
+		}
+	}
+	a.fontOf, a.fontAt = name, path
 	return path
 }
 

@@ -30,6 +30,8 @@ var (
 	iconInfo     = icon(`<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/>`)
 	iconBack     = icon(`<path d="M15 5l-7 7 7 7"/>`)
 	iconRetry    = icon(`<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>`)
+	iconPlay     = icon(`<path d="M7 5v14l11-7z"/>`)
+	iconMusic    = icon(`<path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/>`)
 	iconQuality  = icon(`<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3z"/>`)
 )
 
@@ -46,7 +48,7 @@ var (
 
 // StatusColors are the text and fill of a status: "success", "warning",
 // "error", "info", or neutral.
-func StatusColors(kind string) (fg, bg s.Color) { return statusColors(kind) }
+func StatusColors(kind string) (fg s.Color, bg func() s.Color) { return statusColors(kind) }
 
 // AppIcon draws Keepin's icon px pixels wide. Call it outside a window's
 // frame.

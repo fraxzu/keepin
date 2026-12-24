@@ -219,7 +219,8 @@ build` takes from `MYGO_LDFLAGS`; see [RELEASING.md](RELEASING.md).
 
 `cmd/keepin-mobile` has one file per page (`page_*.go`) in the shell of
 `view.go`. The pages stay built and hidden, so each keeps its place. Words
-stand side by side in both languages, through `tr`. Colors, type scale and
+stand side by side in Indonesian and English, through `tr`, and `trf` where
+values go in (see [Languages](#languages)). Colors, type scale and
 icons are `internal/ui`'s, shared with Windows.
 
 In the app's private folder: `media/` holds the finished files,
@@ -231,7 +232,7 @@ from the platform at the first search, or from a frame of the file
 older than 0.3.0 joined the history; they do so once. The chosen folder gets
 copies: Keepin's own file is what the history plays.
 
-To look at every page in five sizes, themes and languages without a phone:
+To look at every page in several sizes, themes and languages without a phone:
 
 ```powershell
 $env:KEEPIN_SHOTS = "C:\path\to\an\empty\folder"
@@ -246,15 +247,16 @@ code lives in adapters.
 ```
 cmd/keepin/               Keepin.exe, the Windows app (a host)
 cmd/keepin-engine/        command-line test tool (a host)
-cmd/keepin/winres/        writes the icon of Keepin.exe and its installer
+cmd/keepin/winres/        writes the icon and name of Keepin.exe, and its installer's icon
 cmd/keepin-mobile/        the Android app (a host); phone/ is its Kotlin side,
                           python/ the Python that runs yt-dlp there, mp3/ the
                           MP3 converter, fetch/ gets what the APK carries
 cmd/keepin-release/       the owner's offline release tool: keys, signing (host)
-internal/ui/              MyGo screens, theme, Figtree font, icons (UI)
+internal/ui/              MyGo screens, theme, fonts, icons (UI)
+internal/varfont/         one weight out of a variable font, for Android (core)
 internal/jobs/            the download queue (core)
 internal/settings/        versioned settings file, atomic writes (core)
-internal/i18n/            Indonesian and English strings and numbers (core)
+internal/i18n/            strings, numbers and dates in every language (core)
 internal/engine/          one job, from link to verified file (core)
 internal/platform/        shared media shape; youtube/ is the native client (core)
 internal/platform/ytdlp/  TikTok, Instagram, Facebook, X and YouTube's fallback (core)
@@ -289,11 +291,78 @@ scripts/                  build and measurement scripts
 updates/                  signed update manifests, one per channel
 ```
 
+## Languages
+
+`languages` in [`internal/i18n/languages.go`](../internal/i18n/languages.go)
+lists the interface's languages, in the order the choice shows them. Indonesian
+and English are written where a text is made; each further language has two
+files, and shows the English text for what they lack:
+
+| File | Holds | Key |
+|---|---|---|
+| `internal/i18n/lang_<code>.go` | Windows' texts, and what both apps share: errors, amounts, dates | the catalog's key; `error.<code>` for an error |
+| `cmd/keepin-mobile/lang_<code>.go` | the Android app's texts | the English text, exactly as in the code |
+
+To add a language, write both files after another language's, then add one line
+to `languages` and one to `translations` in `cmd/keepin-mobile/text.go`.
+
+This writes every text of both apps, with its Indonesian and English and the
+translation there is, as JSON. Do not commit the file:
+
+```powershell
+$env:KEEPIN_LANG = "es"; $env:KEEPIN_TEXTS = "C:\path\es.json"
+go test -count=1 -run TestWriteTexts ./cmd/keepin-mobile
+```
+
+Check the files, and see how many texts are missing, with:
+
+```powershell
+go test -count=1 -v -run TestTranslations ./internal/i18n ./cmd/keepin-mobile
+```
+
+- **Values** keep the formatting verbs of the English text, in its order.
+  Number them to change the order: `%[3]d年%[2]s%[1]d日`.
+- **There are no plural forms.** Word a count so that it reads right with any
+  number, as "Files: %d".
+- **`date.day`** takes the day, the month's name and the year. Write `month.N` as
+  the month reads inside that date (Russian: `декабря`).
+- **Keep it short** on the navigation (`nav.*`, and "Download", "Queue",
+  "History" and "Settings" on Android), buttons and state names.
+- **In the code,** give a sentence one text with its values in it, never pieces
+  joined around them, and write both texts of `tr` out where they are used.
+
+Set `TranslationsComplete` in `languages.go` to `true` once every file is full:
+a missing text then fails the tests of both apps.
+
+Figtree has no Cyrillic, Devanagari or Han. Windows draws them in Segoe UI,
+Nirmala UI and Microsoft YaHei UI (`fontFor` in `internal/ui/theme.go`), Android
+in its own fonts. The other typefaces to choose from (`internal/ui/fonts.go`) lack
+some of these too and fall back the same way. To look at every language:
+
+```powershell
+$env:KEEPIN_SHOTS = "C:\path\to\an\empty\folder"
+go test -count=1 -run "TestLanguageShots|TestShots" ./internal/ui ./cmd/keepin-mobile
+```
+
+## Colors, fonts and format tiles
+
+- **Colors.** `tints` in [`internal/ui/theme.go`](../internal/ui/theme.go)
+  holds Keepin's warm monochrome, the default, and four colors that keep its
+  lightness. With *Follow the video's picture* on,
+  [`internal/pictures/hue.go`](../internal/pictures/hue.go) finds the picture's
+  main hue and `internal/ui/accent.go` makes the palette of it. `TestContrast`
+  checks them all.
+- **Fonts.** [`internal/ui/fonts.go`](../internal/ui/fonts.go) lists the
+  choices; Figtree is the default. Android shows a variable font at its default
+  weight only, so `internal/varfont` draws the weights out of it there.
+- **Format tiles.** On Android a video's formats are tiles of one size, shared
+  out over even rows (`rowsOf` in `cmd/keepin-mobile/page_download.go`).
+
 ## Release notes
 
 Each released version has notes in
 [`internal/releasenotes/notes.json`](../internal/releasenotes/notes.json),
-in Indonesian and English, and a section in
+in Indonesian and English (which the other languages show too), and a section in
 [CHANGELOG.md](../CHANGELOG.md). A test keeps the two listing the same
 versions. The app shows the notes in What's New and in *Settings →
 Update history*.

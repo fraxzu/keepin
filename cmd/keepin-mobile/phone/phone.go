@@ -162,6 +162,18 @@ type Texts struct {
 	// Working and Done name the channels of the notifications.
 	Working string `json:"working"`
 	Done    string `json:"done"`
+	// Light and Dark color the link field in the two themes.
+	Light FieldColors `json:"light"`
+	Dark  FieldColors `json:"dark"`
+	// Font is the file of the link field's typeface, "" for Android's own.
+	Font string `json:"font"`
+}
+
+// FieldColors are the colors of the link field, as #rrggbb.
+type FieldColors struct {
+	Text string `json:"text"`
+	Hint string `json:"hint"`
+	Fill string `json:"fill"`
 }
 
 // SetTexts changes them.

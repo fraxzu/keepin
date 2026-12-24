@@ -110,9 +110,32 @@ func (s *Stream) HasVideo() bool { return s.VideoCodec != "" }
 // HasAudio reports whether the stream carries audio.
 func (s *Stream) HasAudio() bool { return s.AudioCodec != "" }
 
-// ShortSide returns the smaller of width and height, the quality class
-// (PRD 6.2: 1080x1920 and 1920x1080 are both 1080p).
+// ShortSide returns the smaller of width and height.
 func (s *Stream) ShortSide() int { return min(s.Width, s.Height) }
+
+// Class returns the quality class of the stream (ClassOf).
+func (s *Stream) Class() int { return ClassOf(s.Width, s.Height) }
+
+// classes are the quality classes people know.
+var classes = []int{144, 240, 360, 480, 720, 1080, 1440, 2160, 4320}
+
+// ClassOf returns the quality class of a picture: its short side, so
+// 1080x1920 and 1920x1080 are both 1080p (PRD 6.2). A picture cropped to
+// a wider shape counts as the 16:9 one it is as long as, as YouTube names
+// it: 3840x1646 is 2160p, not "1646p". Only a class people know is taken
+// so; a phone's odd long side keeps its short one.
+func ClassOf(width, height int) int {
+	short, long := min(width, height), max(width, height)
+	for _, c := range classes {
+		// Within 1 %, as encoders round a side to a multiple of 2 or 16.
+		if c > short && abs(long*9-c*16) <= c*16/100 {
+			return c
+		}
+	}
+	return short
+}
+
+func abs(n int) int { return max(n, -n) }
 
 // Vertical reports a portrait video.
 func (s *Stream) Vertical() bool { return s.Height > s.Width }

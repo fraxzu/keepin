@@ -6,6 +6,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
+	"keepin.my.id/desktop/internal/i18n"
 	"keepin.my.id/desktop/internal/jobs"
 	kui "keepin.my.id/desktop/internal/ui"
 )
@@ -68,9 +69,11 @@ func (a *app) view() {
 	// What the queue did before there was a window to tell.
 	c.Post(func() { a.changed(a.queue.Snapshot()) })
 	ui.Effect(a.inputChanged)
+	tint := ui.NewMemo(a.tint)
+	ui.Watch(tint.Get, func(_, _ string) { a.dress() })
 	type look struct {
-		english bool
-		scale   float32
+		lang  i18n.Lang
+		scale float32
 	}
 	// Another language or text size makes the interface anew; the pages keep
 	// what is the app's: the page shown, the link, the choices.
@@ -79,12 +82,18 @@ func (a *app) view() {
 		if scale <= 0 || math.IsNaN(float64(scale)) {
 			scale = 1
 		}
-		return look{a.prefs.Get().Language == "en", min(max(scale, 0.8), 2)}
+		return look{i18n.Parse(a.prefs.Get().Language), min(max(scale, 0.8), 2)}
 	}, func(l look) {
 		textScale = l.scale
-		light, dark := kui.Theme(false), kui.Theme(true)
-		light.FontSize, dark.FontSize = sizeBody*l.scale, sizeBody*l.scale
-		c.SetThemes(light, dark)
+		face := ui.NewMemo(func() string { return a.prefs.Get().Font })
+		// Other colors or another font alone leave the pages as they are.
+		ui.Effect(func() {
+			light, dark := kui.Theme(tint.Get(), false), kui.Theme(tint.Get(), true)
+			light.FontSize, dark.FontSize = sizeBody*l.scale, sizeBody*l.scale
+			light.Font = kui.FontFamily(face.Get())
+			dark.Font = light.Font
+			c.SetThemes(light, dark)
+		})
 		a.shell()
 	})
 }
@@ -190,7 +199,7 @@ func (a *app) navigation() ui.Element {
 					Role(ui.RoleTab).Checked(on).OnClick(func() { a.page.Set(i) })
 				el.Label(func() string {
 					if n := active(a.jobs.Get()); i == pageQueue && n > 0 {
-						return it.label + ", " + countText(n)
+						return it.label + i18n.T(lang(), "list.comma") + countText(n)
 					}
 					return it.label
 				})
@@ -206,7 +215,7 @@ func (a *app) navigation() ui.Element {
 							})
 						}
 					})
-					ui.Text(it.label).Style(tight(12), s.NoWrap(true), s.FontWeight(s.Medium), s.When(on, s.Of(s.FontWeight(s.Semibold))))
+					ui.Text(it.label).Style(tight(12), s.MaxWidth(s.Fill), s.MaxLines(1), s.Ellipsis("…"), s.FontWeight(s.Medium), s.When(on, s.Of(s.FontWeight(s.Semibold))))
 				})
 			}
 		})
@@ -279,19 +288,40 @@ func (a *app) thumbnail(id, media string, ic *ui.SVG, side float32) ui.Element {
 	})
 }
 
-// segments choose one of a few values. They go to more lines where the text
-// is large.
+// segments choose one of a few values, each as wide as the others: in one
+// line where they fit, else four in two lines of two, else one below the
+// other, so that none stands alone in a line.
 func segments[T comparable](label string, values []T, name func(T) string, now func() T, pick func(T)) ui.Element {
 	_, track := kui.StatusColors("")
-	return ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Background(track), s.Radius(22), s.Padding(3), s.Gap(2)).Role(ui.RoleRadioGroup).Label(label).Children(func() {
+	const edge, gap, side = 3, 2, 10 // around the choices, between them, and beside their words
+	var texts []ui.Element
+	row := ui.Box()
+	columns := ui.NewMemo(func() int {
+		n, room := len(values), row.Size().Get().Width-2*edge
+		if room <= 0 {
+			return n // not laid out yet
+		}
+		var widest float32
+		for _, t := range texts {
+			widest = max(widest, t.Size().Get().Width)
+		}
+		for c := n; c > 1; c-- {
+			if n%c == 0 && float32(c)*(widest+2*side+2)+float32(c-1)*gap <= room {
+				return c
+			}
+		}
+		return 1
+	})
+	return row.Style(s.Width(s.Fill), s.Background(track), s.Radius(22), s.Padding(edge), s.Gap(gap),
+		s.Columns(func() s.TrackList { return s.Repeat(columns.Get(), s.Fr(1)) })).Role(ui.RoleRadioGroup).Label(label).Children(func() {
 		for _, v := range values {
 			on := func() bool { return now() == v }
-			ui.ButtonBase().Style(s.Grow(1), s.MinHeight(42), s.Padding(6, 10), s.Radius(20), s.Align(s.Center), s.Justify(s.Center),
+			ui.ButtonBase().Style(s.Width(s.Fill), s.MinHeight(42), s.Padding(6, side), s.Radius(20), s.Align(s.Center), s.Justify(s.Center),
 				s.BorderWidth(1), s.BorderColor(s.Transparent), s.TextColor(s.Palette.TextMuted),
 				s.When(on, s.Of(s.Background(s.Palette.Surface), s.TextColor(s.Palette.Text), s.BorderColor(s.Palette.BorderStrong))),
 				ui.Animate(&ui.Transition{Colors: true})).
 				Role(ui.RoleRadio).Checked(on).OnClick(func() { pick(v) }).Children(func() {
-				ui.Text(name(v)).Style(font(14), s.NoWrap(true), s.FontWeight(s.Medium), s.When(on, s.Of(s.FontWeight(s.Semibold))))
+				texts = append(texts, ui.Text(name(v)).Style(font(14), s.NoWrap(true), s.NoShrink(true), s.FontWeight(s.Medium), s.When(on, s.Of(s.FontWeight(s.Semibold)))))
 			})
 		}
 	})

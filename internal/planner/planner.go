@@ -45,8 +45,8 @@ type Option struct {
 	Streams []platform.Stream
 	Width   int
 	Height  int
-	// Class is the quality class: the short side of the video (1080 for
-	// both 1920x1080 and 1080x1920).
+	// Class is the quality class (platform.ClassOf): 1080 for 1920x1080,
+	// 1080x1920 and 1920x800.
 	Class      int
 	FPS        int
 	VideoCodec string
@@ -84,8 +84,8 @@ func (o *Option) Label() string {
 }
 
 // ClassLabel names a quality class as people know it: "1080p", and the
-// common name beside the two largest, "2160p (4K)" and "4320p (8K)". The
-// class is the short side, so a 1080 × 1920 Short is 1080p (PRD 6.2).
+// common name beside the two largest, "2160p (4K)" and "4320p (8K)"
+// (PRD 6.2).
 func ClassLabel(class int) string {
 	switch class {
 	case 2160:
@@ -167,7 +167,7 @@ func Options(m *platform.Media) []Option {
 		}
 		o := Option{
 			Kind: Video, Container: MP4,
-			Width: s.Width, Height: s.Height, Class: s.ShortSide(), FPS: s.FPS,
+			Width: s.Width, Height: s.Height, Class: s.Class(), FPS: s.FPS,
 			VideoCodec: s.VideoCodec,
 		}
 		switch {
@@ -195,7 +195,9 @@ func Options(m *platform.Media) []Option {
 			o.Streams = []platform.Stream{s}
 		}
 		o.Size, o.SizeEstimated = size(o.Streams, m.Duration)
-		o.ID = fmt.Sprintf("v%d-%s", o.Class, codecTag(o.VideoCodec))
+		// By the short side, as in the queues saved before Class knew cropped
+		// videos: a paused download must find its format again.
+		o.ID = fmt.Sprintf("v%d-%s", s.ShortSide(), codecTag(o.VideoCodec))
 		if o.Muxed {
 			o.ID += "-muxed"
 		}

@@ -4,12 +4,59 @@ All notable changes to Keepin are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
-Pre-releases (`-beta.N`, `-rc.N`) are published on the Beta channel. The
+From 0.5.0 on, versions are plain numbers (0.5.0, 0.5.1, 0.6.0); the
+releases before it carried `-beta.N`. The
 notes the app shows for each version live in
 [`internal/releasenotes/notes.json`](internal/releasenotes/notes.json); a test
 keeps every version there listed here.
 
 ## [Unreleased]
+
+## [0.5.0] - 2026-12-24
+
+### Added
+
+- On Windows, the queue and the history show each video's picture. Press it
+  for a large preview, and *Play* once the file is saved. The pictures are
+  kept on your computer and go with their entry.
+- On Windows, a layout for the queue and the history, in Settings >
+  Appearance: *Calm*, *Compact* or *Gallery*.
+- Four colors beside Keepin's own, on Windows and Android: *Sea*, *Forest*,
+  *Dusk* and *Orchid*, each in light and dark (Settings > Appearance > Color).
+- *Follow the video's picture*, on Windows and Android: the colors come from the
+  picture of the video you opened or are downloading. It is off until you turn
+  it on.
+- The font of the app, on Windows and Android: Figtree, Nunito, Lora, Atkinson
+  Hyperlegible, JetBrains Mono, Comic Neue or the device's own (Settings >
+  Appearance > Font).
+- On Windows, a paused download shows how far it got.
+- On Windows, *Pause all*, *Continue all* and *Clear finished* for the whole
+  queue.
+- On Windows, a notification when the queue ends while you use another window,
+  which Settings can turn off, and the progress on the taskbar button.
+- Spanish, Russian, Hindi, Brazilian Portuguese and Simplified Chinese can be
+  chosen as the language, on Windows and Android. The release notes in the app
+  stay in Indonesian and English.
+
+### Changed
+
+- The language is chosen from a list that names each language in itself: in
+  Settings, and on Windows also on the first start's screen.
+- On Windows, a download that has not ended has *Cancel* alone, and one that has
+  ended a cross that takes it off the list.
+
+### Fixed
+
+- On Android, the choices of a setting are as large as one another: *Audio WebM*
+  no longer stands alone across a line of its own.
+- On Android, the formats of a video are tiles of one size in even rows: eight
+  are four and four.
+- On Windows, notifications and Task Manager call the program Keepin, not
+  Keepin.exe.
+- A video cropped to a wide shape has the quality it is known by: 3840 x 1646 is
+  2160p (4K), not 1646p, and the 1080p limit takes 1920 x 800, not 2560 x 1080.
+- On Windows, the theme and update channel choices and the buttons of the
+  question at closing follow a change of the language at once.
 
 ## [0.5.0-beta.4] - 2026-12-23
 
@@ -145,7 +192,9 @@ First public beta for Windows 10 and 11 (x64).
 - This build does not check for updates.
 - See the release's `KNOWN-ISSUES.md` for the full list.
 
-[Unreleased]: https://github.com/fraxzu/keepin/compare/v0.5.0-beta.3...HEAD
+[Unreleased]: https://github.com/fraxzu/keepin/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/fraxzu/keepin/compare/v0.5.0-beta.4...v0.5.0
+[0.5.0-beta.4]: https://github.com/fraxzu/keepin/compare/v0.5.0-beta.3...v0.5.0-beta.4
 [0.5.0-beta.3]: https://github.com/fraxzu/keepin/compare/v0.5.0-beta.2...v0.5.0-beta.3
 [0.5.0-beta.2]: https://github.com/fraxzu/keepin/compare/v0.5.0-beta.1...v0.5.0-beta.2
 [0.5.0-beta.1]: https://github.com/fraxzu/keepin/releases/tag/v0.5.0-beta.1

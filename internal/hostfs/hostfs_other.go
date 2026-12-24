@@ -56,6 +56,14 @@ func Reveal(path string) error {
 	return exec.Command("xdg-open", dir).Start()
 }
 
+// Play is Windows-only; Android plays through its own part.
+func Play(path string) error {
+	if err := mediaFile(path); err != nil {
+		return err
+	}
+	return errors.New("hostfs: playing a file is not supported here")
+}
+
 // OpenURL is Windows-only; elsewhere it opens nothing.
 func OpenURL(u string) error {
 	if err := webAddress(u); err != nil {

@@ -51,7 +51,7 @@ func releaseBlock(m *Model, r releasenotes.Release, heading bool) {
 				ui.Text(func() string { return i18n.F(m.lang.Get(), "whatsnew.version", r.Version, r.Date) }).
 					Style(bodyText, s.FontWeight(s.Semibold)).Role(ui.RoleHeading).Level(3)
 				if r.Version == m.d.Version {
-					ui.Text(m.t("updates.current")).Style(metaText, s.PaddingX(8), s.PaddingY(2), s.Radius(pillRadius), s.Background(neutralBg))
+					ui.Text(m.t("updates.current")).Style(metaText, s.PaddingX(8), s.PaddingY(2), s.Radius(pillRadius), s.Background(neutralBg()))
 				}
 			})
 		}
@@ -80,12 +80,14 @@ func channelRow(m *Model) {
 			ui.Text(m.t("settings.update.channel.note")).Style(metaText)
 		})
 		idx := ui.NewSignal(indexOf(channelOrder, m.updChannel.Peek()))
-		segmented(ui.Segmented(idx, i18n.T(m.lang.Peek(), "settings.update.channel.stable"),
-			i18n.T(m.lang.Peek(), "settings.update.channel.beta")), 2).Label(m.t("settings.update.channel")).OnChange(func() {
-			m.setChannel(channelOrder[idx.Peek()])
-			// Busy or read-only settings leave the model unchanged, so
-			// the effect below won't run to restore the selection.
-			idx.Set(indexOf(channelOrder, m.updChannel.Peek()))
+		m.perLanguage(func() {
+			segmented(ui.Segmented(idx, m.now("settings.update.channel.stable"), m.now("settings.update.channel.beta")), 2).
+				Label(m.t("settings.update.channel")).OnChange(func() {
+				m.setChannel(channelOrder[idx.Peek()])
+				// Busy or read-only settings leave the model unchanged, so
+				// the effect below won't run to restore the selection.
+				idx.Set(indexOf(channelOrder, m.updChannel.Peek()))
+			})
 		})
 		ui.Effect(func() { idx.Set(indexOf(channelOrder, m.updChannel.Get())) }) // back to what is followed
 	})

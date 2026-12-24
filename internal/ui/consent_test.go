@@ -125,7 +125,7 @@ func TestSettingsShowFailedRemoval(t *testing.T) {
 	h.tt.Key(ui.Cmd, ui.KeyComma)
 	h.until("settings", func() bool { return h.tt.HasText("Komponen") && h.tt.HasText("FFmpeg") })
 	h.hasAll("Gagal dihapus", "Perubahan belum tersimpan.", "state_write_failed", "Coba lagi")
-	if err := h.tt.Click("Hapus FFmpeg"); err != nil {
+	if err := h.reach("Hapus FFmpeg"); err != nil {
 		t.Fatal(err)
 	}
 	if c.count(&c.removes) != 1 {
@@ -198,9 +198,7 @@ func TestFailedSaveOverNewerSettingsGoesBack(t *testing.T) {
 	t.Cleanup(h.tt.Close)
 	h.tt.Key(ui.Cmd, ui.KeyComma)
 	h.until("settings", func() bool { return h.tt.HasText("Pekerjaan aktif bersamaan") })
-	if err := h.tt.Click("English"); err != nil {
-		t.Fatal(err)
-	}
+	h.pickLanguage("Bahasa", "English")
 	h.until("message", func() bool {
 		return h.tt.HasText("Perubahan belum tersimpan. Pengaturan kembali ke nilai yang tersimpan.")
 	})

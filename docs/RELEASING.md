@@ -52,9 +52,12 @@ clearly and keep Windows protection enabled.
 
 ## Sign and verify each channel
 
-Stable accepts final versions only. For a final build offered to both
-channels, generate two separate manifests. Renew each before its default
-90-day expiration, even when the application version stays the same.
+Stable accepts final versions only; Beta accepts both. Offer every final
+version on both channels of both apps, four manifests: `stable`, `beta`,
+`android-stable` and `android-beta`. Installed pre-releases, and anyone who
+chose Beta, read the Beta manifest alone and stay behind without it. A
+pre-release goes on the Beta channels only. Renew each manifest before its
+default 90-day expiration, even when the application version stays the same.
 Increase the serial independently per channel. The default is Unix time
 in seconds. Use `-serial` when needed. The signing tool refuses to overwrite
 an existing file.
@@ -109,7 +112,7 @@ first release. Losing the release key ends updates for every installed app.
 2. After approval, publish the app, installer, portable ZIP, checksums,
    release notes and known issues. List sizes, SHA-256 hashes, Windows
    requirements, the data folder and optional components. Mark a pre-release
-   accordingly.
+   accordingly, and a final version as the latest release.
 3. Download all assets without authentication and verify their bytes.
    Verify the signed manifest against the downloaded app.
 4. Publish the verified manifest unchanged in [updates/](../updates/) on

@@ -13,6 +13,13 @@ import android.widget.EditText
 import androidx.core.widget.doAfterTextChanged
 import org.json.JSONObject
 
+// The colors of the field, which follow those chosen in Keepin (Settings).
+internal class KeepinFieldColors(val text: String, val hint: String, val fill: String) {
+    companion object {
+        fun of(o: JSONObject) = KeepinFieldColors(o.getString("text"), o.getString("hint"), o.getString("fill"))
+    }
+}
+
 // MIUI's floating selection toolbar expects its source to be a TextView.
 // Let Android own the text, cursor, selection handles and clipboard menu.
 internal class KeepinLinkField(context: Context, private val viewId: Long, font: String) : EditText(context) {
@@ -27,8 +34,7 @@ internal class KeepinLinkField(context: Context, private val viewId: Long, font:
         importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO
         isSaveEnabled = false
         textSize = 15f
-        // Without its own typeface the field keeps Android's.
-        if (font.isNotEmpty()) runCatching { typeface = Typeface.createFromFile(font) }
+        useFont(font)
         gravity = Gravity.CENTER_VERTICAL or Gravity.START
         setPadding(0, 0, 0, 0)
         colors()
@@ -47,6 +53,12 @@ internal class KeepinLinkField(context: Context, private val viewId: Long, font:
         contentDescription = KeepinTexts.field
     }
 
+    // The file of the typeface chosen in Keepin; Android's own without one.
+    fun useFont(path: String) {
+        typeface = if (path.isEmpty()) Typeface.DEFAULT
+        else runCatching { Typeface.createFromFile(path) }.getOrDefault(Typeface.DEFAULT)
+    }
+
     override fun onConfigurationChanged(config: Configuration) {
         super.onConfigurationChanged(config)
         // Again, as a size is fixed in pixels at the text size it was set at.
@@ -59,11 +71,12 @@ internal class KeepinLinkField(context: Context, private val viewId: Long, font:
         // the configurations Android sends do not have it.
         val night = if (HostImpl.nightMode != 0) HostImpl.nightMode else config.uiMode and Configuration.UI_MODE_NIGHT_MASK
         val dark = night == Configuration.UI_MODE_NIGHT_YES
-        setTextColor(Color.parseColor(if (dark) "#EDE8DF" else "#15110C"))
-        setHintTextColor(Color.parseColor(if (dark) "#A8A29A" else "#5F5A53"))
+        val now = if (dark) KeepinTexts.dark else KeepinTexts.light
+        setTextColor(Color.parseColor(now.text))
+        setHintTextColor(Color.parseColor(now.hint))
         // The fill of the box MyGo draws around the field, with its icon and
         // buttons (linkField in view.go).
-        setBackgroundColor(Color.parseColor(if (dark) "#222120" else "#FFFFFF"))
+        setBackgroundColor(Color.parseColor(now.fill))
     }
 
     private fun send(submit: Boolean) {

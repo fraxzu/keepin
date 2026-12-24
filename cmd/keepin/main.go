@@ -31,7 +31,9 @@ import (
 	"keepin.my.id/desktop/internal/hostfs"
 	"keepin.my.id/desktop/internal/jobs"
 	"keepin.my.id/desktop/internal/owned"
+	"keepin.my.id/desktop/internal/pictures"
 	"keepin.my.id/desktop/internal/planner"
+	"keepin.my.id/desktop/internal/platform"
 	"keepin.my.id/desktop/internal/platform/ytdlp"
 	"keepin.my.id/desktop/internal/releasenotes"
 	"keepin.my.id/desktop/internal/selfupdate"
@@ -178,6 +180,16 @@ func main() {
 	if dataDir != "" {
 		ledger = owned.Open(dataDir, hostfs.Replace)
 	}
+	// The pictures of the queue and the history, kept beside them.
+	var pics *pictures.Store
+	if ledger != nil {
+		pics = pictures.New(ledger, hostfs.Replace)
+		mgr.Found = func(j jobs.Job, media *platform.Media) {
+			pics.Fetch(j.Key, func(ctx context.Context, accept func([]byte) error) ([]byte, error) {
+				return eng.Picture(ctx, media, accept)
+			})
+		}
+	}
 	var comps *components.Manager
 	// Why yt-dlp cannot be set up, when no component manager can be made:
 	// search and downloads then stay held (PRD 4.3).
@@ -271,7 +283,39 @@ func main() {
 			}
 			return paths[0], nil
 		},
-		Reveal:     hostfs.Reveal,
+		Reveal:  hostfs.Reveal,
+		Play:    hostfs.Play,
+		Focused: func() bool { return win != nil && win.IsFocused() },
+		Notify: func(title, body, key string) {
+			go func() {
+				opts := mygo.NotificationOptions{ID: "queue", Title: title, Body: body}
+				if pics != nil && key != "" {
+					opts.Image = pics.Get(key)
+				}
+				n := mygo.NewNotification(opts)
+				n.OnClick(func() {
+					win.Show()
+					win.Focus()
+					if app != nil {
+						win.Update(app.ShowQueue)
+					}
+				})
+				_ = n.Show() // a system without them shows none
+			}()
+		},
+		Progress: func(active bool, share float64) {
+			if win == nil {
+				return
+			}
+			p := mygo.ProgressBar{}
+			if active {
+				p.State, p.Value = mygo.ProgressIndeterminate, 0
+				if share >= 0 {
+					p.State, p.Value = mygo.ProgressNormal, share
+				}
+			}
+			win.SetProgressBar(p)
+		},
 		Writable:   writable,
 		Appearance: appearance,
 		Version:    version,
@@ -289,6 +333,9 @@ func main() {
 	}
 	if hist != nil {
 		deps.History = hist
+	}
+	if pics != nil {
+		deps.Pictures = pics
 	}
 	if diagLog != nil {
 		deps.Diag = diagLog

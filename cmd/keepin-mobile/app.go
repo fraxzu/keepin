@@ -23,10 +23,12 @@ import (
 	"keepin.my.id/desktop/internal/i18n"
 	"keepin.my.id/desktop/internal/jobs"
 	"keepin.my.id/desktop/internal/link"
+	pics "keepin.my.id/desktop/internal/pictures"
 	"keepin.my.id/desktop/internal/planner"
 	"keepin.my.id/desktop/internal/platform"
 	"keepin.my.id/desktop/internal/platform/youtube"
 	"keepin.my.id/desktop/internal/settings"
+	kui "keepin.my.id/desktop/internal/ui"
 	"keepin.my.id/desktop/internal/update"
 )
 
@@ -102,6 +104,8 @@ type app struct {
 	pictures  *pictures
 	diag      *diag.Log
 	updates   *updates
+	// fontAt is the file fontFile last wrote, of the font fontOf.
+	fontOf, fontAt string
 
 	// page is the one shown; prefs are the settings as last saved.
 	page  *ui.Signal[int]
@@ -126,6 +130,7 @@ type app struct {
 	selected      *ui.Signal[int]
 	thumb         *ui.Signal[*ui.Bitmap]
 	thumbErr      *ui.Signal[bool]
+	thumbTint     *ui.Signal[string] // the colors it asks for, "" without it
 	jobs          *ui.Signal[[]jobs.Job]
 	// listed is the history, files what Keepin's folder holds.
 	listed, files *ui.Signal[[]row]
@@ -161,7 +166,7 @@ func newApp(root string, eng jobs.Engine, ph device) *app {
 		diagnostic: ui.NewSignal(""), details: ui.NewSignal(false),
 		connection: ui.NewSignal(phone.Connection{}), refused: ui.NewSignal(""), noGallery: ui.NewSignal(false),
 		lookup: ui.NewSignal[*engine.Lookup](nil), selected: ui.NewSignal(0),
-		thumb: ui.NewSignal[*ui.Bitmap](nil), thumbErr: ui.NewSignal(false),
+		thumb: ui.NewSignal[*ui.Bitmap](nil), thumbErr: ui.NewSignal(false), thumbTint: ui.NewSignal(""),
 		jobs:   ui.NewSignalFunc[[]jobs.Job](nil, nil),
 		listed: ui.NewSignalFunc[[]row](nil, nil), files: ui.NewSignalFunc[[]row](nil, nil),
 	}
@@ -251,6 +256,7 @@ func (a *app) changed(js []jobs.Job) {
 	a.service.follow(js)
 	a.onUI(func() {
 		a.jobs.Set(js)
+		a.pictures.tints.Keep(js)
 		a.settle(js)
 	})
 }
@@ -272,7 +278,7 @@ func (a *app) settle(js []jobs.Job) {
 			}
 			a.ended[j.ID] = true
 			a.refresh()
-			a.toast(tr("Unduhan selesai: ", "Downloaded: ")+j.Title, tr("Lihat", "Show"), func() { a.page.Set(pageHistory) })
+			a.toast(trf("Unduhan selesai: %s", "Downloaded: %s", j.Title), tr("Lihat", "Show"), func() { a.page.Set(pageHistory) })
 		case jobs.Canceled:
 			a.pictures.remove(j.Key)
 			a.toast(tr("Unduhan dibatalkan.", "Download canceled."), "", nil)
@@ -454,11 +460,11 @@ func refusalMessage(source string, why apperr.Refusal) string {
 		return tr("YouTube meminta verifikasi bahwa kamu bukan bot, jadi Keepin berhenti di sini. Coba lagi nanti, atau tonton videonya di YouTube. Login di YouTube tidak memengaruhi Keepin.",
 			"YouTube asks to verify that you are not a bot, so Keepin stops here. Try again later, or watch the video on YouTube. Signing in to YouTube changes nothing for Keepin.")
 	case apperr.Unauthorized:
-		return source + tr(" meminta autentikasi (HTTP 401).", " asks for authentication (HTTP 401).")
+		return trf("%s meminta autentikasi (HTTP 401).", "%s asks for authentication (HTTP 401).", source)
 	case apperr.Forbidden:
-		return source + tr(" menolak akses (HTTP 403).", " refused access (HTTP 403).")
+		return trf("%s menolak akses (HTTP 403).", "%s refused access (HTTP 403).", source)
 	default:
-		return source + tr(" menolak akses ke media ini.", " refused access to this media.")
+		return trf("%s menolak akses ke media ini.", "%s refused access to this media.", source)
 	}
 }
 
@@ -582,7 +588,7 @@ func (a *app) check() {
 		return
 	}
 	if !a.reads(l.Platform) {
-		a.fail(l.Platform.Name() + tr(" belum didukung di versi Android ini.", " is not supported by this Android version yet."))
+		a.fail(trf("%s belum didukung di versi Android ini.", "%s is not supported by this Android version yet.", l.Platform.Name()))
 		return
 	}
 	if a.connection.Peek().Transport == "offline" {
@@ -648,6 +654,7 @@ func (a *app) dropPicture() {
 	a.shot = nil
 	a.thumb.Set(nil)
 	a.thumbErr.Set(false)
+	a.thumbTint.Set("")
 }
 
 // loadThumb fetches the video's picture. It comes from the platform's
@@ -678,10 +685,12 @@ func (a *app) loadThumb(m *platform.Media) {
 			return err
 		})
 		var bm *ui.Bitmap
+		tint := ""
 		if err == nil {
-			img = fit(img, previewSide)
+			img = pics.Fit(img, previewSide)
+			tint = kui.TintOf(img)
 			bm = ui.NewBitmap(img)
-			now.small = encode(fit(img, keptSide))
+			now.small = pics.Encode(pics.Fit(img, keptSide))
 		} else {
 			log.Printf("keepin: picture of a %s post: %v", m.Platform, err)
 		}
@@ -691,6 +700,7 @@ func (a *app) loadThumb(m *platform.Media) {
 			}
 			a.thumbErr.Set(err != nil)
 			a.thumb.Set(bm)
+			a.thumbTint.Set(tint)
 		})
 	}()
 }
@@ -732,6 +742,7 @@ func (a *app) download() {
 		return
 	}
 	if shot := a.shot; shot != nil && shot.media == r.Media {
+		a.pictures.tints.Give(j.Key, a.thumbTint.Peek())
 		go func() {
 			<-shot.done
 			a.pictures.put(j.Key, shot.small)
@@ -773,7 +784,7 @@ func jobText(j jobs.Job) string {
 			s = tr("Terhenti saat Keepin ditutup", "Stopped when Keepin closed")
 		}
 		if j.Done > 0 {
-			s += " · " + size(j.Done) + tr(" tersimpan", " saved")
+			s += " · " + trf("%s tersimpan", "%s saved", size(j.Done))
 		}
 		return s
 	case jobs.WaitingNetwork:
@@ -784,8 +795,8 @@ func jobText(j jobs.Job) string {
 		if j.Err == apperr.SourceRefused {
 			s := refusalMessage(link.Platform(j.Platform).Name(), j.Refusal)
 			if j.Done > 0 {
-				return s + "\n" + tr("Titik lanjut tercatat di ", "The download can go on from ") + size(j.Done) +
-					tr(". Saat dicoba lagi, Keepin akan memeriksa apakah unduhan bisa dilanjutkan.", ". When tried again, Keepin checks whether it still can.")
+				return s + "\n" + trf("Titik lanjut tercatat di %s. Saat dicoba lagi, Keepin akan memeriksa apakah unduhan bisa dilanjutkan.",
+					"The download can go on from %s. When tried again, Keepin checks whether it still can.", size(j.Done))
 			}
 			return s + "\n" + tr("Tidak ada titik lanjut. Jika dicoba lagi, unduhan akan dimulai dari awal.", "Nothing was kept: trying again starts from the beginning.")
 		}
@@ -941,7 +952,7 @@ func workOf(js []jobs.Job) *phone.Work {
 		w.Pausable = n > 1
 	}
 	if n > 1 {
-		w.Text += fmt.Sprintf(tr(" · %d lagi", " · %d more"), n-1)
+		w.Text += " · " + trf("%d lagi", "%d more", n-1)
 	}
 	return w
 }

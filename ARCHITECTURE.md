@@ -18,7 +18,7 @@ run time. The comparison that preceded the decision is kept in
 │        cmd/keepin-release (owner's offline release tool)      │
 │        cmd/keepin-mobile (Android app, preview)               │
 ├───────────────────────────────────────────────────────────────┤
-│ UI (MyGo): internal/ui — screens, theme, Figtree, icons       │
+│ UI (MyGo): internal/ui — screens, theme, fonts, icons         │
 ├───────────────────────────────────────────────────────────────┤
 │ OS adapters and host packages: internal/hostfs (storage,      │
 │   data folder, Explorer), internal/hostexec (components in    │
@@ -32,7 +32,8 @@ run time. The comparison that preceded the decision is kept in
 │   link · fsutil · apperr · platform                           │
 │   jobs (queue, queue.json) · history · settings · i18n        │
 │   update (signed manifest, daily check) · diag (local logs)   │
-│   owned (ledger of Keepin's own files)                        │
+│   owned (ledger of Keepin's own files) · pictures (JPEG       │
+│   thumbnails of the queue and history)                        │
 └───────────────────────────────────────────────────────────────┘
 ```
 
@@ -66,7 +67,7 @@ retry, duplicates and a choice when the preferred quality is missing.
 `internal/settings` keeps the settings in a versioned JSON file written
 atomically (temporary file, sync, read back, replace); a damaged file
 gives the defaults and an error to show, and a newer schema is never
-overwritten. `internal/i18n` holds the Indonesian and English strings and
+overwritten. `internal/i18n` holds the interface's strings in every language and
 number formats. `internal/link` splits pasted text into lines for bulk
 paste. None of these import MyGo, so Android can reuse them.
 

@@ -82,16 +82,16 @@ func optionName(l i18n.Lang, o planner.Option) string {
 // dimensions and codec, as "MP4 · 1080p, 1080 × 1920, H.264".
 func optionSpoken(l i18n.Lang, o planner.Option) string {
 	if o.Kind == planner.Video {
-		spoken := fmt.Sprintf("%s, %d × %d, %s", optionName(l, o), o.Width, o.Height, planner.CodecName(o.VideoCodec))
+		spoken := []string{optionName(l, o), fmt.Sprintf("%d × %d", o.Width, o.Height), planner.CodecName(o.VideoCodec)}
 		if planner.IsAV1(o.VideoCodec) {
-			spoken += ", " + i18n.T(l, "format.av1.note")
+			spoken = append(spoken, i18n.T(l, "format.av1.note"))
 		}
-		return spoken
+		return strings.Join(spoken, i18n.T(l, "list.comma"))
 	}
 	if o.Container == planner.MP3 {
-		return fmt.Sprintf("%s, %s", optionName(l, o), i18n.T(l, "format.mp3.note"))
+		return optionName(l, o) + i18n.T(l, "list.comma") + i18n.T(l, "format.mp3.note")
 	}
-	return fmt.Sprintf("%s, %s", optionName(l, o), planner.CodecName(o.AudioCodec))
+	return optionName(l, o) + i18n.T(l, "list.comma") + planner.CodecName(o.AudioCodec)
 }
 
 // downloadScreen is the link field fixed at the top and the results below
@@ -273,10 +273,7 @@ func idleState(m *Model) {
 func displayDirIn(m *Model) string {
 	d := m.dir()
 	if d == m.d.DefaultDir {
-		if m.lang.Get() == i18n.EN {
-			return "Downloads › Keepin"
-		}
-		return "Unduhan › Keepin"
+		return i18n.T(m.lang.Get(), "dest.default")
 	}
 	return d
 }
@@ -300,10 +297,10 @@ func settingRow(label func() string, value func() string, control func()) {
 func loadingState(m *Model) {
 	ui.Column().Style(card).Busy(true).Label(m.t("lookup.loading")).Children(func() {
 		ui.Row().Style(s.Gap(20), s.Width(s.Fill), s.Wrap(true)).Children(func() {
-			ui.Box().Style(s.Width(240), s.Height(135), s.Radius(imageRadius), s.Background(neutralBg))
+			ui.Box().Style(s.Width(240), s.Height(135), s.Radius(imageRadius), s.Background(neutralBg()))
 			ui.Column().Style(s.Grow(1), s.Gap(12), s.MinWidth(200)).Children(func() {
-				ui.Box().Style(s.Width(s.Percent(80)), s.Height(18), s.Radius(9), s.Background(neutralBg))
-				ui.Box().Style(s.Width(s.Percent(45)), s.Height(14), s.Radius(7), s.Background(neutralBg))
+				ui.Box().Style(s.Width(s.Percent(80)), s.Height(18), s.Radius(9), s.Background(neutralBg()))
+				ui.Box().Style(s.Width(s.Percent(45)), s.Height(14), s.Radius(7), s.Background(neutralBg()))
 				ui.Row().Style(s.Gap(10), s.Align(s.Center), s.MarginTop(8)).Children(func() {
 					ui.Spinner().Style(s.Width(18), s.Height(18)).Label(m.t("lookup.loading"))
 					ui.Text(m.t("lookup.loading")).Style(mutedText)
@@ -352,7 +349,7 @@ func resultState(m *Model, compact func() bool) {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(20), s.Wrap(true)).Children(func() {
 			// The picture keeps its own ratio, with neutral room around it;
 			// a picture that does not load never holds the result back.
-			ui.ZStack().Style(s.Width(240), s.Height(135), s.Radius(imageRadius), s.Background(neutralBg),
+			ui.ZStack().Style(s.Width(240), s.Height(135), s.Radius(imageRadius), s.Background(neutralBg()),
 				s.Overflow(s.Clip), s.NoShrink(true)).Children(func() {
 				ui.Show(func() bool { return m.thumb.Get() != nil }, func() {
 					ui.Image(func() ui.ImageSource { return m.thumb.Get() }).Fit(ui.Contain).
@@ -551,6 +548,7 @@ func formatRows(m *Model, compact func() bool) {
 		ui.Text(i18n.T(l, "format.none")).Style(mutedText, s.PaddingY(12))
 		return
 	}
+	chosen := chosenRow()
 	ui.RadioGroup(func() {
 		for i, o := range rows {
 			o := o
@@ -560,7 +558,9 @@ func formatRows(m *Model, compact func() bool) {
 				Style(s.Width(s.Fill), s.MinHeight(56), s.Gap(16), s.Align(s.Center), s.PaddingX(14), s.PaddingY(8),
 					s.Radius(12), s.Wrap(true), s.Direction(s.Horizontal), s.BorderWidth(1), s.BorderColor(s.Transparent),
 					s.Hover(s.Background(s.Palette.SurfaceHover)),
-					s.Checked(s.Background(chosenRow), s.BorderColor(controlEdge))).
+					s.Dynamic(func() s.Attr {
+						return s.Checked(s.Background(chosen()), s.BorderColor(controlEdge))
+					})).
 				Children(func() {
 					ui.Row().Style(s.Grow(1), s.Basis(0), s.MinWidth(200), s.Gap(10), s.Align(s.Center), s.Wrap(true)).Children(func() {
 						ui.Text(optionName(l, o)).Style(s.FontSize(sizeBody), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text), s.FontFeatures("tnum"), s.NoWrap(true))
@@ -582,7 +582,7 @@ func formatRows(m *Model, compact func() bool) {
 					// Choose / Selected: what a click does, and what is.
 					ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Height(32), s.PaddingX(12), s.Radius(pillRadius),
 						s.BorderWidth(1), s.BorderColor(controlEdge), s.TextColor(s.Palette.Text), s.FontSize(sizeMeta),
-						s.When(on, s.Of(s.Background(s.Palette.Text), s.TextColor(s.Palette.Background), s.BorderColor(s.Palette.Text), s.FontWeight(s.Semibold)))).
+						s.When(on, s.Of(s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText), s.BorderColor(s.Palette.Accent), s.FontWeight(s.Semibold)))).
 						Children(func() {
 							ui.Show(on, func() { ui.Icon(iconCheck).Style(s.Width(14), s.Height(14)) })
 							ui.Text(func() string {
@@ -648,7 +648,7 @@ func bulkState(m *Model) {
 							if m.hasInput {
 								m.inputEl.Focus()
 							}
-						}).Style(smallPill).Label(i18n.T(l, "bulk.fix") + " " + i18n.F(l, "bulk.line", p.No))
+						}).Style(smallPill).Label(i18n.F(l, "bulk.fix.of", p.No))
 						button("ghost", nil, i18n.T(l, "bulk.ignore"), func() {
 							ignored.Update(func(mp map[int]bool) map[int]bool {
 								out := map[int]bool{p.No: true}
@@ -657,7 +657,7 @@ func bulkState(m *Model) {
 								}
 								return out
 							})
-						}).Style(smallPill).Label(i18n.T(l, "bulk.ignore") + " " + i18n.F(l, "bulk.line", p.No))
+						}).Style(smallPill).Label(i18n.F(l, "bulk.ignore.of", p.No))
 					})
 				}
 			})

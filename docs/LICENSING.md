@@ -13,6 +13,7 @@ rights to third-party media through a link or screenshot.
 | --- | --- |
 | Go runtime and linked libraries | [Third-party notices](../THIRD_PARTY_NOTICES.md) list versions, uses and license texts. The modules retain their own terms under either choice for Keepin. |
 | Figtree fonts | [SIL OFL 1.1](../internal/ui/fonts/OFL.txt). Keep the notice with the embedded fonts. |
+| Nunito, Lora, Atkinson Hyperlegible Next, JetBrains Mono and Comic Neue | SIL OFL 1.1, the `OFL.txt` beside each in [internal/ui/fonts](../internal/ui/fonts). The files are as `google/fonts` publishes them. Lora has a Reserved Font Name: do not subset or change it. |
 | Keepin mark, icons and README images | The mark uses the geometry in [icons.go](../internal/ui/icons.go). The [offscreen tests](../internal/ui/updates_test.go) render sample screens with placeholder artwork. |
 | Historical test reports | Public media titles and pixelated previews identify test inputs. Third-party rights remain with their respective holders. |
 | MP4 and M4A fixtures | [Synthetic test patterns and tone](../internal/media/mp4mux/testdata/README.md). |

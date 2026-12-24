@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"keepin.my.id/desktop/cmd/keepin-mobile/phone"
 	"keepin.my.id/desktop/internal/apperr"
 	"keepin.my.id/desktop/internal/diag"
@@ -20,6 +21,7 @@ import (
 	"keepin.my.id/desktop/internal/jobs"
 	"keepin.my.id/desktop/internal/planner"
 	"keepin.my.id/desktop/internal/settings"
+	kui "keepin.my.id/desktop/internal/ui"
 )
 
 // row is a finished download as the lists show it. The history and the
@@ -61,7 +63,7 @@ func (a *app) loadSettings() {
 		}
 	}
 	a.prefs.Set(a.settings.Current())
-	english.Store(a.prefs.Peek().Language == "en")
+	setLang(a.prefs.Peek().Language)
 }
 
 // set changes the settings, saves them and applies them at once.
@@ -74,17 +76,37 @@ func (a *app) set(edit func(*settings.Settings)) {
 	}
 	a.queue.SetMaxActive(now.MaxActive)
 	if now.Language != was.Language {
-		english.Store(now.Language == "en")
+		setLang(now.Language)
 		a.say("")
 	}
 	a.prefs.Set(now)
-	if now.Language != was.Language || now.Theme != was.Theme {
+	if now.Language != was.Language || now.Theme != was.Theme || now.Font != was.Font { // the view follows the colors
 		a.dress()
 	}
 }
 
-// dress gives Android the theme and the words of its own part.
-func (a *app) dress() { a.phone.Dress(a.prefs.Peek().Theme, phoneTexts()) }
+// tint is the tint that shows: the chosen one, or with the setting on that of
+// the picture of the video found or downloading.
+func (a *app) tint() string {
+	p, found := a.prefs.Get(), ""
+	if !p.FollowPicture {
+		return p.Tint
+	}
+	if a.lookup.Get() != nil {
+		found = a.thumbTint.Get()
+	}
+	return a.pictures.tints.Tint(p.Tint, found, a.jobs.Get())
+}
+
+// dress gives Android the theme, and the colors, font and words of its own
+// part.
+func (a *app) dress() {
+	p, t, tint := a.prefs.Peek(), phoneTexts(), ui.Untrack(a.tint)
+	t.Light.Text, t.Light.Hint, t.Light.Fill = kui.FieldColors(tint, false)
+	t.Dark.Text, t.Dark.Hint, t.Dark.Fill = kui.FieldColors(tint, true)
+	t.Font = a.fontFile()
+	a.phone.Dress(p.Theme, t)
+}
 
 func (a *app) loadHistory() {
 	a.diag = &diag.Log{Dir: filepath.Join(a.root, "logs")}
@@ -357,7 +379,7 @@ func (a *app) toGallery(r row) {
 		case err != nil:
 			return tr("Gagal menyimpan ke galeri. Periksa ruang kosong di HP.", "Could not save to the gallery. Check the phone's free space.")
 		}
-		return tr("Tersimpan di ", "Saved in ") + folder + "."
+		return trf("Tersimpan di %s.", "Saved in %s.", folder)
 	})
 }
 

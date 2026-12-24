@@ -119,7 +119,7 @@ func (a *app) checkUpdate(asked bool) {
 				a.showUpdate()
 			case u.told != found.Version:
 				u.told = found.Version
-				a.toast(tr("Keepin ", "Keepin ")+found.Version+tr(" tersedia.", " is available."), tr("Lihat", "Show"), a.showUpdate)
+				a.toast(trf("Keepin %s tersedia.", "Keepin %s is available.", found.Version), tr("Lihat", "Show"), a.showUpdate)
 			}
 		})
 	}()
@@ -211,9 +211,9 @@ func (a *app) updateText() string {
 	}
 	switch st := u.state.Get(); {
 	case st.Available != nil && st.Ready != "":
-		return tr("Versi ", "Version ") + st.Available.Version + tr(" sudah diunduh. Ketuk untuk memasang.", " is downloaded. Tap to install it.")
+		return trf("Versi %s sudah diunduh. Ketuk untuk memasang.", "Version %s is downloaded. Tap to install it.", st.Available.Version)
 	case st.Available != nil:
-		return tr("Versi ", "Version ") + st.Available.Version + tr(" tersedia · ", " is available · ") + size(st.Available.Size)
+		return trf("Versi %s tersedia · %s", "Version %s is available · %s", st.Available.Version, size(st.Available.Size))
 	case st.Failure == "refused":
 		return tr("Pembaruan terakhir ditolak: tidak lolos verifikasi. Versi ini tetap dipakai.", "The last update was refused: it did not verify. This version stays in use.")
 	case st.Failure == "none":
@@ -223,7 +223,7 @@ func (a *app) updateText() string {
 	case st.CheckedAt.IsZero():
 		return tr("Belum pernah diperiksa. Ketuk untuk memeriksa.", "Not checked yet. Tap to check.")
 	default:
-		return tr("Keepin sudah versi terbaru. Diperiksa ", "Keepin is up to date. Checked ") + st.CheckedAt.Local().Format(day) + "."
+		return trf("Keepin sudah versi terbaru. Diperiksa %s.", "Keepin is up to date. Checked %s.", st.CheckedAt.Local().Format(day))
 	}
 }
 
@@ -250,7 +250,7 @@ func (a *app) updateSettings() {
 		choose(tr("Kanal pembaruan", "Update channel"), fixed(tr("Beta menerima versi lebih awal, yang mungkin masih memiliki masalah.", "Beta gets versions earlier, which may still have problems.")), func() {
 			segments(tr("Kanal pembaruan", "Update channel"), []string{update.ChannelStable, update.ChannelBeta}, func(ch string) string {
 				if ch == update.ChannelBeta {
-					return "Beta"
+					return tr("Beta", "Beta")
 				}
 				return tr("Stabil", "Stable")
 			}, func() string { u.state.Get(); return u.Channel() }, a.followChannel)
@@ -269,8 +269,8 @@ func (a *app) showUpdate() {
 	head := "Keepin " + v.Version
 	a.sheet.show(head, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(4, 4, 0, 4), s.Gap(10)).Children(func() {
-			section(head + tr(" tersedia", " is available"))
-			ui.Text(size(v.Size) + tr(" · Kamu memakai versi ", " · You use version ") + a.appVersion()).Style(mutedText())
+			section(trf("Keepin %s tersedia", "Keepin %s is available", v.Version))
+			ui.Text(size(v.Size) + " · " + trf("Kamu memakai versi %s", "You use version %s", a.appVersion())).Style(mutedText())
 			ui.Text(tr("Keepin memeriksa tanda tangan dan isi berkasnya, lalu Android meminta persetujuanmu untuk memasang. Unduhan, riwayat dan pengaturan tetap ada.",
 				"Keepin checks the file's signature and contents, then Android asks you to confirm. Your downloads, history and settings stay.")).Style(mutedText())
 			ui.Text(tr("Pertama kali, Android meminta izin memasang aplikasi dari Keepin dan mungkin menutup Keepin. Buka lagi, lalu ketuk Pasang.",

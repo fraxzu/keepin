@@ -118,7 +118,7 @@ func toolPanel(m *Model, name components.Name, why func() string, kind panelKind
 			}
 			ui.Text(heading).Style(subText, s.Grow(1)).Role(ui.RoleHeading).Level(level)
 			if kind != panelPlain {
-				badge(kindInfo, i18n.T(m.lang.Get(), "tool.required"))
+				badge(kindInfo, m.t("tool.required"))
 			}
 			ui.Dynamic(func() {
 				phase, kind := toolPhase(m.lang.Get(), get())
@@ -152,7 +152,7 @@ func toolPanel(m *Model, name components.Name, why func() string, kind panelKind
 					}
 					return float64(st.Done) / float64(st.Total)
 				}).Label(func() string { return i18n.F(m.lang.Get(), "tool.progress", tn()) }).
-					Style(s.Grow(1), s.Height(6), s.Radius(3), s.Background(trackColor))
+					Style(s.Grow(1), s.Height(6), s.Radius(3), s.Background(trackColor()))
 				ui.Text(func() string {
 					st := get()
 					if st.Phase != components.Fetching || st.Total <= 0 {
@@ -334,7 +334,7 @@ func componentsGroup(m *Model) {
 				ui.Row().Style(s.Gap(10), s.Align(s.Center), s.Wrap(true)).Children(func() {
 					ui.Text(tn).Style(bodyText, s.FontWeight(s.Semibold))
 					if name == components.YtDlp {
-						badge(kindInfo, i18n.T(m.lang.Get(), "tool.required"))
+						badge(kindInfo, m.t("tool.required"))
 					}
 					ui.Dynamic(func() {
 						phase, kind := toolPhase(m.lang.Get(), get())
@@ -349,7 +349,7 @@ func componentsGroup(m *Model) {
 				ui.Text(func() string {
 					l := m.lang.Get()
 					st := get()
-					out := st.Release.Publisher + " · " + i18n.T(l, "tool.version") + " " + st.Release.Version +
+					out := st.Release.Publisher + " · " + i18n.F(l, "settings.version", st.Release.Version) +
 						" · " + i18n.Size(l, st.Release.Size)
 					if st.Installed != nil {
 						out += " · " + i18n.F(l, "tool.installed.v", st.Installed.Version)
@@ -367,7 +367,7 @@ func componentsGroup(m *Model) {
 						}
 						return float64(st.Done) / float64(st.Total)
 					}).Label(func() string { return i18n.F(m.lang.Get(), "tool.progress", tn()) }).
-						Style(s.Width(s.Fill), s.Height(6), s.Radius(3), s.Background(trackColor))
+						Style(s.Width(s.Fill), s.Height(6), s.Radius(3), s.Background(trackColor()))
 				})
 				// The last install's or removal's failure, with its code; a
 				// newer Keepin's record is explained once above the list.
@@ -382,7 +382,7 @@ func componentsGroup(m *Model) {
 				idle := func() bool { return !busy() && !newer(st()) }
 				ui.Show(busy, func() {
 					button("secondary", nil, m.t("tool.cancel"), func() { m.cancelInstall(name) }).Style(smallPill).
-						Label(func() string { return m.now("tool.cancel") + " " + tn() })
+						Label(func() string { return i18n.F(m.lang.Get(), "tool.cancel.of", tn()) })
 				})
 				ui.Show(func() bool { return idle() && st().Installed == nil && st().Phase != components.Broken }, func() {
 					button("primary", iconDownload, m.t("tool.install.short"), func() { m.install(name) }).Style(smallPill).
@@ -390,11 +390,11 @@ func componentsGroup(m *Model) {
 				})
 				ui.Show(func() bool { return idle() && st().UpdateAvailable() }, func() {
 					button("primary", iconRetry, m.t("tool.update"), func() { m.install(name) }).Style(smallPill).
-						Label(func() string { return m.now("tool.update") + " " + tn() })
+						Label(func() string { return i18n.F(m.lang.Get(), "tool.update.of", tn()) })
 				})
 				ui.Show(func() bool { return idle() && st().Phase == components.Broken }, func() {
 					button("primary", iconRetry, m.t("tool.repair"), func() { m.install(name) }).Style(smallPill).
-						Label(func() string { return m.now("tool.repair") + " " + tn() })
+						Label(func() string { return i18n.F(m.lang.Get(), "tool.repair.of", tn()) })
 				})
 				// Hapus, Hapus setelah selesai, or Coba lagi after a removal
 				// that could not be saved (review P3-03). Removing yt-dlp
@@ -412,7 +412,7 @@ func componentsGroup(m *Model) {
 						}
 						return i18n.T(l, "tool.remove")
 					}, func() { m.remove(name) }).Style(smallPill).
-						Label(func() string { return m.now("tool.remove") + " " + tn() })
+						Label(func() string { return i18n.F(m.lang.Get(), "tool.remove.of", tn()) })
 				})
 			})
 		})
@@ -479,18 +479,7 @@ func onboardingScreen(m *Model) {
 				ui.Text("Keepin").Style(subText, s.Grow(1))
 				// The language, before the one consent is asked (each named
 				// in itself, as in Settings).
-				idx := ui.NewSignal(0)
-				if m.lang.Peek() == i18n.EN {
-					idx.Set(1)
-				}
-				segmented(ui.Segmented(idx, "Indonesia", "English"), 2).Label(m.t("settings.language")).OnChange(func() {
-					if idx.Peek() == 1 {
-						m.lang.Set(i18n.EN)
-					} else {
-						m.lang.Set(i18n.ID)
-					}
-					m.save()
-				})
+				languageSelect(m)
 			})
 			ui.Show(func() bool { return problem() != "" }, func() {
 				ui.Text(problem).Style(s.FontSize(sizeMeta), s.TextColor(errorFg))

@@ -72,7 +72,7 @@ func TestSetUpOnANewProfile(t *testing.T) {
 		h, comps := newOnboardHarness(t, c.lang, nil)
 		h.until("set-up", func() bool { return h.tt.HasText(c.title) })
 		h.hasAll("yt-dlp/yt-dlp", "2026.12.12", c.required)
-		for _, b := range []string{c.later, c.install, "Indonesia", "English"} {
+		for _, b := range []string{c.later, c.install, i18n.T(i18n.Lang(c.lang), "settings.language")} {
 			if _, ok := h.tt.AccessNamed(b); !ok {
 				t.Errorf("%s: no %q", c.lang, b)
 			}
@@ -217,7 +217,7 @@ func TestRemovingYtDlpHoldsSearch(t *testing.T) {
 	h.until("settings", func() bool { _, ok := h.tt.AccessNamed("Hapus yt-dlp"); return ok })
 	h.hasAll("Wajib", i18nT("tool.required.impact"))
 	h.shot("83-pengaturan-ytdlp-wajib-terang")
-	if err := h.tt.Click("Hapus yt-dlp"); err != nil {
+	if err := h.reach("Hapus yt-dlp"); err != nil {
 		t.Fatal(err)
 	}
 	if comps.count(&comps.removes) != 1 {
@@ -271,9 +271,7 @@ func TestBrokenOrCheckingAtStartHoldsSearch(t *testing.T) {
 func TestSetUpLanguage(t *testing.T) {
 	h, _ := newOnboardHarness(t, "id", nil)
 	h.until("set-up", func() bool { return h.tt.HasText("Siapkan Keepin untuk mengunduh") })
-	if err := h.tt.Click("English"); err != nil {
-		t.Fatal(err)
-	}
+	h.pickLanguage("Bahasa", "English")
 	h.until("English", func() bool {
 		return h.tt.HasText("Set up Keepin for downloading") && h.tt.HasText("Install & Continue")
 	})

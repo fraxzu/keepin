@@ -1,5 +1,27 @@
 [
   {
+    "version": "0.5.0",
+    "date": "2026-12-24",
+    "notes": {
+      "en": [
+        "On Windows, the queue and the history show each video's picture, with a large preview and three layouts to choose from.",
+        "Make Keepin yours: five colors in light and dark, colors that follow the video's picture, and a choice of font.",
+        "Keepin now speaks seven languages: Indonesian, English, Spanish, Russian, Hindi, Brazilian Portuguese and Simplified Chinese.",
+        "On Windows, pause or continue all downloads at once, get one notification when the queue ends, and see the progress on the taskbar.",
+        "On Android, the buttons for formats and settings are the same size and in neat rows.",
+        "Wide 4K videos are now named 4K, not a lower quality."
+      ],
+      "id": [
+        "Di Windows, antrean dan riwayat menampilkan gambar tiap video, bisa dilihat besar, dengan tiga tata letak untuk dipilih.",
+        "Atur Keepin sesukamu: lima warna di tema terang dan gelap, warna yang mengikuti gambar video, dan pilihan jenis huruf.",
+        "Keepin kini bisa tujuh bahasa: Indonesia, Inggris, Spanyol, Rusia, Hindi, Portugis (Brasil) dan Tionghoa Sederhana.",
+        "Di Windows, semua unduhan bisa dijeda atau dilanjutkan sekaligus, ada satu pemberitahuan saat antrean selesai, dan progresnya terlihat di taskbar.",
+        "Di Android, tombol pilihan format dan pengaturan sama besar dan berbaris rapi.",
+        "Video 4K yang gambarnya lebar kini disebut 4K, bukan kualitas yang lebih rendah."
+      ]
+    }
+  },
+  {
     "version": "0.5.0-beta.4",
     "date": "2026-12-23",
     "notes": {

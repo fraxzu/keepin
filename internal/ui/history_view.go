@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -12,6 +11,7 @@ import (
 	"keepin.my.id/desktop/internal/history"
 	"keepin.my.id/desktop/internal/i18n"
 	"keepin.my.id/desktop/internal/link"
+	"keepin.my.id/desktop/internal/settings"
 )
 
 // historyScreen lists the finished downloads by day, with a search of the
@@ -68,18 +68,25 @@ func historyScreen(m *Model) {
 		// A virtual list: only the rows in view are made, so 500 entries
 		// cost what a screenful does (PRD 12.1 with a full history). Each
 		// row carries its day's heading when it is the first of that day.
-		ui.List(func() []history.Entry { return shownHistory(m) }, func(e history.Entry) string { return e.Key },
-			func(e history.Entry, r ui.ListRow) { historyItem(m, e.Key) }).
-			Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.PaddingX(contentPad), s.PaddingBottom(contentPad)).
-			Label(m.t("history.list"))
-		ui.AlertDialog(m.askClear, m.t("history.clear.title"),
-			func() string { return i18n.F(m.lang.Get(), "history.clear.body", len(m.hist.Get())) },
-			ui.AlertButton{Label: m.now("history.clear.cancel"), OnClick: func() { m.askClear.Set(false) }},
-			ui.AlertButton{Label: m.now("history.clear.confirm"), Destructive: true, OnClick: func() {
-				m.askClear.Set(false)
-				m.clearHistory()
-			}},
-		)
+		shown, key := func() []history.Entry { return shownHistory(m) }, func(e history.Entry) string { return e.Key }
+		listBox := s.Of(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.PaddingX(contentPad), s.PaddingBottom(contentPad))
+		ui.Show(func() bool { return m.layout.Get() == settings.LayoutGallery }, func() {
+			ui.GridView(shown, key, func(e history.Entry, r ui.ListRow) { historyCard(m, e.Key) }).
+				CellSize(cardWidth, historyCardHeight).Style(listBox, s.Gap(16)).Label(m.t("history.list"))
+		}, func() {
+			ui.List(shown, key, func(e history.Entry, r ui.ListRow) { historyItem(m, e.Key) }).
+				Style(listBox).Label(m.t("history.list"))
+		})
+		m.perLanguage(func() {
+			ui.AlertDialog(m.askClear, m.t("history.clear.title"),
+				func() string { return i18n.F(m.lang.Get(), "history.clear.body", len(m.hist.Get())) },
+				ui.AlertButton{Label: m.now("history.clear.cancel"), OnClick: func() { m.askClear.Set(false) }},
+				ui.AlertButton{Label: m.now("history.clear.confirm"), Destructive: true, OnClick: func() {
+					m.askClear.Set(false)
+					m.clearHistory()
+				}},
+			)
+		})
 	})
 }
 
@@ -98,14 +105,7 @@ func shownHistory(m *Model) []history.Entry {
 // historyItem is one finished download, under its day's heading when it
 // is the first of that day.
 func historyItem(m *Model, key string) {
-	get := func() history.Entry {
-		for _, e := range m.hist.Get() {
-			if e.Key == key {
-				return e
-			}
-		}
-		return history.Entry{}
-	}
+	get := func() history.Entry { return entryOf(m, key) }
 	firstOfDay := func() bool {
 		shown := shownHistory(m)
 		for i, e := range shown {
@@ -121,9 +121,10 @@ func historyItem(m *Model, key string) {
 				Role(ui.RoleHeading).Level(2)
 		})
 		missing := func() bool { return !m.exists(get().Path) }
-		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center), s.PaddingY(12), s.Wrap(true),
+		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center), s.PaddingY(rowPad(m, 12, 5)), s.Wrap(true),
 			s.BorderWidth(s.Pad(0, 0, 1, 0)), s.BorderColor(hairline)).Role(ui.RoleListItem).
 			Label(func() string { return get().Title }).Children(func() {
+			thumb(m, func() string { return key }, func() string { return get().Title }, func() bool { return audioEntry(get()) }, rowThumb(m)...)
 			ui.Column().Style(s.Grow(1), s.Gap(4), s.MinWidth(220), s.Basis(0)).Children(func() {
 				ui.Text(func() string { return get().Title }).Style(s.FontSize(sizeBody), s.FontWeight(s.Medium),
 					s.TextColor(s.Palette.Text), s.MaxLines(1), s.Ellipsis("…")).Tooltip(func() string { return get().Title })
@@ -140,13 +141,66 @@ func historyItem(m *Model, key string) {
 				})
 			})
 			ui.Row().Style(s.Gap(8), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-				ui.Show(func() bool { return !missing() }, func() {
-					button("secondary", iconFolder, m.t("job.open"), func() { m.reveal(get().Path) }).Style(smallPill).
-						Label(m.tf("job.open.of", func() []any { return []any{get().Title} }))
-				})
-				button("ghost", iconClose, m.t("history.forget"), func() { m.forget(key) }).Style(smallPill, s.PaddingX(10)).
-					Label(m.tf("history.forget.of", func() []any { return []any{get().Title} })).Tooltip(m.t("history.forget"))
+				historyOpen(m, get, missing)
+				historyForget(m, key, get)
 			})
+		})
+	})
+}
+
+// entryOf reads an entry from the history shown.
+func entryOf(m *Model, key string) history.Entry {
+	for _, e := range m.hist.Get() {
+		if e.Key == key {
+			return e
+		}
+	}
+	return history.Entry{}
+}
+
+// historyOpen shows an entry's file in its folder, while it is there.
+func historyOpen(m *Model, get func() history.Entry, missing func() bool) {
+	ui.Show(func() bool { return !missing() }, func() {
+		button("secondary", iconFolder, m.t("job.open"), func() { m.reveal(get().Path) }).Style(smallPill).
+			Label(m.tf("job.open.of", func() []any { return []any{get().Title} }))
+	})
+}
+
+// historyForget takes an entry off the list; its file stays.
+func historyForget(m *Model, key string, get func() history.Entry) {
+	removeButton(func() { m.forget(key) }).
+		Label(m.tf("history.forget.of", func() []any { return []any{get().Title} })).Tooltip(m.t("history.forget"))
+}
+
+// historyCardHeight fits a card's picture, two lines of title, its line
+// and its actions: the cells of a virtual grid share one height.
+const historyCardHeight = 284
+
+// historyCard is an entry of the gallery. Its day stands on the card, as
+// the grid has no headings.
+func historyCard(m *Model, key string) {
+	get := func() history.Entry { return entryOf(m, key) }
+	missing := func() bool { return !m.exists(get().Path) }
+	tile().Style(s.Height(s.Fill)).Role(ui.RoleGroup).Label(func() string { return get().Title }).Children(func() {
+		thumb(m, func() string { return key }, func() string { return get().Title }, func() bool { return audioEntry(get()) },
+			s.Width(s.Fill), s.Grow(1), s.Basis(0), s.MinHeight(0), s.Radius(0))
+		ui.Column().Style(s.Width(s.Fill), s.Gap(6), s.Padding(12), s.NoShrink(true)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(4), s.Align(s.Center), s.MinHeight(32)).Children(func() {
+				ui.Text(func() string { return get().Title }).Style(s.FontSize(sizeBody), s.FontWeight(s.Medium), s.Grow(1), s.Basis(0),
+					s.TextColor(s.Palette.Text), s.MaxLines(1), s.Ellipsis("…")).Tooltip(func() string { return get().Title })
+				historyForget(m, key, get)
+			})
+			ui.Text(func() string {
+				e, l := get(), m.lang.Get()
+				return joined([]string{link.Platform(e.Platform).Name(), e.Format, i18n.Size(l, e.Size)})
+			}).Style(numText, s.MaxLines(1), s.Ellipsis("…"))
+			ui.Text(func() string {
+				if missing() {
+					return i18n.T(m.lang.Get(), "history.missing")
+				}
+				return joined([]string{m.dayName(get().At), clockOf(m.lang.Get(), get().At)})
+			}).Style(metaText, s.MaxLines(1), s.Ellipsis("…"))
+			ui.Row().Style(s.Width(s.Fill), s.MinHeight(32)).Children(func() { historyOpen(m, get, missing) })
 		})
 	})
 }
@@ -164,16 +218,7 @@ func (m *Model) dayName(t time.Time) string {
 	case dayOf(now.AddDate(0, 0, -1)):
 		return i18n.T(l, "history.yesterday")
 	}
-	lt := t.Local()
-	return fmt.Sprintf("%d %s %d", lt.Day(), monthName(l, lt.Month()), lt.Year())
-}
-
-func monthName(l i18n.Lang, mo time.Month) string {
-	if l == i18n.EN {
-		return mo.String()
-	}
-	return [...]string{"Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus",
-		"September", "Oktober", "November", "Desember"}[mo-1]
+	return i18n.Day(l, t.Local())
 }
 
 // clockOf is the local time of day, as each language writes it.
@@ -181,8 +226,5 @@ func clockOf(l i18n.Lang, t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}
-	if l == i18n.EN {
-		return t.Local().Format("15:04")
-	}
-	return t.Local().Format("15.04")
+	return i18n.TimeOfDay(l, t.Local())
 }

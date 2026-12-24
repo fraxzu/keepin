@@ -53,6 +53,10 @@ type Jobs interface {
 	Pause(id int)
 	Resume(id int)
 	ResumeAll()
+	// PauseAll, ResumePaused and ClearFinished act on the whole queue.
+	PauseAll()
+	ResumePaused()
+	ClearFinished()
 	StartOver(id int)
 	ChangeDir(id int, dir string)
 	SaveErr() error
@@ -99,6 +103,18 @@ type Deps struct {
 	ChooseFolder func(current string) (string, error)
 	// Reveal selects a file in File Explorer.
 	Reveal func(path string) error
+	// Play opens a saved file in the user's player; nil offers no Putar.
+	Play func(path string) error
+	// Pictures keeps the videos' pictures; nil shows none.
+	Pictures Pictures
+	// Notify shows a notification of the system with the picture of key,
+	// if any; Focused reports whether Keepin's window is the one in use.
+	// Progress shows how much of the running downloads is done on the
+	// taskbar: active while any runs, share -1 while unknown. Each may be
+	// nil.
+	Notify   func(title, body, key string)
+	Focused  func() bool
+	Progress func(active bool, share float64)
 	// Writable checks that a folder takes files.
 	Writable func(dir string) error
 	// Appearance gives the window's own parts, which the view does not
@@ -287,6 +303,33 @@ type Model struct {
 	diagNote   *ui.Signal[string]
 	checks     int // the missing-file checks started, on the window's thread
 
+	// layout is how the queue and the history are laid out, preview the key
+	// of the video shown large ("" for none), playErr whether its file
+	// could not be opened. pics holds the pictures in memory, oldest first
+	// in picOrder, and picKeys what the queue and the history name.
+	layout *ui.Signal[string]
+	tint   *ui.Signal[string] // the colors, one of settings.Tints
+	font   *ui.Signal[string] // the typeface, one of settings.Fonts
+	// follow is whether the colors follow the video's picture instead:
+	// foundTint is what that of the video found asks for, "" for none, and
+	// jobTints those of the running jobs. shownTint is what shows.
+	follow    *ui.Signal[bool]
+	foundTint *ui.Signal[string]
+	jobTints  *PictureTints
+	shownTint *ui.Memo[string]
+	preview   *ui.Signal[string]
+	playErr   *ui.Signal[bool]
+	pics      map[string]*ui.Signal[*ui.Bitmap]
+	picOrder  []string
+	picKeys   map[string]bool
+
+	// notify is whether the end of the queue is told while another window
+	// is in use; ended are the jobs that ended since the last telling, and
+	// taskbar what the taskbar shows.
+	notify  *ui.Signal[bool]
+	ended   []jobs.Job
+	taskbar [2]int
+
 	inputEl  ui.Element
 	hasInput bool
 	gen      int
@@ -362,6 +405,15 @@ func newModel(d Deps) *Model {
 		dirErr:      ui.NewSignal(""),
 		starting:    map[components.Name]bool{},
 		held:        map[components.Name]bool{},
+		layout:      ui.NewSignal(st.Layout),
+		tint:        ui.NewSignal(st.Tint),
+		follow:      ui.NewSignal(st.FollowPicture),
+		foundTint:   ui.NewSignal(""),
+		font:        ui.NewSignal(st.Font),
+		notify:      ui.NewSignal(st.Notifies()),
+		preview:     ui.NewSignal(""),
+		playErr:     ui.NewSignal(false),
+		pics:        map[string]*ui.Signal[*ui.Bitmap]{},
 	}
 	if d.LoadErr != nil {
 		m.loadErr.Set(d.LoadErr.Error())
@@ -377,6 +429,8 @@ func newModel(d Deps) *Model {
 	for _, j := range m.jobs.Peek() {
 		m.known[j.ID] = j.State // put back: not new
 	}
+	m.watchPictures()
+	m.followPictures()
 	c := m.ctx
 	if d.History != nil {
 		// Read again after each change, whoever made it (second review of
@@ -433,6 +487,7 @@ func (m *Model) compChanged(st components.Status) {
 		// waiting, and nothing starts again by itself.
 		delete(m.starting, st.Name)
 		m.held[st.Name] = true
+		m.tellEnded() // the queue rests now
 	}
 	// yt-dlp's stages are announced, not only drawn (PRD 5.6, 5.8): the
 	// transfer starting, the check, ready, and a failure; ready ends the
@@ -574,6 +629,12 @@ func (m *Model) now(key string, args ...any) string {
 	return i18n.F(m.lang.Peek(), key, args...)
 }
 
+// perLanguage makes fn's elements anew as the language changes: for those
+// MyGo gives fixed labels, which fn reads with now.
+func (m *Model) perLanguage(fn func()) {
+	ui.DynamicOn(m.lang.Get, func(i18n.Lang) { fn() })
+}
+
 // dir returns the destination folder in effect.
 func (m *Model) dir() string {
 	if f := m.folder.Get(); f != "" {
@@ -654,6 +715,7 @@ func (m *Model) search() {
 		m.gen++
 		m.result.Set(nil)
 		m.thumb.Set(nil)
+		m.foundTint.Set("")
 		m.pick.Set("")
 		m.asked = text
 		m.needTool(components.YtDlp)
@@ -666,6 +728,7 @@ func (m *Model) search() {
 	m.state.Set(lkLoading)
 	m.result.Set(nil)
 	m.thumb.Set(nil)
+	m.foundTint.Set("")
 	m.thumbErr.Set(false)
 	m.pick.Set("")
 	m.asked = text
@@ -731,6 +794,10 @@ func (m *Model) loadThumb(gen int, media *platform.Media) {
 		if err == nil {
 			bm, err = ui.DecodeBitmapScaled(data, 640)
 		}
+		tint := ""
+		if err == nil {
+			tint = tintOfData(data)
+		}
 		c.Post(func() {
 			if gen != m.gen {
 				return
@@ -740,6 +807,7 @@ func (m *Model) loadThumb(gen int, media *platform.Media) {
 				return
 			}
 			m.thumb.Set(bm)
+			m.foundTint.Set(tint)
 		})
 	}()
 }
@@ -778,6 +846,7 @@ func (m *Model) dropResult() {
 	m.state.Set(lkIdle)
 	m.result.Set(nil)
 	m.thumb.Set(nil)
+	m.foundTint.Set("")
 	m.thumbErr.Set(false)
 	m.pick.Set("")
 	m.lastPick = nil
@@ -920,7 +989,9 @@ func (m *Model) inQueue(opt planner.Option) bool {
 // jobsChanged takes a snapshot of the jobs, and announces each job's
 // arrival at done or failed once, never every byte (PRD 5.8).
 func (m *Model) jobsChanged(js []jobs.Job) {
+	left := len(js) != len(m.jobs.Peek())
 	m.jobs.Set(js)
+	m.jobTints.Keep(js)
 	m.queueErr.Set(queueErrText(cmp.Or(m.d.Jobs.SaveErr(), m.d.QueueErr))) // a load notice stays
 	if !slices.ContainsFunc(js, func(j jobs.Job) bool {
 		return j.Err == apperr.DiskFull && j.State == jobs.NeedsAction || j.Err == apperr.FolderDenied && j.State == jobs.Failed
@@ -930,9 +1001,14 @@ func (m *Model) jobsChanged(js []jobs.Job) {
 	for _, j := range js {
 		if prev, seen := m.known[j.ID]; j.State == jobs.Done && (!seen || prev != jobs.Done) {
 			m.reloadHistory() // a new entry, unless history is off
+			left = false      // tidied with it
 			break
 		}
 	}
+	if left {
+		m.tidyPictures()
+	}
+	m.closePreview()
 	// Jobs that start waiting for a component now are a new need: with
 	// consent given, it installs once for all of them (review P3-02).
 	var need []components.Name
@@ -952,6 +1028,9 @@ func (m *Model) jobsChanged(js []jobs.Job) {
 			continue
 		}
 		m.recordJob(j, prev)
+		if j.State == jobs.Done || j.State.Attention() {
+			m.ended = append(slices.DeleteFunc(m.ended, func(o jobs.Job) bool { return o.ID == j.ID }), j) // told once
+		}
 		switch j.State {
 		case jobs.Done:
 			m.ctx.Announce(m.now("announce.done", j.Title))
@@ -959,6 +1038,8 @@ func (m *Model) jobsChanged(js []jobs.Job) {
 			m.ctx.Announce(m.now("announce.fail", j.Title, i18n.Error(m.lang.Peek(), j.Err)))
 		}
 	}
+	m.tellEnded()
+	m.showProgress()
 }
 
 // counts returns the queue's active, waiting, attention and done jobs.
@@ -989,6 +1070,10 @@ func (m *Model) save() {
 	st, err := m.d.Settings.Update(func(s *settings.Settings) {
 		s.Language = string(m.lang.Peek())
 		s.Theme = m.theme.Peek()
+		s.Tint = m.tint.Peek()
+		s.FollowPicture = m.follow.Peek()
+		s.Font = m.font.Peek()
+		s.Layout = m.layout.Peek()
 		s.Folder = m.folder.Peek()
 		s.Quality = m.quality.Peek()
 		s.MaxActive = m.maxActive.Peek()
@@ -1000,6 +1085,10 @@ func (m *Model) save() {
 		if lerr == nil || errors.Is(lerr, settings.ErrNewer) {
 			m.lang.Set(i18n.Parse(back.Language))
 			m.theme.Set(back.Theme)
+			m.tint.Set(back.Tint)
+			m.follow.Set(back.FollowPicture)
+			m.font.Set(back.Font)
+			m.layout.Set(back.Layout)
 			m.folder.Set(back.Folder)
 			m.quality.Set(back.Quality)
 			m.maxActive.Set(back.MaxActive)
@@ -1056,14 +1145,6 @@ func (m *Model) focusInput() {
 	if m.hasInput {
 		m.inputEl.Focus()
 	}
-}
-
-// displayDir shortens a folder for display: "Downloads › Keepin".
-func displayDir(dir, def string) string {
-	if dir == def {
-		return "Unduhan › Keepin"
-	}
-	return dir
 }
 
 // fmtSize returns an option's size as the format rows show it.
@@ -1213,6 +1294,8 @@ func (m *Model) reloadHistory() {
 	}
 	entries := m.d.History.Entries()
 	m.hist.Set(entries)
+	m.tidyPictures()
+	m.closePreview()
 	if m.d.Exists == nil {
 		return
 	}

@@ -245,7 +245,7 @@ Pertahankan urutan baris saat progres berubah. Setiap baris memuat judul atau na
 | Kelompok | Kontrol | Bawaan yang diusulkan |
 | --- | --- | --- |
 | Unduhan | Folder, kualitas antrean, jumlah pekerjaan aktif | Folder Unduhan Windows dalam subfolder `Keepin`, MP4 hingga 1080p, 2 pekerjaan |
-| Tampilan | Sistem, Terang, Gelap. Bahasa Indonesia dan English | Ikuti tema sistem, Indonesia |
+| Tampilan | Sistem, Terang, Gelap. Daftar bahasa: Indonesia, Inggris, Spanyol, Rusia, Hindi, Portugis (Brasil) dan Tionghoa Sederhana, masing-masing dengan namanya sendiri. Teks yang belum diterjemahkan tampil dalam bahasa Inggris. Nuansa warna: Keepin, Laut, Hutan, Senja, Anggrek. **Ikuti gambar video**. Jenis huruf: Figtree, Nunito, Lora, Atkinson Hyperlegible, JetBrains Mono, Comic Neue atau font perangkat. Di Windows, tata letak Antrean dan Riwayat: Tenang, Ringkas, Galeri | Ikuti tema sistem, Indonesia, nuansa Keepin, ikuti gambar mati, Figtree, Tenang |
 | Komponen | Beri yt-dlp label **Wajib**. Tampilkan ukuran, penerbit, versi terpasang dan tersedia, izin, progres, Pasang, Perbarui, Perbaiki dan Hapus sesuai keadaan. | Profil baru menunggu persetujuan yt-dlp. FFmpeg dan Deno opsional. |
 | Privasi | Simpan riwayat, hapus riwayat, tinjau data sementara | Riwayat lokal aktif, tanpa telemetri |
 | Pembaruan | Periksa sekarang, pembaruan otomatis, catatan rilis, versi aplikasi | Periksa saat dibuka paling sering sekali sehari, pasang saat aman |
@@ -268,11 +268,19 @@ Pertahankan urutan baris saat progres berubah. Setiap baris memuat judul atau na
 └──────────────────────────────────────────────────────────────────┘
 ```
 
-Ukuran dan versi di atas hanya contoh. Ambil angka aktual dari manifes yang disetujui. Tampilkan pilihan bahasa Indonesia dan Inggris serta identitas penerbit. Sesudah persetujuan, tampilkan *Mengunduh 8,2 dari 23,7 MB* → *Memeriksa berkas* → *Siap*, persentase saat total diketahui dan aksi **Batal**. Sampaikan perubahan kepada pembaca layar. Saat gagal, pertahankan pesan dan aksi pemulihan di tempat yang sama.
+Ukuran dan versi di atas hanya contoh. Ambil angka aktual dari manifes yang disetujui. Tampilkan daftar bahasa seperti di Pengaturan serta identitas penerbit. Sesudah persetujuan, tampilkan *Mengunduh 8,2 dari 23,7 MB* → *Memeriksa berkas* → *Siap*, persentase saat total diketahui dan aksi **Batal**. Sampaikan perubahan kepada pembaca layar. Saat gagal, pertahankan pesan dan aksi pemulihan di tempat yang sama.
 
 ### 5.7 Spesifikasi visual
 
-Rujukan identitas adalah `DESIGN.md`, `web/styles.css`, dan `web/index.html` di proyek Keepin Web. Logo berupa panah unduh dalam persegi membulat. Pertahankan gaya monokrom hangat, kontrol membulat, garis tipis, dan warna pastel untuk status. Gunakan font lokal Figtree beserta lisensinya dan cadangan Segoe UI untuk karakter yang belum tercakup.
+Rujukan identitas adalah `DESIGN.md`, `web/styles.css`, dan `web/index.html` di proyek Keepin Web. Logo berupa panah unduh dalam persegi membulat. Tampilan bawaan bergaya monokrom hangat, dengan kontrol membulat, garis tipis, dan warna pastel untuk status. Font bawaannya Figtree lokal beserta lisensinya, dengan cadangan Segoe UI untuk karakter yang belum tercakup.
+
+Pengguna dapat mengganti tampilan bawaan itu, di Windows dan Android:
+
+- **Nuansa** — selain monokrom Keepin ada Laut, Hutan, Senja dan Anggrek, masing-masing terang dan gelap (`internal/ui/theme.go`). Warna status sama di semua nuansa.
+- **Ikuti gambar video** — bawaan mati. Palet mengambil warna utama gambar video yang dibuka, atau yang sedang diunduh (`internal/pictures/hue.go`, `internal/ui/accent.go`). Gambar abu-abu atau tanpa gambar memakai nuansa pilihan. Warna dari gambar tidak disimpan.
+- **Jenis huruf** — Figtree, Nunito, Lora, Atkinson Hyperlegible, JetBrains Mono, Comic Neue atau font perangkat (`internal/ui/fonts.go`), semua font bawaan berlisensi SIL OFL. Di Android, `internal/varfont` mengambil tiap ketebalan dari font variabel.
+
+Di Android, pilihan format berupa ubin berukuran sama dalam baris yang rata. Tabel berikut adalah warna nuansa Keepin.
 
 | Peran | Terang | Gelap |
 | --- | --- | --- |
@@ -352,7 +360,7 @@ Referensi [alur audio MixMusic](https://github.com/fzn0x/mixmusic/blob/main/docs
 | MP3 | Konversi audio lokal menggunakan FFmpeg setelah izin. Tampilkan bahwa konversi memakai CPU dan bisa membutuhkan waktu. |
 | Format lain | Jangan mengganti ekstensi untuk menyamarkan codec. Nyatakan alasan tidak tersedia dan tampilkan pilihan kompatibel. |
 
-- Tentukan kelas kualitas dari sisi pendek. Video `1080 × 1920` dan `1920 × 1080` sama-sama 1080p. Di UI tampilkan dimensi asli, orientasi dan codec bila relevan. Tampilkan 1440p atau 4K hanya jika tersedia dan kompatibel.
+- Tentukan kelas kualitas dari sisi pendek. Video `1080 × 1920` dan `1920 × 1080` sama-sama 1080p. Video yang dipotong lebih lebar dari 16:9 memakai kelas 16:9 dengan panjang yang sama, seperti YouTube: `3840 × 1646` adalah 2160p (4K). Di UI tampilkan dimensi asli, orientasi dan codec bila relevan. Tampilkan 1440p atau 4K hanya jika tersedia dan kompatibel.
 - **Preferensi antrean** — Sebelum ada video dan di Pengaturan, tampilkan **MP4 · Otomatis** (EN **MP4 · Auto**) untuk nilai tersimpan `best`. Jelaskan “Pilih resolusi MP4 terbesar yang tersedia untuk setiap video.” Pertahankan pilihan hingga 1080p, hingga 720p, hingga 480p, M4A, Opus dan MP3 sesuai fase. Bawaan awal tetap hingga 1080p.
 - **Resolusi per video** — Setelah metadata tersedia, ambil kelas dan dimensi dari format yang benar-benar bisa diunduh. Misalnya, untuk video dengan opsi 2160p, 1080p dan 720p, mode otomatis menghasilkan **MP4 · 2160p**, sedangkan batas 1080p menghasilkan **MP4 · 1080p**. Jika video berikutnya hanya mencapai 720p, keduanya menghasilkan **MP4 · 720p**. Terapkan aturan ini secara terpisah pada tiap item antrean. Pertahankan preferensi global saat menampilkan hasil pilihan.
 - **Batas dan ketidaktersediaan** — Pilih resolusi terbesar yang memenuhi batas. Bila semua opsi melebihi batas atau resolusi belum dapat dipastikan, minta pilihan tanpa menebak angka. Jika MP4 tidak tersedia, jangan tawarkan opsi MP4 untuk video tersebut. Untuk format audio yang tidak tersedia, jangan mengubahnya diam-diam.
@@ -393,7 +401,7 @@ Pemeriksaan yt-dlp berlaku di lapisan aplikasi dan penjadwal sebelum pencarian s
 
 | Lapisan | Pilihan | Tanggung jawab |
 | --- | --- | --- |
-| Bahasa dan UI | Go, UI native [MyGo](https://github.com/egoist/mygo), Figtree lokal | Jendela, input, daftar virtual, aksesibilitas dan status. Gambar ulang hanya saat diperlukan. |
+| Bahasa dan UI | Go, UI native [MyGo](https://github.com/egoist/mygo), font lokal (bawaan Figtree) | Jendela, input, daftar virtual, aksesibilitas dan status. Gambar ulang hanya saat diperlukan. |
 | Integrasi Windows | API Windows melalui Go, misalnya `golang.org/x/sys/windows` | Folder sistem, dialog, Explorer, penutupan proses anak, penyimpanan per pengguna. |
 | Platform | Adapter YouTube native dan adapter [yt-dlp](https://github.com/yt-dlp/yt-dlp) | Baca metadata, saring pilihan, nyatakan alasan tidak tersedia dan kebutuhan komponen. |
 | Transfer | `net/http`, `context`, aliran byte Go | Batas waktu, pembatalan, transfer bertahap, jeda dan lanjut bila didukung. |
@@ -506,6 +514,7 @@ Menghapus komponen mencabut izin pemasangan otomatis. Pemasangan ulang dan perub
     settings.json       Preferensi dan izin per komponen
     history.json        Hasil berhasil yang masih disimpan
     queue.json          Pekerjaan belum selesai dan titik pemulihan
+    pictures\           Gambar kecil video di antrean dan riwayat
     components.json     Versi, penerbit, nama aset dan hash terverifikasi
     bin\                Komponen terpasang per versi
     owned.json          Catatan berkas yang dikelola Keepin
@@ -523,9 +532,10 @@ Gunakan lokasi folder Unduhan yang diberikan Windows, termasuk bila pengguna mem
 
 | Berkas | Isi minimum | Masa simpan |
 | --- | --- | --- |
-| `settings.json` | Versi skema, bahasa, tema, folder, preferensi kualitas, batas aktif, riwayat, pembaruan, izin masing-masing alat | Sampai diubah pengguna atau data aplikasi dihapus. |
+| `settings.json` | Versi skema, bahasa, tema, nuansa, ikuti gambar video, jenis huruf, tata letak, folder, preferensi kualitas, batas aktif, riwayat, pembaruan, izin masing-masing alat | Sampai diubah pengguna atau data aplikasi dihapus. |
 | `history.json` | ID pekerjaan, judul, platform, format, ukuran, jalur akhir dan waktu selesai | Usulan 500 hasil terakhir. Bersihkan per entri atau seluruhnya. Mematikan riwayat menghentikan pencatatan baru. |
 | `queue.json` | ID, kelompok tempelan, nomor baris, identitas media, tautan publik minimum untuk pemulihan, opsi, tujuan, percobaan, status dan posisi tiap trek | Sampai pekerjaan selesai atau dibuang. Data pemulihan dijelaskan terpisah dari riwayat. |
+| `pictures\` | Gambar JPEG paling panjang 640 piksel, dinamai menurut ID pekerjaan. Tanpa alamat atau judul. | Dihapus saat pekerjaan atau entri riwayatnya dihapus. Tidak diambil ulang dari jaringan sebelum pengguna melanjutkan pekerjaan. |
 | `components.json` | Nama, versi, penerbit, ukuran, jalur relatif, hash dan status pemasangan | Sampai dihapus atau diganti. Izin tetap dikelola melalui pengaturan. |
 | `owned.json` | Versi skema, jalur relatif dan status penulisan. Untuk berkas selesai, simpan ukuran dan SHA-256. | Perbarui secara atomik. Hapus catatan saat berkas keluar dari pengelolaan Keepin. Saat pengguna memilih hapus data, proses catatan ini terakhir. |
 | `staging\` | Paket komponen, bagian yang dapat dilanjutkan dan catatan pemulihan | Simpan selama diperlukan untuk pemasangan atau pemulihan. Bersihkan hanya bagian yang terbukti milik Keepin. |

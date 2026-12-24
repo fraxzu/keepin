@@ -114,7 +114,7 @@ func TestNoWhatsNewWithoutNotes(t *testing.T) {
 func TestUpdateHistoryScreen(t *testing.T) {
 	at := time.Date(2026, 12, 21, 3, 0, 0, 0, time.UTC)
 	versions := []settings.VersionChange{{To: "0.5.0-beta.1", At: at}, {From: "0.5.0-beta.1", To: "0.5.0-beta.2", At: at.Add(20 * 24 * time.Hour)}}
-	h := updatesHarness(t, 960, 1400, false, &fakeUpdates{}, nil, versions, nil)
+	h := updatesHarness(t, 960, 1800, false, &fakeUpdates{}, nil, versions, nil)
 	h.tt.Key(ui.Cmd, ui.KeyComma)
 	h.until("settings", func() bool { return h.tt.HasText("Versi ini tidak memeriksa pembaruan") })
 	if err := h.tt.Click("Apa yang baru"); err != nil {

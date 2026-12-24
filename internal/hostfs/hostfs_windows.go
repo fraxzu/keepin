@@ -92,17 +92,29 @@ func Reveal(path string) error {
 	return cmd.Start()
 }
 
+// Play opens a finished media file in the user's player for it.
+func Play(path string) error {
+	if err := mediaFile(path); err != nil {
+		return err
+	}
+	return shellOpen(path)
+}
+
 // OpenURL opens an HTTPS address in the user's browser, as release notes
 // are; nothing else is opened.
 func OpenURL(u string) error {
 	if err := webAddress(u); err != nil {
 		return err
 	}
+	return shellOpen(u)
+}
+
+func shellOpen(what string) error {
 	verb, err := windows.UTF16PtrFromString("open")
 	if err != nil {
 		return err
 	}
-	target, err := windows.UTF16PtrFromString(u)
+	target, err := windows.UTF16PtrFromString(what)
 	if err != nil {
 		return err
 	}
