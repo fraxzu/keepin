@@ -517,14 +517,15 @@ func TestReportStepsInEnglish(t *testing.T) {
 	check(gone, seen, youtube.StepYtDlp, gone.Err(), "yt-dlp · cancelled")
 }
 
-// The formats fill every row: none ends in a gap, nor in one tile alone
-// while another arrangement avoids it.
+// The rows of the formats look the same from both ends where they can, and
+// none has one tile alone while another arrangement avoids it.
 func TestRowsOf(t *testing.T) {
 	for _, c := range []struct {
 		n, columns int
 		want       []int
 	}{{0, 3, nil}, {1, 3, []int{1}}, {2, 3, []int{2}}, {3, 3, []int{3}}, {4, 3, []int{2, 2}}, {5, 3, []int{3, 2}}, {6, 3, []int{3, 3}},
-		{7, 3, []int{3, 2, 2}}, {8, 3, []int{3, 3, 2}}, {10, 3, []int{3, 3, 2, 2}}, {4, 2, []int{2, 2}}, {5, 2, []int{2, 2, 1}}} {
+		{7, 3, []int{2, 3, 2}}, {8, 3, []int{3, 2, 3}}, {9, 3, []int{3, 3, 3}},
+		{10, 3, []int{2, 3, 3, 2}}, {11, 3, []int{3, 3, 3, 2}}, {4, 2, []int{2, 2}}, {5, 2, []int{2, 1, 2}}, {7, 2, []int{2, 2, 2, 1}}} {
 		if got := rowsOf(c.n, c.columns); !slices.Equal(got, c.want) {
 			t.Errorf("%d in %d columns: %v, want %v", c.n, c.columns, got, c.want)
 		}

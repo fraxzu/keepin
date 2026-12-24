@@ -40,6 +40,8 @@ keeps every version there listed here.
 
 - On Android, the choices of a setting are as large as one another: *Audio WebM*
   no longer stands alone across a line of its own.
+- On Android, the formats of a video are tiles of one size in even rows: seven
+  are two, three and two.
 - On Windows, notifications and Task Manager call the program Keepin, not
   Keepin.exe.
 - A video cropped to a wide shape has the quality it is known by: 3840 x 1646 is

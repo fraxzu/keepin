@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -395,20 +396,36 @@ func (a *app) formats(r *engine.Lookup) {
 	})
 }
 
-// rowsOf shares n tiles out over rows of at most columns, the fuller rows
-// first, so that no row has a gap: 8 are 3, 3 and 2, and 4 are 2 and 2.
+// rowsOf shares n tiles out over rows of at most columns, none more than one
+// short of the fullest, in an order that looks the same from both ends
+// where one does: 7 are 2, 3 and 2, 8 are 3, 2 and 3, and 4 are 2 and 2.
 func rowsOf(n, columns int) []int {
-	var rows []int
-	for left := (n + columns - 1) / columns; left > 0; left-- {
-		row := (n + left - 1) / left
-		rows = append(rows, row)
-		n -= row
+	if n <= 0 {
+		return nil
+	}
+	count := (n + columns - 1) / columns
+	full := (n + count - 1) / count
+	short := count*full - n // rows with a tile less
+	rows := make([]int, count)
+	for i := range rows {
+		rows[i] = full
+	}
+	if short%2 == 1 {
+		at := count - 1
+		if count%2 == 1 {
+			at = count / 2
+		}
+		rows[at]--
+	}
+	for i, left := 0, short/2; left > 0; i, left = i+1, left-1 {
+		rows[i]--
+		rows[count-1-i]--
 	}
 	return rows
 }
 
-// choices are the formats of one kind, or of any for "", as tiles. The tiles
-// of a row share its whole width.
+// choices are the formats of one kind, or of any for "", as tiles of one
+// size. A row with a tile less stands in the middle of the others.
 func choices(opts []planner.Option, k planner.Kind, on func(i int) bool, pick func(i int)) {
 	columns := 3
 	if textScale > 1.25 {
@@ -420,19 +437,24 @@ func choices(opts []planner.Option, k planner.Kind, on func(i int) bool, pick fu
 			shown = append(shown, i)
 		}
 	}
-	ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Role(ui.RoleRadioGroup).Label(tr("Kualitas", "Quality")).Children(func() {
-		for _, n := range rowsOf(len(shown), columns) {
-			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Stretch)).Children(func() {
-				for _, i := range shown[:n] {
-					choice(opts[i], func() bool { return on(i) }, func() { pick(i) })
-				}
-			})
+	rows := rowsOf(len(shown), columns)
+	if len(rows) == 0 {
+		return
+	}
+	// Two tracks for each tile, so that half a tile can stay free at the ends.
+	full := slices.Max(rows)
+	ui.Box().Style(s.Width(s.Fill), s.Gap(8), s.Columns(s.Repeat(2*full, s.Fr(1)))).Role(ui.RoleRadioGroup).Label(tr("Kualitas", "Quality")).Children(func() {
+		for r, n := range rows {
+			for c, i := range shown[:n] {
+				choice(opts[i], func() bool { return on(i) }, func() { pick(i) }).
+					Style(s.RowStart(r+1), s.ColumnStart(full-n+1+2*c), s.ColumnSpan(2))
+			}
 			shown = shown[n:]
 		}
 	})
 }
 
-func choice(opt planner.Option, chosen func() bool, pick func()) {
+func choice(opt planner.Option, chosen func() bool, pick func()) ui.Element {
 	head, sub := strings.ToUpper(string(opt.Container)), optionSize(opt)
 	if opt.Kind == planner.Video {
 		head = planner.ClassLabel(opt.Class)
@@ -443,7 +465,7 @@ func choice(opt planner.Option, chosen func() bool, pick func()) {
 			sub = strings.TrimSuffix("AV1 · "+sub, " · ")
 		}
 	}
-	ui.ButtonBase().Style(s.Grow(1), s.Shrink(1), s.Basis(0), s.MinWidth(0), s.MinHeight(56), s.Padding(8, 4), s.Radius(14), s.Direction(s.Vertical), s.Align(s.Center), s.Justify(s.Center), s.Gap(2),
+	return ui.ButtonBase().Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(56), s.Padding(8, 4), s.Radius(14), s.Direction(s.Vertical), s.Align(s.Center), s.Justify(s.Center), s.Gap(2),
 		s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Pressed(s.Background(s.Palette.SurfacePressed)),
 		s.When(chosen, s.Of(s.Background(s.Palette.Accent), s.BorderColor(s.Palette.Accent), s.TextColor(s.Palette.AccentText))),
 		ui.Animate(&ui.Transition{Colors: true})).

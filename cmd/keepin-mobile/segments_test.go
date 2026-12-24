@@ -12,6 +12,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"keepin.my.id/desktop/internal/engine"
 	"keepin.my.id/desktop/internal/i18n"
 	"keepin.my.id/desktop/internal/settings"
 )
@@ -44,16 +45,7 @@ func TestSegmentsAreAlike(t *testing.T) {
 				for range 4 {
 					tt.Frame()
 				}
-				if dir := os.Getenv("KEEPIN_SHOTS"); dir != "" {
-					f, err := os.Create(filepath.Join(dir, "segmen-"+name+".png"))
-					if err != nil {
-						t.Fatal(err)
-					}
-					defer f.Close()
-					if err := png.Encode(f, tt.Image()); err != nil {
-						t.Fatal(err)
-					}
-				}
+				shoot1(t, tt, "segmen-"+name)
 				for _, group := range [][]string{
 					{trf("Video %s", "Video %s", "MP4"), trf("Audio %s", "Audio %s", "M4A"), trf("Audio %s", "Audio %s", "MP3"), trf("Audio %s", "Audio %s", "WebM")},
 					{tr("Tertinggi", "Highest"), "1080p", "720p", "480p"},
@@ -85,5 +77,91 @@ func TestSegmentsAreAlike(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestFormatsAreAlike: the formats of a video are tiles of one size, each row
+// as far from the left as from the right, however many there are.
+func TestFormatsAreAlike(t *testing.T) {
+	for _, look := range []struct{ width, scale float32 }{{320, 1}, {407, 1}, {360, 1.5}} {
+		for n := 1; n <= 9; n++ {
+			name := fmt.Sprintf("%.0f-%.1f-%d", look.width, look.scale, n)
+			t.Run(name, func(t *testing.T) {
+				e := &fakeEngine{look: func(context.Context) (*engine.Lookup, error) {
+					r := video()
+					first := r.Options[0]
+					r.Options = nil
+					for i, c := range []int{4320, 2160, 1440, 1080, 720, 480, 360, 240, 144}[9-n:] {
+						o := first
+						o.ID, o.Class, o.Width, o.Height, o.Size = fmt.Sprint(c), c, c*16/9, c, int64(420_000_000>>i)
+						if c > 1080 {
+							o.VideoCodec = "av01.0.12M.08"
+						}
+						r.Options = append(r.Options, o)
+					}
+					return r, nil
+				}}
+				a := newApp(t.TempDir(), e, &fakePhone{})
+				tt := ui.NewTester(a.view, look.width, 1400)
+				tt.SetPreferences(ui.Preferences{TextScale: look.scale})
+				defer func() {
+					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+					defer cancel()
+					a.close(ctx)
+					tt.Close()
+					a.pictures.reads.Wait()
+				}()
+				a.input.Set(watch)
+				a.check()
+				until(t, tt, "formats", func() bool { return a.lookup.Peek() != nil })
+				for range 3 {
+					tt.Frame()
+				}
+				shoot1(t, tt, "format-"+name)
+				lines := map[int][2]float32{} // the free room at both ends
+				var size ui.Rect
+				for i, o := range a.lookup.Peek().Options {
+					info, ok := tt.AccessNamed(optionLabel(o))
+					if !ok {
+						t.Fatalf("no %q", optionLabel(o))
+					}
+					b := info.Bounds
+					if i == 0 {
+						size = b
+					}
+					if math.Abs(float64(b.W-size.W)) > 1 || math.Abs(float64(b.H-size.H)) > 1 {
+						t.Errorf("%s is %.0f x %.0f, the first %.0f x %.0f", o.ID, b.W, b.H, size.W, size.H)
+					}
+					y := int(math.Round(float64(b.Y)))
+					ends, seen := lines[y]
+					if !seen {
+						ends[0] = b.X
+					}
+					ends[1] = look.width - b.X - b.W
+					lines[y] = ends
+				}
+				for _, ends := range lines {
+					if math.Abs(float64(ends[0]-ends[1])) > 1 {
+						t.Errorf("a row is %.0f from the left and %.0f from the right", ends[0], ends[1])
+					}
+				}
+			})
+		}
+	}
+}
+
+// shoot1 draws the window into KEEPIN_SHOTS, when set.
+func shoot1(t *testing.T, tt *ui.Tester, name string) {
+	dir := os.Getenv("KEEPIN_SHOTS")
+	if dir == "" {
+		return
+	}
+	f, err := os.Create(filepath.Join(dir, name+".png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, tt.Image()); err != nil {
+		t.Fatal(err)
 	}
 }
