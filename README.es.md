@@ -31,7 +31,7 @@ Un descargador nativo y ligero para Windows y Android. Pega un enlace de YouTube
 > [!NOTE]
 > Esta es una traducción resumida del [README en inglés](README.md). Si hay diferencias, la versión inglesa es la más reciente.
 
-Keepin está en **beta pública**. Lee los [problemas conocidos](README.md#known-issues) (en inglés) antes de instalarlo.
+Lee los [problemas conocidos](README.md#known-issues) (en inglés) antes de instalarlo.
 
 <a id="features"></a>
 

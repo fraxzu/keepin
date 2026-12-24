@@ -31,7 +31,7 @@ Pengunduh native yang ringan untuk Windows dan Android. Tempel tautan dari YouTu
 > [!NOTE]
 > Ini terjemahan ringkas dari [README berbahasa Inggris](README.md). Jika ada perbedaan, yang terbaru adalah versi bahasa Inggris.
 
-Keepin masih **beta publik**. Baca [masalah yang diketahui](README.md#known-issues) (Inggris) sebelum memasang.
+Baca [masalah yang diketahui](README.md#known-issues) (Inggris) sebelum memasang.
 
 <a id="features"></a>
 

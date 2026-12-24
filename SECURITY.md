@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Keepin is in public beta. Security fixes go into the newest
+Security fixes go into the newest
 release, on both the Stable and the Beta channel. Please update before you
 report a problem.
 

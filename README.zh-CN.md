@@ -31,7 +31,7 @@
 > [!NOTE]
 > 本文是[英文 README](README.md) 的简要翻译。如有出入，以英文版为准。
 
-Keepin 目前处于**公开测试阶段**。安装前请阅读[已知问题](README.md#known-issues)（英文）。
+安装前请阅读[已知问题](README.md#known-issues)（英文）。
 
 <a id="features"></a>
 
