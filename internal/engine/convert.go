@@ -164,8 +164,8 @@ func (p *ffProgress) Write(b []byte) (int, error) {
 
 // expectFromSources takes the result's reference lengths from the
 // downloaded sources' own files, for media whose stated lengths are
-// rounded (read through yt-dlp). A source that cannot be read leaves no
-// reference; mp4check still holds each track to the other's.
+// rounded or do not tell its tracks apart. A source that cannot be read
+// leaves no reference; mp4check still holds each track to the other's.
 func expectFromSources(opt planner.Option, paths []string) mp4check.Expect {
 	want := mp4check.Expect{Video: opt.Kind == planner.Video, Audio: !opt.NoAudio}
 	for _, p := range paths {
