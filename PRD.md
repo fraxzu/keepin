@@ -514,6 +514,7 @@ Menghapus komponen mencabut izin pemasangan otomatis. Pemasangan ulang dan perub
     settings.json       Preferensi dan izin per komponen
     history.json        Hasil berhasil yang masih disimpan
     queue.json          Pekerjaan belum selesai dan titik pemulihan
+    window.json         Ukuran dan letak jendela terakhir
     pictures\           Gambar kecil video di antrean dan riwayat
     components.json     Versi, penerbit, nama aset dan hash terverifikasi
     bin\                Komponen terpasang per versi
@@ -535,6 +536,7 @@ Gunakan lokasi folder Unduhan yang diberikan Windows, termasuk bila pengguna mem
 | `settings.json` | Versi skema, bahasa, tema, nuansa, ikuti gambar video, jenis huruf, tata letak, folder, preferensi kualitas, batas aktif, riwayat, pembaruan, izin masing-masing alat | Sampai diubah pengguna atau data aplikasi dihapus. |
 | `history.json` | ID pekerjaan, judul, platform, format, ukuran, jalur akhir dan waktu selesai | Usulan 500 hasil terakhir. Bersihkan per entri atau seluruhnya. Mematikan riwayat menghentikan pencatatan baru. |
 | `queue.json` | ID, kelompok tempelan, nomor baris, identitas media, tautan publik minimum untuk pemulihan, opsi, tujuan, percobaan, status dan posisi tiap trek | Sampai pekerjaan selesai atau dibuang. Data pemulihan dijelaskan terpisah dari riwayat. |
+| `window.json` | Versi skema, ukuran dan letak normal jendela, dan apakah jendela dimaksimalkan | Ditulis saat jendela ditutup bila berubah. Diabaikan bila rusak atau tidak lagi muat di layar. |
 | `pictures\` | Gambar JPEG paling panjang 640 piksel, dinamai menurut ID pekerjaan. Tanpa alamat atau judul. | Dihapus saat pekerjaan atau entri riwayatnya dihapus. Tidak diambil ulang dari jaringan sebelum pengguna melanjutkan pekerjaan. Di Windows, video di riwayat yang belum punya gambar mendapatkannya dari berkas yang tersimpan, tanpa jaringan. |
 | `components.json` | Nama, versi, penerbit, ukuran, jalur relatif, hash dan status pemasangan | Sampai dihapus atau diganti. Izin tetap dikelola melalui pengaturan. |
 | `owned.json` | Versi skema, jalur relatif dan status penulisan. Untuk berkas selesai, simpan ukuran dan SHA-256. | Perbarui secara atomik. Hapus catatan saat berkas keluar dari pengelolaan Keepin. Saat pengguna memilih hapus data, proses catatan ini terakhir. |
