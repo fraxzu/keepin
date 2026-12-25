@@ -1,6 +1,7 @@
 package jobs
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -72,6 +73,48 @@ func TestFinishedFileGivenUpReadsTheLink(t *testing.T) {
 	}
 	c.release <- struct{}{}
 	waitFor(t, m, "done", func(js []Job) bool { return js[0].State == Done })
+}
+
+// The empty name a finished file had claimed goes when the job is given up.
+// A file with content, or in another folder, is the user's.
+func TestGivenUpJobReleasesItsClaimedName(t *testing.T) {
+	giveUp := map[string]func(*Manager){
+		"change folder": func(m *Manager) { m.ChangeDir(1, t.TempDir()) },
+		"remove":        func(m *Manager) { m.Remove(1) },
+		"start over":    func(m *Manager) { m.StartOver(1) },
+	}
+	for name, act := range giveUp {
+		for _, tc := range []struct {
+			content string
+			outside bool
+			stays   bool
+		}{{"", false, false}, {"the user's", false, true}, {"", true, true}} {
+			c := newCP()
+			c.settle = func(string, string, engine.Checkpoint) (*engine.Result, error) {
+				return nil, apperr.New(apperr.FolderDenied, "moving the result into place")
+			}
+			rec := finishedRecord(t.TempDir())
+			final := filepath.Join(rec.Dir, "Judul.mp4")
+			if tc.outside {
+				final = filepath.Join(t.TempDir(), "Judul.mp4")
+			}
+			if err := os.WriteFile(final, []byte(tc.content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			rec.Resume.Final = final
+			m := New(c, 1)
+			m.Restore(Saved{SchemaVersion: QueueSchema, NextID: 1, Jobs: []Record{rec}})
+			act(m)
+			if _, err := os.Stat(final); (err == nil) != tc.stays {
+				t.Errorf("%s, %+v: %v", name, tc, err)
+			}
+			if name != "remove" {
+				c.inRun(t, 1)
+				c.release <- struct{}{}
+				waitFor(t, m, "done", func(js []Job) bool { return js[0].State == Done })
+			}
+		}
+	}
 }
 
 // Cut off while finalizing, and the file held, or its drive away, at the

@@ -320,6 +320,49 @@ func TestADownloadThatNeverFinishesIsLeftToTheDaysCheck(t *testing.T) {
 	}
 }
 
+// The host looks once an hour, and a download begins a moment after it did,
+// once the check has answered: the next look still finds it due, as it does
+// a check that failed.
+func TestAFailureIsTriedAgainAtTheNextHourlyLook(t *testing.T) {
+	h, s := newHost(t), newSigner(t)
+	h.publish(t, s, 7, "0.5.0", bigApp)
+	h.app = []byte("something else")
+	at := now
+	c := inData(h, s, t.TempDir(), now)
+	c.cfg.Now = func() time.Time { return at }
+	var got []int
+	for i := range 4 {
+		at = now.Add(time.Duration(i) * time.Hour)
+		check, download := c.Due(), c.DownloadDue()
+		if check {
+			at = at.Add(40 * time.Second) // a slow answer
+			if _, err := c.Check(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if check || download {
+			at = at.Add(3 * time.Millisecond)
+			_, _ = c.Download(context.Background(), nil)
+			got = append(got, i)
+		}
+	}
+	if want := []int{0, 1, 2}; !slices.Equal(got, want) {
+		t.Errorf("downloaded at the hours %v, want %v", got, want)
+	}
+
+	at = now
+	c = inData(h, s, t.TempDir(), now)
+	c.cfg.Now = func() time.Time { return at }
+	h.srv.Close()
+	at = now.Add(40 * time.Second)
+	if _, err := c.Check(context.Background()); err == nil {
+		t.Fatal("checked without a server")
+	}
+	if at = now.Add(time.Hour); !c.Due() {
+		t.Error("a failed check is not due at the next look")
+	}
+}
+
 // A build that follows another channel than the one kept checks it at once,
 // whatever download the other had going.
 func TestACutDownloadOfAnotherChannelHoldsNothingUp(t *testing.T) {

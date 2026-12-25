@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -135,7 +136,7 @@ func TestStopEndsTheWaitForAHeldResult(t *testing.T) {
 	}
 }
 
-// The finished file must be the one left there, and the folder there at all.
+// The finished file must be the one left there.
 func TestPlaceTakesOnlyTheFinishedFile(t *testing.T) {
 	f := newFake(t)
 	e := newEngine(f)
@@ -159,18 +160,59 @@ func TestPlaceTakesOnlyTheFinishedFile(t *testing.T) {
 			t.Errorf("%+v: err = %v, want %s", tc.cp, err, tc.want)
 		}
 	}
-	job.Resume = &Checkpoint{OptionID: job.Option.ID, Out: "out.mp4", Size: 4}
-	os.Rename(dir, dir+"-away")
-	if _, err := e.Run(context.Background(), job, nil); !apperr.Is(err, apperr.FolderDenied) {
-		t.Errorf("folder away: %v", err)
-	}
-	os.Rename(dir+"-away", dir)
 	if b, _ := os.ReadFile(filepath.Join(dir, "other.mp4")); string(b) != "the user's" {
 		t.Error("another file was touched")
 	}
 	if got := strings.Join(names(t, work), " "); got != "out.mp4" {
 		t.Errorf("job folder = %s", got)
 	}
+}
+
+// The finished file goes with a folder the user deleted: the job can start
+// anew. While its drive is away nothing is known of it.
+func TestDeletedFolderIsNotADriveAway(t *testing.T) {
+	f := newFake(t)
+	e := newEngine(f)
+	top := filepath.Join(t.TempDir(), "Keepin")
+	for _, tc := range []struct {
+		name, dir string
+		want      apperr.Code
+	}{
+		{"folder deleted", top, apperr.RestartNeeded},
+		{"drive away", awayDir(t), apperr.FolderDenied},
+	} {
+		job := lookupJob(t, e, tc.dir, "ad09")
+		cp := Checkpoint{OptionID: job.Option.ID, Out: "out.mp4", Final: filepath.Join(tc.dir, "Klip.mp4"), Size: 4}
+		job.Resume = &cp
+		if _, err := e.Run(context.Background(), job, nil); apperr.CodeOf(err) != tc.want {
+			t.Errorf("%s, run: %v, want %s", tc.name, err, tc.want)
+		}
+		if _, err := e.Settle(tc.dir, "ad09", cp); apperr.CodeOf(err) != tc.want {
+			t.Errorf("%s, settle: %v, want %s", tc.name, err, tc.want)
+		}
+	}
+	if runtime.GOOS == "windows" { // the drive is there, whatever went on it
+		cp := Checkpoint{Out: "out.mp4", Final: filepath.Join(top, "Musik", "Klip.mp4"), Size: 4}
+		if _, err := e.Settle(filepath.Join(top, "Musik"), "ad09", cp); !apperr.Is(err, apperr.RestartNeeded) {
+			t.Errorf("the folder above deleted too: %v", err)
+		}
+	}
+}
+
+// awayDir is a folder on a drive that is not there.
+func awayDir(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		return filepath.Join(t.TempDir(), "card", "Keepin")
+	}
+	for c := 'Z'; c > 'C'; c-- {
+		root := string(c) + `:\`
+		if _, err := os.Stat(root); errors.Is(err, os.ErrNotExist) {
+			return root + "Keepin"
+		}
+	}
+	t.Skip("every drive letter is taken")
+	return ""
 }
 
 // Settling at the start waits a moment too, and releases the name of what
@@ -217,10 +259,6 @@ func TestClaimedNameIsTakenAgainAfterTheDriveCameBack(t *testing.T) {
 		t.Fatalf("err = %v, want folder_denied", err)
 	}
 	cp := sv.get()
-	// Still away at the next start: nothing is known of the file yet.
-	if _, err := e.Settle(dir, "ad07", cp); !apperr.Is(err, apperr.FolderDenied) {
-		t.Fatalf("settled while away: %v, want folder_denied", err)
-	}
 	if err := os.Rename(dir+"-away", dir); err != nil {
 		t.Fatal(err)
 	}

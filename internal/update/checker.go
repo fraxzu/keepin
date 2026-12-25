@@ -27,8 +27,9 @@ const Every = 24 * time.Hour
 // maxManifest bounds a manifest download.
 const maxManifest = 64 << 10
 
-// retryAfter is how soon a failed check or download is tried again.
-const retryAfter = time.Hour
+// retryAfter is how soon a failed check or download is tried again: at the
+// host's next hourly look, though it was tried a moment after the last one.
+const retryAfter = 55 * time.Minute
 
 // maxRetries is how often a release's failed download is tried again by
 // itself; from then on only the day's check tries it. A slow line, or bytes

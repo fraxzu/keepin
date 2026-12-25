@@ -760,9 +760,9 @@ func plainName(s string) bool {
 
 // finished finds the verified result of a job that stopped or failed while
 // finalizing: out is its file in the job folder, "" when it has its name
-// already. A result in neither place fails with restart_needed. While the
-// folder cannot be read nothing is known of it, and that fails with
-// folder_denied.
+// already. A result in neither place, or whose folder was deleted, fails
+// with restart_needed. While the folder cannot be read nothing is known of
+// it, and that fails with folder_denied.
 func finished(dir, key string, cp Checkpoint) (out string, err error) {
 	work := WorkDir(dir, key)
 	if work == "" || !plainName(cp.Out) || cp.Final != "" && filepath.Dir(cp.Final) != filepath.Clean(dir) {
@@ -775,8 +775,9 @@ func finished(dir, key string, cp Checkpoint) (out string, err error) {
 	if cp.Final != "" {
 		fst, ferr = os.Stat(cp.Final)
 	}
-	// Asked last: a file not found is gone only if its folder is there.
-	if _, err := os.Stat(dir); err != nil {
+	// Asked last: a file not found is gone only if its folder is there, or
+	// was deleted as well.
+	if _, err := os.Stat(dir); err != nil && !deleted(dir, err) {
 		return "", apperr.Wrap(apperr.FolderDenied, err, "reading the destination")
 	}
 	switch {
@@ -789,10 +790,32 @@ func finished(dir, key string, cp Checkpoint) (out string, err error) {
 	case oerr != nil && ferr == nil && fst.Mode().IsRegular() && fst.Size() == cp.Size:
 		return "", nil
 	}
-	if emptyFile(cp.Final) {
-		os.Remove(cp.Final) // the empty name it claimed, not a result
-	}
+	Release(dir, cp) // the empty name it claimed, not a result
 	return "", apperr.New(apperr.RestartNeeded, "the finished file is gone")
+}
+
+// deleted reports whether dir, which failed to be read with err, was
+// deleted, rather than on a drive that is away: its volume is there, or
+// elsewhere than on Windows, where a card is a folder, the folder above it.
+func deleted(dir string, err error) bool {
+	if !errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	above := filepath.Dir(dir)
+	if v := filepath.VolumeName(dir); v != "" {
+		above = v + string(filepath.Separator)
+	}
+	_, err = os.Stat(above)
+	return err == nil
+}
+
+// Release removes the name cp's result had claimed in dir, if nothing has
+// moved into it: the file of a move that failed can be left there while
+// another program holds it.
+func Release(dir string, cp Checkpoint) {
+	if filepath.Dir(cp.Final) == filepath.Clean(dir) && emptyFile(cp.Final) {
+		os.Remove(cp.Final)
+	}
 }
 
 // Settle finishes a job whose run stopped while finalizing (cp.Final

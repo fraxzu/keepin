@@ -447,8 +447,12 @@ func (m *Manager) Cancel(id int) {
 	m.schedule()
 }
 
-// discardLocked removes what the job saved to go on with.
+// discardLocked removes what the job saved to go on with, and the empty
+// name its finished file had claimed.
 func (m *Manager) discardLocked(e *entry) {
+	if e.cp != nil {
+		engine.Release(e.job.Dir, *e.cp)
+	}
 	e.cp = nil
 	engine.Discard(e.job.Dir, e.job.Key)
 }
