@@ -91,9 +91,10 @@ func (a *app) fontFile() string {
 	return path
 }
 
-// maxChunk is the most a stopped download can lose: only whole ranges count
-// as saved. Phones lose their network often and may pay for the data, so
-// theirs are smaller than the desktop's 10 MB.
+// maxChunk is the most a download can lose when Android ends the process: a
+// range counts as saved when it ends or is cut off. Phones lose their
+// network often and may pay for the data, so theirs are smaller than the
+// desktop's 10 MB.
 const maxChunk = 2 << 20
 
 func newEngine() nativeEngine { return newEngineFor(nil) }

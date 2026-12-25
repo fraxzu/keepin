@@ -92,7 +92,7 @@ func Read(r io.Reader, size int64) (*Report, error) {
 		if _, err := io.ReadFull(br, hdr[:1]); err == io.EOF {
 			break
 		} else if err != nil {
-			return nil, invalid("read error at %d", pos)
+			return nil, fmt.Errorf("%w: read error at %d: %w", ErrInvalid, pos, err)
 		}
 		if hdr[0] == 'T' && size-pos == 128 { // ID3v1 at the end
 			break

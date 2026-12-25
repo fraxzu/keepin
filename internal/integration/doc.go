@@ -8,4 +8,7 @@
 //
 // Downloaded media go to the test's temporary folder and are deleted
 // after the test; nothing is committed.
+//
+// held_windows_test.go needs none of that: it runs on any Windows, against
+// files another program holds open.
 package integration

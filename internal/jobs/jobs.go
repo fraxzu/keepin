@@ -173,9 +173,12 @@ func (j *Job) describe(m *platform.Media) {
 }
 
 type entry struct {
-	job    Job
-	text   string // the link, for a lookup
-	pref   planner.Preference
+	job  Job
+	text string // the link, for a lookup
+	pref planner.Preference
+	// ask leaves the format to the user whatever pref says: the one chosen
+	// before is no longer offered.
+	ask    bool
 	media  *platform.Media
 	cancel context.CancelCauseFunc
 	// cp is where the job's last run stopped; nil starts anew.
@@ -203,6 +206,12 @@ type entry struct {
 	still *time.Timer
 	// began is when the last run started, by the wall clock.
 	began time.Time
+}
+
+// finished reports a job whose verified file only has to move into place:
+// its run needs nothing read or downloaded.
+func (e *entry) finished() bool {
+	return e.cp != nil && e.cp.Out != "" && e.job.HasOption && e.cp.OptionID == e.job.OptionID
 }
 
 // Manager runs jobs. Its methods are safe for concurrent use.
@@ -729,6 +738,7 @@ func (m *Manager) waitToolLocked(e *entry) {
 	switch {
 	case m.Required != "" && m.Missing(m.Required):
 		need = m.Required
+	case e.finished():
 	case e.media == nil && e.job.Platform != "" && e.job.Platform != string(link.YouTube):
 		need = "yt-dlp"
 	case e.job.HasOption && e.job.Option.Tool != "":
@@ -820,7 +830,7 @@ func (m *Manager) Choose(id int, optionID string) error {
 		m.mu.Unlock()
 		return apperr.New(apperr.NoFormat, "option %q is not offered", optionID)
 	}
-	e.job.Option, e.job.HasOption, e.job.OptionID = opt, true, opt.ID
+	e.job.Option, e.job.HasOption, e.job.OptionID, e.ask = opt, true, opt.ID, false
 	e.job.Options = nil
 	e.job.Err = ""
 	if e.cp != nil && e.cp.OptionID != opt.ID {
@@ -911,7 +921,7 @@ func (m *Manager) schedule() {
 			e.job.State, e.job.Err, e.job.Tool = WaitingTool, apperr.ToolRequired, m.Required
 			continue
 		}
-		if e.media == nil {
+		if e.media == nil && !e.finished() {
 			if lookups < m.maxLookups {
 				lookups++
 				m.startLocked(e, true)
@@ -997,7 +1007,9 @@ func (m *Manager) lookup(ctx context.Context, e *entry, gen int) {
 			m.resumeLocked(e)
 			return
 		}
-		e.job.HasOption = false
+		e.job.HasOption, e.ask = false, true
+	}
+	if e.ask {
 		e.job.State, e.job.Err, e.job.Options = NeedsAction, apperr.NoFormat, lk.Options
 		return
 	}
@@ -1019,6 +1031,9 @@ func (m *Manager) run(ctx context.Context, e *entry, gen int) {
 		AllowNoAudio: e.job.Option.NoAudio && e.quietOK == e.job.OptionID,
 		Saved:        func(cp engine.Checkpoint) { m.checkpoint(e, gen, cp) },
 		Renewed:      func(media *platform.Media) { m.renewed(e, gen, media) }}
+	if job.Media == nil { // finished in an earlier run: only named now
+		job.Media = &platform.Media{Platform: e.job.Platform, ID: e.job.MediaID, Title: e.job.Title, PageURL: e.job.PageURL}
+	}
 	m.mu.Unlock()
 	res, err := m.eng.Run(ctx, job, func(p engine.Progress) { m.progress(e, gen, p) })
 	var finished *Job
@@ -1086,16 +1101,16 @@ func (m *Manager) checkpoint(e *entry, gen int, cp engine.Checkpoint) {
 		m.mu.Unlock()
 		return
 	}
-	finalizing := (cp.Final != "") != (e.cp != nil && e.cp.Final != "")
+	named := cp.Final != "" && (e.cp == nil || e.cp.Final != cp.Final)
 	if stored(&cp) > stored(e.cp) {
 		e.netTries = 0 // bytes moved: the connection is back
 	}
 	e.cp = &cp
 	m.mu.Unlock()
-	if finalizing {
+	if named {
 		// The name claimed for the result is on disk before the result
-		// moves into it, and a failed move's release is saved too: a stop
-		// in between is settled without a second copy (PRD 10.2, U16).
+		// moves into it: a stop in between is settled without a second copy
+		// (PRD 10.2, U16).
 		m.saveNow()
 		return
 	}
@@ -1149,6 +1164,9 @@ func (m *Manager) failLocked(e *entry, err error, ran bool) {
 		// A fresh lookup after a restart can be refused before Run even
 		// sees the saved tracks. Keep the checkpoint for a manual retry.
 		e.job.Refusal = apperr.RefusalOf(err)
+		e.job.Done = stored(e.cp)
+	case apperr.FolderDenied:
+		// The drive or folder may be back when the user tries again.
 		e.job.Done = stored(e.cp)
 	default:
 		if ran {
