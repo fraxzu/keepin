@@ -411,7 +411,9 @@ func TintName(lang i18n.Lang, tint string) string {
 }
 
 // TintDrawing draws a small window in the colors of a tint: its
-// navigation, two lines of text and its main button.
+// navigation, two lines of text and its main button. The navigation rounds its
+// own corners, inside the border: a rounded clip around the drawing would have
+// Android's GPU draw every part of it in a call of its own, on each frame.
 func TintDrawing(tint string, height float32) ui.Element {
 	ctx := ui.Current()
 	of := func(role func(colors) [2]string) func() s.Color {
@@ -427,10 +429,10 @@ func TintDrawing(tint string, height float32) ui.Element {
 	line := func(w float32, role func(colors) [2]string) {
 		ui.Box().Style(s.Width(s.Percent(w)), s.Height(4), s.Radius(2), s.Background(of(role)))
 	}
-	return ui.Row().Style(s.Width(s.Fill), s.Height(height), s.Radius(10), s.Overflow(s.Clip), s.BorderWidth(1),
+	return ui.Row().Style(s.Width(s.Fill), s.Height(height), s.Radius(10), s.BorderWidth(1),
 		s.BorderColor(of(func(c colors) [2]string { return c.hairline })),
 		s.Background(of(func(c colors) [2]string { return c.background }))).AccessHidden(true).Children(func() {
-		ui.Column().Style(s.Width(s.Percent(26)), s.Height(s.Fill), s.Background(of(func(c colors) [2]string { return c.nav })))
+		ui.Column().Style(s.Width(s.Percent(26)), s.Height(s.Fill), s.Radius(9, 0, 0, 9), s.Background(of(func(c colors) [2]string { return c.nav })))
 		ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.PaddingX(8), s.Gap(5), s.Justify(s.Center)).Children(func() {
 			line(80, func(c colors) [2]string { return c.muted })
 			line(55, func(c colors) [2]string { return c.track })

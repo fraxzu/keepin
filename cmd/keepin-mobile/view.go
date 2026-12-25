@@ -126,7 +126,9 @@ func (a *app) toasts(barHeight func() float32) {
 }
 
 func (a *app) shell() {
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
+	// No background here: the window fills itself with that color already, and
+	// a phone's GPU would shade every pixel of the screen twice.
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		// Every page stays made, hidden, so that it is found as it was left.
 		for i, page := range []func(){a.downloadPage, a.queuePage, a.historyPage, a.settingsPage} {
 			ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Shrink(1), s.Basis(0), s.MinHeight(0), s.Align(s.Center)).
