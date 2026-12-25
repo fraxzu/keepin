@@ -208,6 +208,12 @@ type entry struct {
 	began time.Time
 }
 
+// finished reports a job whose verified file only has to move into place:
+// its run needs nothing read or downloaded.
+func (e *entry) finished() bool {
+	return e.cp != nil && e.cp.Out != "" && e.job.HasOption && e.cp.OptionID == e.job.OptionID
+}
+
 // Manager runs jobs. Its methods are safe for concurrent use.
 type Manager struct {
 	eng        Engine
@@ -732,6 +738,7 @@ func (m *Manager) waitToolLocked(e *entry) {
 	switch {
 	case m.Required != "" && m.Missing(m.Required):
 		need = m.Required
+	case e.finished():
 	case e.media == nil && e.job.Platform != "" && e.job.Platform != string(link.YouTube):
 		need = "yt-dlp"
 	case e.job.HasOption && e.job.Option.Tool != "":
@@ -914,7 +921,7 @@ func (m *Manager) schedule() {
 			e.job.State, e.job.Err, e.job.Tool = WaitingTool, apperr.ToolRequired, m.Required
 			continue
 		}
-		if e.media == nil {
+		if e.media == nil && !e.finished() {
 			if lookups < m.maxLookups {
 				lookups++
 				m.startLocked(e, true)
@@ -1024,6 +1031,9 @@ func (m *Manager) run(ctx context.Context, e *entry, gen int) {
 		AllowNoAudio: e.job.Option.NoAudio && e.quietOK == e.job.OptionID,
 		Saved:        func(cp engine.Checkpoint) { m.checkpoint(e, gen, cp) },
 		Renewed:      func(media *platform.Media) { m.renewed(e, gen, media) }}
+	if job.Media == nil { // finished in an earlier run: only named now
+		job.Media = &platform.Media{Platform: e.job.Platform, ID: e.job.MediaID, Title: e.job.Title, PageURL: e.job.PageURL}
+	}
 	m.mu.Unlock()
 	res, err := m.eng.Run(ctx, job, func(p engine.Progress) { m.progress(e, gen, p) })
 	var finished *Job

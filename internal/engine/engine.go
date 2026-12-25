@@ -403,7 +403,9 @@ type Checkpoint struct {
 	OptionID string  `json:"option"`
 	Tracks   []Track `json:"tracks"`
 	// Out is the verified result's file in the job folder, Final the name
-	// claimed for it and Size its size; set once finalizing began.
+	// claimed for it and Size its size; set once finalizing began. Out
+	// without Final is a result whose move into place failed: only that is
+	// left to do.
 	Out   string `json:"out,omitempty"`
 	Final string `json:"final,omitempty"`
 	Size  int64  `json:"size,omitempty"`
@@ -500,6 +502,9 @@ func (e *Engine) Run(ctx context.Context, job Job, progress func(Progress)) (res
 	}
 	if opt.NoAudio && !job.AllowNoAudio {
 		return nil, apperr.New(apperr.NoFormat, "the source has no sound; confirm to save it without audio")
+	}
+	if r := job.Resume; r != nil && r.Out != "" && r.OptionID == opt.ID {
+		return e.place(ctx, job, newReporter(progress, e.ProgressEvery))
 	}
 	// A component the option needs is leased before any media moves, so
 	// nothing is downloaded for a conversion that cannot run.
@@ -614,44 +619,111 @@ func (e *Engine) Run(ctx context.Context, job Job, progress func(Progress)) (res
 		return nil, err
 	}
 
-	// Finalizing is not canceled: the verified file gets its name in one
-	// move, and a claimed name that could not be filled is released. The
-	// claimed name is saved before the move, so that a run cut off here
-	// is settled at the next start without a second copy (PRD 8.2.5,
-	// 10.2).
 	rep.stage(StageFinalizing, 0, 0)
-	ost, err := os.Stat(out)
+	res.Path, res.Size, err = e.name(ctx, job, out, "", cp)
 	if err != nil {
-		return nil, apperr.Wrap(apperr.FolderDenied, err, "reading the result")
+		return nil, err
 	}
-	base := fsutil.SafeName(job.Media.Title, job.Media.Platform+"-"+job.Media.ID)
-	final, err := e.Storage.Claim(job.Dir, base, opt.Container.Ext())
-	if err != nil {
-		return nil, apperr.Wrap(apperr.FolderDenied, err, "naming the result")
-	}
-	rel, _ := filepath.Rel(work, out)
-	cp.finalize(filepath.ToSlash(rel), final, ost.Size())
-	if err := e.Storage.Move(out, final); err != nil {
-		os.Remove(final)
-		cp.finalize("", "", 0)
-		return nil, apperr.Wrap(apperr.FolderDenied, err, "moving the result into place")
-	}
-	st, err := os.Stat(final)
-	if err != nil {
-		return nil, apperr.Wrap(apperr.FolderDenied, err, "reading the result")
-	}
-	res.Path, res.Size = final, st.Size()
 	return res, nil
+}
+
+// name gives the verified file out its name in the destination, in one
+// move, and returns its path and size. Finalizing is not canceled: ctx only
+// ends the wait for a file another program holds. The claimed name is saved
+// before the move, so that a run cut off here is settled at the next start
+// without a second copy (PRD 8.2.5, 10.2). When the move fails, out stays
+// and the resume point tells that only its name is left to give; claimed is
+// the name an earlier try could not release then, "" for none.
+func (e *Engine) name(ctx context.Context, job Job, out, claimed string, cp *checkpoints) (string, int64, error) {
+	st, err := os.Stat(out)
+	if err != nil {
+		return "", 0, apperr.Wrap(apperr.FolderDenied, err, "reading the result")
+	}
+	rel, size, final := filepath.Base(out), st.Size(), claimed
+	if c, err := os.Stat(final); final == "" || err != nil || !c.Mode().IsRegular() || c.Size() != 0 {
+		base := fsutil.SafeName(job.Media.Title, job.Media.Platform+"-"+job.Media.ID)
+		if final, err = e.Storage.Claim(job.Dir, base, job.Option.Container.Ext()); err != nil {
+			cp.finalize(rel, "", size)
+			return "", 0, apperr.Wrap(apperr.FolderDenied, err, "naming the result")
+		}
+	}
+	cp.finalize(rel, final, size)
+	if err := e.move(ctx, out, final); err != nil {
+		if rerr := os.Remove(final); rerr == nil || errors.Is(rerr, fs.ErrNotExist) {
+			final = ""
+		}
+		cp.finalize(rel, final, size)
+		return "", 0, apperr.Wrap(apperr.FolderDenied, err, "moving the result into place")
+	}
+	return final, size, nil
+}
+
+// moveWaits are the pauses before each further try of the final move, five
+// seconds in all: a scanner reads a large file for longer than a small one.
+var moveWaits = []time.Duration{50 * time.Millisecond, 100 * time.Millisecond, 250 * time.Millisecond,
+	600 * time.Millisecond, time.Second, 1500 * time.Millisecond, 1500 * time.Millisecond}
+
+// move puts src in place of dst, trying again for a while when another
+// program (a scanner, an indexer) holds either. src stays until it moved.
+func (e *Engine) move(ctx context.Context, src, dst string) error {
+	for try := 0; ; try++ {
+		err := e.Storage.Move(src, dst)
+		if err == nil || try == len(moveWaits) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(moveWaits[try]):
+		}
+	}
+}
+
+// place ends a job whose verified result an earlier run could not move into
+// place: nothing is downloaded or joined again. A result no longer there as
+// it was fails with restart_needed.
+func (e *Engine) place(ctx context.Context, job Job, rep *reporter) (*Result, error) {
+	work, r := WorkDir(job.Dir, job.Key), job.Resume
+	if work == "" || !plainName(r.Out) {
+		return nil, apperr.New(apperr.RestartNeeded, "no result to move into place")
+	}
+	if _, err := os.Stat(job.Dir); err != nil {
+		return nil, apperr.Wrap(apperr.FolderDenied, err, "reading the destination")
+	}
+	out := filepath.Join(work, r.Out)
+	st, err := os.Stat(out)
+	switch {
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return nil, apperr.Wrap(apperr.FolderDenied, err, "reading the result")
+	case err != nil || !st.Mode().IsRegular() || st.Size() != r.Size:
+		return nil, apperr.New(apperr.RestartNeeded, "the finished file is gone")
+	}
+	rep.stage(StageFinalizing, 0, 0)
+	res := &Result{}
+	for _, t := range r.Tracks {
+		res.Downloaded += max(t.Stored, t.Size) // whole; yt-dlp's tell no Stored
+	}
+	if res.Path, res.Size, err = e.name(ctx, job, out, r.Final, &checkpoints{cp: *r, saved: job.Saved}); err != nil {
+		return nil, err
+	}
+	os.RemoveAll(work)
+	return res, nil
+}
+
+// plainName reports a file name without a folder, as Checkpoint.Out is.
+func plainName(s string) bool {
+	return s != "" && s != "." && s != ".." && !strings.ContainsAny(s, `/\:`)
 }
 
 // Settle finishes a job whose run stopped while finalizing (cp.Final
 // set): the verified result was either moved into its claimed name, or is
 // still in the job folder and moves now. It never makes a second copy.
-// A result that is in neither place fails with restart_needed.
+// A result that is in neither place fails with restart_needed. One that
+// cannot move now fails with folder_denied and stays in the job folder, its
+// name released, for a run to go on with (Checkpoint.Out).
 func (e *Engine) Settle(dir, key string, cp Checkpoint) (*Result, error) {
 	work := WorkDir(dir, key)
-	plain := cp.Out != "" && cp.Out != "." && cp.Out != ".." && !strings.ContainsAny(cp.Out, `/\:`)
-	if work == "" || cp.Final == "" || !plain || filepath.Dir(cp.Final) != filepath.Clean(dir) {
+	if work == "" || cp.Final == "" || !plainName(cp.Out) || filepath.Dir(cp.Final) != filepath.Clean(dir) {
 		return nil, apperr.New(apperr.RestartNeeded, "nothing to settle")
 	}
 	out := filepath.Join(work, filepath.FromSlash(cp.Out))
@@ -660,7 +732,8 @@ func (e *Engine) Settle(dir, key string, cp Checkpoint) (*Result, error) {
 	switch {
 	case oerr == nil && ost.Size() == cp.Size && ferr == nil && fst.Size() == 0:
 		// Claimed but not moved yet.
-		if err := e.Storage.Move(out, cp.Final); err != nil {
+		if err := fsutil.Replace(e.Storage.Move, out, cp.Final); err != nil {
+			os.Remove(cp.Final)
 			return nil, apperr.Wrap(apperr.FolderDenied, err, "moving the result into place")
 		}
 	case oerr == nil && ost.Size() == cp.Size && errors.Is(ferr, fs.ErrNotExist):
@@ -670,7 +743,7 @@ func (e *Engine) Settle(dir, key string, cp Checkpoint) (*Result, error) {
 		if err != nil {
 			return nil, apperr.Wrap(apperr.FolderDenied, err, "naming the result")
 		}
-		if err := e.Storage.Move(out, final); err != nil {
+		if err := fsutil.Replace(e.Storage.Move, out, final); err != nil {
 			os.Remove(final)
 			return nil, apperr.Wrap(apperr.FolderDenied, err, "moving the result into place")
 		}

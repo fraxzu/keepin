@@ -179,7 +179,14 @@ func (m *Manager) Restore(q Saved) {
 					done = append(done, e.job)
 					break
 				}
-				e.job.Err = apperr.CodeOf(err)
+				if apperr.Is(err, apperr.FolderDenied) {
+					// Still there, its name released: Retry moves it.
+					cp := *r.Resume
+					cp.Final = ""
+					e.cp = &cp
+					e.job.State, e.job.Err = Failed, apperr.FolderDenied
+					break
+				}
 			}
 			e.cp = nil
 			e.job.State, e.job.Err = NeedsAction, apperr.RestartNeeded
