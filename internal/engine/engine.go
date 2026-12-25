@@ -430,8 +430,8 @@ type Track struct {
 var ErrStopped = errors.New("engine: stopped to continue later")
 
 // keeps reports whether a failed run's saved bytes stay for a later run:
-// stopped to go on later, cut off, out of space, rate limited, refused, a
-// service that does not work, or a
+// stopped to go on later, cut off, out of space, a folder that cannot be
+// written now, rate limited, refused, a service that does not work, or a
 // source that changed, which the user decides on before anything goes
 // (PRD 8.2.4).
 func keeps(ctx context.Context, err error) bool {
@@ -439,7 +439,7 @@ func keeps(ctx context.Context, err error) bool {
 		return true
 	}
 	switch apperr.CodeOf(err) {
-	case apperr.Offline, apperr.DiskFull, apperr.RateLimited, apperr.ServiceDown, apperr.RestartNeeded, apperr.SourceRefused:
+	case apperr.Offline, apperr.DiskFull, apperr.FolderDenied, apperr.RateLimited, apperr.ServiceDown, apperr.RestartNeeded, apperr.SourceRefused:
 		return true
 	}
 	return false
@@ -528,7 +528,11 @@ func (e *Engine) Run(ctx context.Context, job Job, progress func(Progress)) (res
 	}
 	resume := job.Resume
 	if resume != nil {
-		if st, err := os.Stat(work); err != nil || !st.IsDir() {
+		switch st, err := os.Stat(work); {
+		case err != nil && !errors.Is(err, fs.ErrNotExist):
+			// It may still be there: nothing is removed.
+			return nil, apperr.Wrap(apperr.FolderDenied, err, "reading the job folder")
+		case err != nil || !st.IsDir():
 			resume = nil // nothing saved is left: a new start
 		}
 	}

@@ -1155,6 +1155,9 @@ func (m *Manager) failLocked(e *entry, err error, ran bool) {
 		// sees the saved tracks. Keep the checkpoint for a manual retry.
 		e.job.Refusal = apperr.RefusalOf(err)
 		e.job.Done = stored(e.cp)
+	case apperr.FolderDenied:
+		// The drive or folder may be back when the user tries again.
+		e.job.Done = stored(e.cp)
 	default:
 		if ran {
 			e.cp = nil // the run removed its files
