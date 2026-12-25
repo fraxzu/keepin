@@ -616,6 +616,12 @@ func (c *Client) build(ctx context.Context, in info, l link.Link, route, dialNet
 	if len(m.Streams) == 0 && probeStats.failed > 0 && probeStats.refused == probeStats.failed {
 		return nil, apperr.New(apperr.SourceRefused, "%s refused every format", l.Platform)
 	}
+	// Nor is a file that could not be read for a reason that passes.
+	if len(m.Streams) == 0 {
+		if err := probeStats.passing(ctx, l.Platform); err != nil {
+			return nil, err
+		}
+	}
 	// Finalize AudioOriginal strictly across surviving audio-only streams:
 	// when any audio-only stream carries an explicit "original" marker, only
 	// those tracks get AudioOriginal = true. Otherwise promote neutral tracks
@@ -806,6 +812,28 @@ func needsProbe(s platform.Stream) bool {
 
 type probeReport struct {
 	ran, fragmented, failed, retried, refused, skippedKept, skippedDropped int
+	// limited, down and offline count the failures that may pass.
+	limited, down, offline int
+}
+
+// passing is why no file could be read, when trying later may change that;
+// nil when the servers' answers were final. Beside a refusal the refusal is
+// told: "offline" would have the queue ask the source again by itself
+// (PRD 6.1).
+func (r probeReport) passing(ctx context.Context, p link.Platform) error {
+	switch {
+	case errors.Is(ctx.Err(), context.Canceled):
+		return ctx.Err()
+	case r.limited+r.down+r.offline == 0:
+		return nil
+	case r.refused > 0:
+		return apperr.New(apperr.SourceRefused, "%s refused a format, and the others could not be read", p)
+	case r.limited > 0:
+		return apperr.New(apperr.RateLimited, "%s's media server answered 429", p)
+	case r.down > 0:
+		return apperr.New(apperr.ServiceDown, "%s's media server does not work", p)
+	}
+	return apperr.New(apperr.Offline, "%s's media server did not answer", p)
 }
 
 // hasSufficientMeta reports whether yt-dlp already gave enough metadata
@@ -978,11 +1006,18 @@ func (c *Client) probeAll(ctx context.Context, m *platform.Media, idx []int) pro
 			}
 			if err != nil {
 				var se *statusError
-				refused := errors.As(err, &se) && (se.code == http.StatusUnauthorized || se.code == http.StatusForbidden)
+				answered := errors.As(err, &se)
 				mu.Lock()
 				rep.failed++
-				if refused {
+				switch {
+				case answered && (se.code == http.StatusUnauthorized || se.code == http.StatusForbidden):
 					rep.refused++
+				case answered && se.code == http.StatusTooManyRequests:
+					rep.limited++
+				case answered && se.code >= 500:
+					rep.down++
+				case !definite(err):
+					rep.offline++
 				}
 				mu.Unlock()
 				// Kept, marked unverified, only when the failure may pass and
@@ -1053,12 +1088,14 @@ func (c *Client) reader(s *platform.Stream) mp4probe.ReadRange {
 			return b, total, err
 		case http.StatusOK:
 			// The server ignored the range: what comes before it is read
-			// past, not kept.
-			if _, err := io.CopyN(io.Discard, res.Body, off); err != nil {
+			// past, not kept. Only a clean end is the file's end.
+			if _, err := io.CopyN(io.Discard, res.Body, off); err == io.EOF {
 				return nil, res.ContentLength, nil
+			} else if err != nil {
+				return nil, 0, err
 			}
-			b, _ := io.ReadAll(io.LimitReader(res.Body, n))
-			return b, res.ContentLength, nil
+			b, err := io.ReadAll(io.LimitReader(res.Body, n))
+			return b, res.ContentLength, err
 		case http.StatusRequestedRangeNotSatisfiable:
 			return nil, -1, nil
 		}
