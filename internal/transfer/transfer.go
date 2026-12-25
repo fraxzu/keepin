@@ -50,12 +50,15 @@ type Source struct {
 	// every response must carry the same ones; empty, the first response's
 	// are taken (RFC 9110 sections 8.8 and 14).
 	Validators
-	// Saved, when set, is called after each range is written and synced
-	// to disk, with the bytes now stored, the total size (learned from the
-	// first Content-Range when Size was 0) and the validators they were
-	// checked against: a resume point that never runs ahead of the data
-	// (PRD 8.2.1).
+	// Saved, when set, is called after a range, or what came of one cut
+	// off or stopped, is written and synced to disk, with the bytes now
+	// stored, the total size (learned from the first Content-Range when
+	// Size was 0) and the validators they were checked against: a resume
+	// point that never runs ahead of the data (PRD 8.2.1).
 	Saved func(stored, total int64, v Validators)
+	// whole tells that the last answer was the whole file, not a range:
+	// nothing can be added later to what is left of one cut off.
+	whole bool
 }
 
 // Validators identify one representation of a resource, as its server
@@ -231,13 +234,14 @@ func (d *Downloader) Fetch(ctx context.Context, src Source, dst *os.File, start 
 			if n > 0 {
 				first = false
 			}
-			if err == nil {
-				if src.Saved != nil && n > 0 {
-					if serr := dst.Sync(); serr != nil {
-						return off, writeError(serr)
-					}
+			if src.Saved != nil && n > 0 && (err == nil || !src.whole) {
+				if serr := dst.Sync(); serr == nil {
 					src.Saved(off, src.Size, src.Validators)
+				} else if err == nil {
+					return off, writeError(serr)
 				}
+			}
+			if err == nil {
 				break
 			}
 			if ctx.Err() != nil {
@@ -265,7 +269,7 @@ func (d *Downloader) Fetch(ctx context.Context, src Source, dst *os.File, start 
 				}
 				// The renewed URL must serve the same representation. It keeps its
 				// own DialNetwork: it was given to an address of that IP family.
-				next.Chunk, next.Validators, next.Saved = src.Chunk, src.Validators, src.Saved
+				next.Chunk, next.Validators, next.Saved, next.whole = src.Chunk, src.Validators, src.Saved, src.whole
 				src = next
 				attempt = -1
 				continue
@@ -343,6 +347,7 @@ func (d *Downloader) chunk(ctx context.Context, src *Source, dst *os.File, off, 
 	}
 	defer res.Body.Close()
 	trace("range %d-%d of %d (%s): HTTP %d %s", off, end, src.Size, src.Identity, res.StatusCode, res.Proto)
+	src.whole = res.StatusCode == http.StatusOK
 	var want int64
 	switch res.StatusCode {
 	case http.StatusPartialContent:

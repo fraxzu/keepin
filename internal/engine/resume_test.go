@@ -173,6 +173,46 @@ func TestStoppedRunGoesOnToTheSameFile(t *testing.T) {
 	}
 }
 
+// A connection cut within every range: each run goes on from the last, and
+// the file is the one a whole run gives (0.5.2, bug 13).
+func TestCutConnectionsStillReachTheEnd(t *testing.T) {
+	f := newFake(t)
+	e := newEngine(f)
+	e.Downloader.Sleep = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
+	whole, err := e.Run(context.Background(), lookupJob(t, e, t.TempDir(), "aa11"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.cut.Store(1000)
+	var sv saves
+	dir := t.TempDir()
+	job := lookupJob(t, e, dir, "aa12")
+	e.MaxChunk = 1 << 20 // the whole track is one range
+	job.Saved = sv.add
+	last := int64(0)
+	for range 200 {
+		res, err := e.Run(context.Background(), job, nil)
+		if err == nil {
+			if fileHash(t, res.Path) != fileHash(t, whole.Path) {
+				t.Error("the result put together from cut ranges differs")
+			}
+			return
+		}
+		if !apperr.Is(err, apperr.Offline) {
+			t.Fatal(err)
+		}
+		cp, now := sv.get(), int64(0)
+		for _, tr := range cp.Tracks {
+			now += tr.Stored
+		}
+		if now <= last {
+			t.Fatalf("a run moved no further than %d bytes", last)
+		}
+		last, job.Resume = now, &cp
+	}
+	t.Fatal("never finished")
+}
+
 func TestGoingOnNeedsTheSameRepresentation(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

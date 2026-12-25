@@ -452,3 +452,96 @@ func TestRenewedSourceKeepsItsFamily(t *testing.T) {
 		}
 	}
 }
+
+// cutServer sends at most cut bytes of each range answer, then drops the
+// connection.
+func cutServer(t *testing.T, data []byte, cut int64) *httptest.Server {
+	return rangeServer(t, data, func(w http.ResponseWriter, r *http.Request, first, last int64) bool {
+		if last-first+1 <= cut {
+			return false
+		}
+		w.Header().Set("ETag", `"a"`)
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", first, last, len(data)))
+		w.Header().Set("Content-Length", strconv.FormatInt(last-first+1, 10))
+		w.WriteHeader(http.StatusPartialContent)
+		w.Write(data[first : first+cut])
+		return true
+	})
+}
+
+// savedPoint keeps the last resume point, and fails when it claims bytes
+// the file does not hold as the source has them.
+func savedPoint(t *testing.T, f *os.File, data []byte, at *int64, v *Validators) func(int64, int64, Validators) {
+	return func(stored, total int64, got Validators) {
+		if b := readAll(t, f); int64(len(b)) < stored || !bytes.Equal(b[:stored], data[:stored]) || total != int64(len(data)) {
+			t.Errorf("saved %d of %d, the file holds %d bytes", stored, total, len(b))
+		}
+		*at, *v = stored, got
+	}
+}
+
+// A connection cut within every range still moves forward from run to run:
+// what each answer brought before the cut is saved (0.5.2, bug 13).
+func TestCutRangesAreSaved(t *testing.T) {
+	data := testData(10_000)
+	srv := cutServer(t, data, 300)
+	f := tempFile(t)
+	var at int64
+	var v Validators
+	d := newDL(srv)
+	d.Chunk = 5_000
+	_, err := d.Fetch(context.Background(), Source{URL: srv.URL, Size: int64(len(data)), Saved: savedPoint(t, f, data, &at, &v)}, f, 0, nil, nil)
+	if apperr.CodeOf(err) != apperr.Offline {
+		t.Fatalf("err = %v, want offline", err)
+	}
+	if at != 900 || v.ETag != `"a"` {
+		t.Fatalf("saved %d bytes of %+v, want the 900 of three cut answers", at, v)
+	}
+}
+
+// Stopped within a range, the bytes that came are saved, at the latest when
+// Fetch returns.
+func TestStoppedRangeIsSaved(t *testing.T) {
+	data := testData(10_000)
+	srv := rangeServer(t, data, func(w http.ResponseWriter, r *http.Request, first, last int64) bool {
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", first, last, len(data)))
+		w.Header().Set("Content-Length", strconv.FormatInt(last-first+1, 10))
+		w.WriteHeader(http.StatusPartialContent)
+		w.Write(data[first : first+700])
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+		return true
+	})
+	f := tempFile(t)
+	var at, got int64
+	var v Validators
+	d := newDL(srv)
+	d.Chunk = 5_000
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	_, err := d.Fetch(ctx, Source{URL: srv.URL, Size: int64(len(data)), Saved: savedPoint(t, f, data, &at, &v)}, f, 0, func(n int64) {
+		if got += n; got == 700 {
+			cancel()
+		}
+	}, nil)
+	if !errors.Is(err, context.Canceled) || at != 700 {
+		t.Fatalf("err = %v, saved %d of the 700 bytes that came", err, at)
+	}
+}
+
+// What is left of an answer that was the whole file is not saved: its
+// server gives no ranges, so nothing could be added to it later.
+func TestCutWholeAnswerIsNotSaved(t *testing.T) {
+	data := testData(5_000)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+		w.Write(data[:700])
+	}))
+	t.Cleanup(srv.Close)
+	f := tempFile(t)
+	_, err := newDL(srv).Fetch(context.Background(), Source{URL: srv.URL, Size: int64(len(data)),
+		Saved: func(stored, _ int64, _ Validators) { t.Errorf("saved %d bytes nothing can be added to", stored) }}, f, 0, nil, nil)
+	if err == nil {
+		t.Fatal("a cut answer was taken for the file")
+	}
+}

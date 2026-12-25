@@ -52,6 +52,8 @@ type fakeYouTube struct {
 	served    atomic.Int64 // media bytes served
 	ranged    atomic.Int64 // media bytes served in ranges, not one-byte checks
 	players   atomic.Int32
+	// cut, when set, drops the connection after so many bytes of a range.
+	cut atomic.Int64
 	// noFormats answers with streams the native route cannot use.
 	noFormats bool
 	// durations overrides the approxDurationMs of an itag.
@@ -143,6 +145,11 @@ func (f *fakeYouTube) serve(w http.ResponseWriter, r *http.Request) {
 		f.served.Add(last - first + 1)
 		if last > first {
 			f.ranged.Add(last - first + 1)
+		}
+		if n := f.cut.Load(); n > 0 && last-first+1 > n {
+			w.Write(data[first : first+n])
+			w.(http.Flusher).Flush()
+			panic(http.ErrAbortHandler)
 		}
 		w.Write(data[first : last+1])
 	default:
