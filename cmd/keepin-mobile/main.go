@@ -63,6 +63,7 @@ func main() {
 			defer cancel()
 			a.close(ctx)
 		})
+		mygo.Power.OnSuspend(a.left) // out of sight, on a phone
 		mygo.Power.OnResume(a.returned)
 		phone.Listen(a.share, a.pauseAll, a.connectionChanged)
 	})

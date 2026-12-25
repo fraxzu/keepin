@@ -44,8 +44,9 @@ func Show(w Work) error { return call("work", w) }
 // Idle ends what Show began.
 func Idle() error { return call("idle", nil) }
 
-// Finished tells the user of a finished download, when the app is not in
-// front.
+// Finished tells the user of a download that finished, or of what went wrong
+// with one, when the app is not in front. Without the permission nothing
+// shows.
 func Finished(title, text string) error {
 	return call("finished", map[string]string{"title": title, "text": text})
 }

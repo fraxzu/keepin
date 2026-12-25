@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -33,6 +34,8 @@ type fakePhone struct {
 	shows      []phone.Work
 	idles      int
 	finished   []string
+	told       []string // "title|text"
+	copyErr    error
 	gallery    func(name, mime string) (string, error)
 	copies     int
 	opened     []string
@@ -61,7 +64,7 @@ func (p *fakePhone) CopyTo(_ context.Context, folder, _, name, _ string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.copied = append(p.copied, folder+" "+name)
-	return nil
+	return p.copyErr
 }
 
 func (p *fakePhone) Show(w phone.Work) error {
@@ -71,10 +74,10 @@ func (p *fakePhone) Show(w phone.Work) error {
 	return nil
 }
 func (p *fakePhone) Idle() error { p.mu.Lock(); defer p.mu.Unlock(); p.idles++; return nil }
-func (p *fakePhone) Finished(_, text string) error {
+func (p *fakePhone) Finished(title, text string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.finished = append(p.finished, text)
+	p.finished, p.told = append(p.finished, text), append(p.told, title+"|"+text)
 	return nil
 }
 func (p *fakePhone) AskNotifications(context.Context) error   { return nil }
@@ -411,6 +414,140 @@ func TestDownload(t *testing.T) {
 	tt.Advance(time.Second)
 	act(t, tt, "Video uji", "Hapus dari riwayat")
 	until(t, tt, "empty list", func() bool { return tt.HasText("Belum ada unduhan") })
+}
+
+// notices are the notifications asked for so far.
+func (p *fakePhone) notices() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.told)
+}
+
+// Downloads that end without a file while Keepin is out of sight are one
+// notification once the queue rests, and coming back leads to them.
+func TestFailuresInTheBackground(t *testing.T) {
+	gate := make(chan error)
+	e := &fakeEngine{run: func(context.Context, engine.Job, func(engine.Progress)) (*engine.Result, error) { return nil, <-gate }}
+	p := &fakePhone{}
+	a, tt := start(t, t.TempDir(), e, p)
+	n := 0
+	add := func(titles ...string) {
+		t.Helper()
+		for _, title := range titles {
+			m := *video().Media
+			n++
+			m.ID, m.Title = "aaaaaaaaaa"+number(n), title
+			if _, err := a.queue.AddChosen(&m, video().Options[0], a.dir); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	rests := func() bool { return len(a.jobs.Peek()) == n && workOf(a.jobs.Peek()) == nil }
+	bad, full := apperr.New(apperr.NoFormat, "x"), apperr.New(apperr.DiskFull, "x")
+
+	// The user sees it happen.
+	add("Dilihat")
+	gate <- bad
+	until(t, tt, "a failure in front", rests)
+	a.left()
+	a.returned()
+	if tt.Frame(); a.page.Peek() != pageDownload {
+		t.Fatal("moved to another page for what was seen")
+	}
+
+	a.left()
+	add("Satu")
+	gate <- bad
+	until(t, tt, "one notification", func() bool { return len(p.notices()) > 0 })
+	if got := p.notices(); !slices.Equal(got, []string{"Unduhan gagal|Satu"}) {
+		t.Fatalf("one failure: %q", got)
+	}
+	until(t, tt, "the way back", func() bool { return a.back != nil })
+	a.returned()
+	if tt.Frame(); a.page.Peek() != pageQueue {
+		t.Fatal("coming back does not lead to the queue")
+	}
+	a.page.Set(pageSettings)
+	a.left()
+	a.returned()
+	if a.page.Peek() != pageSettings {
+		t.Fatal("led to the queue twice")
+	}
+
+	a.left()
+	add("Dua", "Tiga", "Empat")
+	gate <- bad
+	gate <- full
+	time.Sleep(50 * time.Millisecond)
+	if got := p.notices(); len(got) != 1 {
+		t.Fatalf("told while the queue goes on: %q", got)
+	}
+	gate <- bad
+	until(t, tt, "one notification for three", func() bool { return len(p.notices()) > 1 })
+	time.Sleep(50 * time.Millisecond)
+	if got := p.notices()[1:]; !slices.Equal(got, []string{"Antrean Keepin|2 gagal · 1 perlu tindakan"}) {
+		t.Fatalf("three failures: %q", got)
+	}
+	// A link shared to Keepin brings it back for that link.
+	until(t, tt, "the way back", func() bool { return a.back != nil })
+	a.share("bukan tautan")
+	a.returned()
+	if a.page.Peek() != pageDownload {
+		t.Fatal("the shared link is out of sight")
+	}
+}
+
+// A finished file that could not be copied out of Keepin says so once, and
+// again on the way back: nothing else shows it.
+func TestCopyFailsInTheBackground(t *testing.T) {
+	e := &fakeEngine{run: func(_ context.Context, job engine.Job, _ func(engine.Progress)) (*engine.Result, error) {
+		path := filepath.Join(job.Dir, "Video uji.mp4")
+		_ = os.MkdirAll(job.Dir, 0o700)
+		return &engine.Result{Path: path, Size: 5}, os.WriteFile(path, []byte("video"), 0o600)
+	}}
+	const gallery, folder = "Gagal menyimpan ke galeri. File tetap ada di Keepin.", "Gagal menyalin ke folder pilihan. File tetap ada di Keepin."
+	for name, c := range map[string]struct {
+		gallery, folder error
+		want            string
+	}{
+		"gallery": {errors.New("full"), nil, gallery},
+		"folder":  {nil, errors.New("gone"), folder},
+		"both":    {errors.New("full"), errors.New("gone"), gallery + " " + folder},
+		"old":     {errors.ErrUnsupported, nil, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := &fakePhone{copyErr: c.folder, gallery: func(string, string) (string, error) { return "Movies/Keepin", c.gallery }}
+			a, tt := start(t, t.TempDir(), e, p)
+			a.set(func(s *settings.Settings) { s.Gallery, s.CopyTo = true, "content://folder" })
+			a.left()
+			if _, err := a.queue.AddChosen(video().Media, video().Options[0], a.dir); err != nil {
+				t.Fatal(err)
+			}
+			until(t, tt, "the end of the copies", func() bool { p.mu.Lock(); defer p.mu.Unlock(); return p.idles == 1 })
+			want := []string{"Unduhan selesai|Video uji"}
+			if c.want != "" {
+				want = append(want, "Video uji|"+c.want)
+			}
+			if got := p.notices(); !slices.Equal(got, want) {
+				t.Fatalf("told %q, want %q", got, want)
+			}
+			tt.Advance(time.Minute) // the messages of the background are over
+			if tt.HasText("Gagal") {
+				t.Fatalf("still said: %q", tt.Texts())
+			}
+			a.returned()
+			tt.Frame()
+			if c.want == "" {
+				if a.page.Peek() != pageDownload {
+					t.Fatal("moved to another page for nothing")
+				}
+				return
+			}
+			if a.page.Peek() != pageHistory || !tt.HasText(c.want) {
+				t.Fatalf("on the way back: page %d, %q", a.page.Peek(), tt.Texts())
+			}
+		})
+	}
 }
 
 func TestPauseResumeCancel(t *testing.T) {

@@ -263,22 +263,30 @@ func (a *app) finished(j jobs.Job) {
 	go func() {
 		defer a.service.copying(-1)
 		ctx := context.Background()
+		var failed []string
+		wrong := func(said string) {
+			failed = append(failed, said)
+			a.onUI(func() { a.toast(said, "", nil) })
+		}
 		if prefs.Gallery {
 			// Android 8 and 9 have none, and the settings do not offer it.
 			if _, err := a.phone.Gallery(ctx, j.Path, name, mimeOf(name)); err != nil && !errors.Is(err, errors.ErrUnsupported) {
 				log.Printf("keepin: gallery: %v", err)
-				a.onUI(func() {
-					a.toast(tr("Gagal menyimpan ke galeri. File tetap ada di Keepin.", "Could not save to the gallery. The file is still in Keepin."), "", nil)
-				})
+				wrong(tr("Gagal menyimpan ke galeri. File tetap ada di Keepin.", "Could not save to the gallery. The file is still in Keepin."))
 			}
 		}
 		if prefs.CopyTo != "" {
 			if err := a.phone.CopyTo(ctx, prefs.CopyTo, j.Path, name, mimeOf(name)); err != nil {
 				log.Printf("keepin: copy: %v", err)
-				a.onUI(func() {
-					a.toast(tr("Gagal menyalin ke folder pilihan. File tetap ada di Keepin.", "Could not copy to your folder. The file is still in Keepin."), "", nil)
-				})
+				wrong(tr("Gagal menyalin ke folder pilihan. File tetap ada di Keepin.", "Could not copy to your folder. The file is still in Keepin."))
 			}
+		}
+		if len(failed) > 0 {
+			said := strings.Join(failed, " ")
+			a.notice(j.Title, said, func() {
+				a.page.Set(pageHistory)
+				a.toast(said, "", nil) // no page says it
+			})
 		}
 	}()
 }
