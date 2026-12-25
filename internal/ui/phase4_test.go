@@ -427,9 +427,16 @@ type fakeUpdates struct {
 	downloads int
 	// hold, when set, keeps a download at half until it closes.
 	hold chan struct{}
+	// owed is a download that failed, due again.
+	owed bool
 }
 
 func (f *fakeUpdates) On() bool { return f.on }
+func (f *fakeUpdates) DownloadDue() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.owed
+}
 func (f *fakeUpdates) State() update.State {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -449,6 +456,7 @@ func (f *fakeUpdates) Check(ctx context.Context) (*update.Artifact, error) {
 func (f *fakeUpdates) Download(ctx context.Context, progress func(done, total int64)) (string, error) {
 	f.mu.Lock()
 	f.downloads++
+	f.owed = false
 	hold := f.hold
 	f.mu.Unlock()
 	if hold != nil {
@@ -462,6 +470,12 @@ func (f *fakeUpdates) Download(ctx context.Context, progress func(done, total in
 	}
 	f.st.Ready = "Keepin-x.exe"
 	return `C:\x\Keepin-x.exe`, nil
+}
+
+func (f *fakeUpdates) count() (checks, downloads int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.checks, f.downloads
 }
 
 func newUpdHarness(t *testing.T, up *fakeUpdates) *harness {
@@ -538,6 +552,28 @@ func TestAutoCheck(t *testing.T) {
 	h.tt.Frame()
 	if up.checks != 1 {
 		t.Errorf("checked by itself while turned off: %d checks", up.checks)
+	}
+}
+
+// A download that failed is tried again by itself without another check, once
+// it is due and only while updates are allowed.
+func TestAutoCheckTriesAFailedDownloadAgain(t *testing.T) {
+	offer := &update.Artifact{Version: "0.6.0", Size: 21e6}
+	up := &fakeUpdates{on: true, offer: offer, st: update.State{Available: offer, CheckedAt: p4Now}, owed: true}
+	h := newUpdHarness(t, up)
+	h.app.m.setAutoUpdate(false)
+	h.app.AutoCheck(false)
+	h.tt.Frame()
+	if _, downloads := up.count(); downloads != 0 {
+		t.Fatal("downloaded by itself while turned off")
+	}
+	h.app.m.setAutoUpdate(true)
+	h.app.AutoCheck(false)
+	h.until("ready", func() bool { return h.tt.HasText("Versi 0.6.0 sudah diunduh dan diverifikasi.") })
+	h.app.AutoCheck(false)
+	h.tt.Frame()
+	if checks, downloads := up.count(); checks != 0 || downloads != 1 {
+		t.Errorf("%d checks and %d downloads", checks, downloads)
 	}
 }
 

@@ -31,6 +31,9 @@ type fakeUpdater struct {
 func (f *fakeUpdater) On() bool            { return !f.off }
 func (f *fakeUpdater) State() update.State { f.mu.Lock(); defer f.mu.Unlock(); return f.st }
 func (f *fakeUpdater) Due() bool           { return f.State().CheckedAt.IsZero() }
+func (f *fakeUpdater) Shutdown(context.Context) error {
+	return nil
+}
 func (f *fakeUpdater) count() (int, int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

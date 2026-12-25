@@ -310,6 +310,7 @@ func (a *app) fail(msg string) {
 func (a *app) close(ctx context.Context) {
 	a.stopLookup()
 	_ = a.queue.Shutdown(ctx)
+	_ = a.updates.Shutdown(ctx)
 	a.service.close()
 }
 
