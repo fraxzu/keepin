@@ -53,7 +53,9 @@ constraints (`_windows.go`, `//go:build !windows`). Today that is
 `internal/hostfs`: the Downloads folder (`SHGetKnownFolderPath`), free
 space, the hidden job folder and the atomic move into the final name
 (`MoveFileEx`), Keepin's data folder (`%LOCALAPPDATA%\Keepin`), the
-settings file's replace, and showing a file in Explorer. It implements
+settings file's replace, showing a file in Explorer, and the Shell's
+thumbnail of a saved video, from which `pictures.Store.Fill` makes the
+pictures the history lacks. It implements
 `engine.Storage` for desktops. `internal/hostexec` is the desktop's
 `tool.Runner`: it starts a component's verified executable with separate
 arguments, no console and a minimal environment, created suspended and

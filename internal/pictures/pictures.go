@@ -77,14 +77,28 @@ func (s *Store) Get(key string) []byte {
 	return b
 }
 
+// Has reports whether key has a picture.
+func (s *Store) Has(key string) bool {
+	if !validKey.MatchString(key) {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(s.ledger.Dir(), Dir, key+".jpg"))
+	return err == nil
+}
+
 // Put keeps a picture as the platform gave it: made smaller, as JPEG.
 func (s *Store) Put(key string, data []byte) error {
-	if !validKey.MatchString(key) {
-		return errors.New("pictures: not a key")
-	}
 	img, err := Decode(data)
 	if err != nil {
 		return err
+	}
+	return s.PutImage(key, img)
+}
+
+// PutImage is Put for a picture already read.
+func (s *Store) PutImage(key string, img image.Image) error {
+	if !validKey.MatchString(key) {
+		return errors.New("pictures: not a key")
 	}
 	if err := s.ledger.WriteFile(rel(key), Encode(Fit(img, Side)), s.replace); err != nil {
 		return err

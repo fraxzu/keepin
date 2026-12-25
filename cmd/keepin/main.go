@@ -380,6 +380,11 @@ func main() {
 	}
 	appearance(initial.Theme) // the first frame already in it
 
+	// drawing ends when Keepin closes, and drawn once the last picture made
+	// from a saved file is written.
+	drawing, stopDrawing := context.WithCancel(context.Background())
+	var drawn sync.WaitGroup
+
 	mygo.App.WhenReady(func() {
 		win = mygo.NewWindow(mygo.WindowOptions{
 			Title:     "Keepin",
@@ -428,6 +433,17 @@ func main() {
 				}
 			}()
 		}
+		// Videos saved without a picture get one made from the file, on this
+		// computer alone, once the window has settled.
+		if hist != nil && pics != nil {
+			drawn.Go(func() {
+				select {
+				case <-drawing.Done():
+				case <-time.After(3 * time.Second):
+					drawMissing(drawing, pics, hist, store, hostfs.Thumbnail)
+				}
+			})
+		}
 		mygo.App.OnSecondInstance(func(args []string, workingDir string) {
 			win.Update(func() {
 				win.Show()
@@ -438,6 +454,7 @@ func main() {
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}
+	stopDrawing()
 	// The window is gone: the queue is written once more, so its last
 	// change is kept whatever closed the window.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -454,6 +471,7 @@ func main() {
 	}()
 	stopped := mgr.Shutdown(ctx) == nil
 	<-compsDone
+	drawn.Wait() // at most the one picture being written
 	if apply == nil {
 		return
 	}
@@ -479,6 +497,16 @@ func main() {
 	if restart.Load() && !ending.Load() {
 		_ = apply.Restart()
 	}
+}
+
+// drawMissing gives the videos of the history that have no picture one made
+// from the saved file. With the history off nothing is added to what is kept.
+func drawMissing(ctx context.Context, pics *pictures.Store, hist *history.Store, store *settings.Store, draw pictures.Draw) {
+	var files []pictures.Saved
+	for _, e := range hist.Entries() {
+		files = append(files, pictures.Saved{Key: e.Key, Path: e.Path})
+	}
+	pics.Fill(ctx, files, func(key string) bool { return store.Current().KeepHistory() && hist.Has(key) }, draw)
 }
 
 // removeDataArg asks Keepin to remove its managed data and exit.
