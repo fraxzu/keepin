@@ -478,3 +478,20 @@ func Find(opts []Option, id string) (Option, bool) {
 	}
 	return Option{}, false
 }
+
+// FindAgain returns the option that stands for one chosen earlier, from a
+// new reading of the same media: that option, or else the same quality and
+// codec from the source's other kind of stream. YouTube serves one quality
+// as separate files at one moment and as a playlist holding both tracks at
+// the next, which is no other choice to the user.
+func FindAgain(opts []Option, id string) (Option, bool) {
+	if o, ok := Find(opts, id); ok {
+		return o, true
+	}
+	for _, o := range opts {
+		if strings.TrimSuffix(o.ID, "-muxed") == strings.TrimSuffix(id, "-muxed") {
+			return o, true
+		}
+	}
+	return Option{}, false
+}

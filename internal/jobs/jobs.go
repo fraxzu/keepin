@@ -1006,8 +1006,10 @@ func (m *Manager) lookup(ctx context.Context, e *entry, gen int) {
 	m.foundLocked(e, lk.Media)
 	if e.job.HasOption {
 		// Read again to go on: the format chosen before, if still offered.
-		if opt, ok := planner.Find(lk.Options, e.job.OptionID); ok {
-			e.job.Option = opt
+		// Bytes saved from another kind of stream do not carry over; the
+		// engine asks before it lets go of them.
+		if opt, ok := planner.FindAgain(lk.Options, e.job.OptionID); ok {
+			e.job.Option, e.job.OptionID = opt, opt.ID
 			m.resumeLocked(e)
 			return
 		}

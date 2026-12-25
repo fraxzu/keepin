@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1131,8 +1132,8 @@ func resumeTracks(job Job, work string, resume *Checkpoint) ([]Track, error) {
 	for i, s := range streams {
 		tracks[i] = Track{File: fmt.Sprintf("src%d.%s", i, s.Container), Identity: s.Identity, Size: s.Size}
 	}
-	if resume == nil {
-		return tracks, nil
+	if resume == nil || !slices.ContainsFunc(resume.Tracks, func(t Track) bool { return t.Stored > 0 }) {
+		return tracks, nil // nothing saved: nothing to hold the source to
 	}
 	if resume.OptionID != job.Option.ID || len(resume.Tracks) != len(streams) {
 		return nil, apperr.New(apperr.RestartNeeded, "the format to go on with is no longer offered")
