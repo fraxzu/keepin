@@ -7,11 +7,14 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/windows"
+
 	"keepin.my.id/desktop/internal/hostfs"
 	"keepin.my.id/desktop/internal/settings"
 )
 
-// hold opens p as a program that shares it with nobody does.
+// hold opens p as a program that shares it with nobody does. A virus scanner
+// may still have the file open from the moment before: hold waits for it.
 func hold(t *testing.T, p string) (release func()) {
 	t.Helper()
 	name, err := syscall.UTF16PtrFromString(p)
@@ -19,6 +22,10 @@ func hold(t *testing.T, p string) (release func()) {
 		t.Fatal(err)
 	}
 	h, err := syscall.CreateFile(name, syscall.GENERIC_READ, 0, nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL, 0)
+	for end := time.Now().Add(5 * time.Second); err == windows.ERROR_SHARING_VIOLATION && time.Now().Before(end); {
+		time.Sleep(10 * time.Millisecond)
+		h, err = syscall.CreateFile(name, syscall.GENERIC_READ, 0, nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL, 0)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
