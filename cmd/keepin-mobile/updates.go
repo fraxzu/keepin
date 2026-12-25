@@ -23,15 +23,13 @@ var updateURL, updateKeys, updateThreshold string
 // updater is update.Checker; tests replace it.
 type updater interface {
 	On() bool
-	Channel() string
-	SetChannel(ch string) error
 	State() update.State
 	Due() bool
 	Check(ctx context.Context) (*update.Artifact, error)
 	Download(ctx context.Context, progress func(done, total int64)) (string, error)
 }
 
-func newUpdater(root, version, channel string) updater {
+func newUpdater(root, version string) updater {
 	keys, err := update.ParseKeys(updateKeys, updateThreshold)
 	if err != nil && (updateKeys != "" || updateURL != "") {
 		log.Printf("keepin: updates off: %v", err) // a doubtful build checks nothing
@@ -40,7 +38,7 @@ func newUpdater(root, version, channel string) updater {
 	if url == "" {
 		url = update.Official
 	}
-	return update.New(update.Config{URL: url, Keys: keys, Product: update.Android, Channel: channel, Running: version,
+	return update.New(update.Config{URL: url, Keys: keys, Product: update.Android, Running: version,
 		Dir: filepath.Join(root, "updates"), Replace: hostfs.Replace})
 }
 
@@ -130,22 +128,6 @@ func (a *app) recordUpdate(stage string, err error) {
 	_ = a.diag.Record(diag.Event{Kind: "update", Code: string(apperr.Internal), Stage: stage, Version: a.version})
 }
 
-func (a *app) followChannel(ch string) {
-	u := a.updates
-	if ch == u.Channel() || u.doing.Peek() != updIdle {
-		return
-	}
-	a.set(func(p *settings.Settings) { p.UpdateChannel = ch })
-	if a.prefs.Peek().UpdateChannel != ch {
-		return // not saved, and said so
-	}
-	if err := u.SetChannel(ch); err != nil {
-		a.recordUpdate("channel", err)
-	}
-	u.state.Set(u.State())
-	a.checkUpdate(false)
-}
-
 // installUpdate downloads the newer Keepin, unless it is here already, and
 // hands it to Android, which asks the user and checks its signature against
 // the app's.
@@ -217,7 +199,7 @@ func (a *app) updateText() string {
 	case st.Failure == "refused":
 		return tr("Pembaruan terakhir ditolak: tidak lolos verifikasi. Versi ini tetap dipakai.", "The last update was refused: it did not verify. This version stays in use.")
 	case st.Failure == "none":
-		return tr("Belum ada rilis di kanal ini. Versi ini tetap dipakai.", "No release on this channel yet. This version stays in use.")
+		return tr("Belum ada rilis yang diterbitkan. Versi ini tetap dipakai.", "No release is published yet. This version stays in use.")
 	case st.Failure != "":
 		return tr("Pemeriksaan terakhir gagal: server pembaruan tidak terjangkau. Ketuk untuk mencoba lagi.", "The last check failed: the update server could not be reached. Tap to try again.")
 	case st.CheckedAt.IsZero():
@@ -246,15 +228,6 @@ func (a *app) updateSettings() {
 		a.toggle(tr("Periksa pembaruan otomatis", "Check for updates automatically"),
 			fixed(tr("Paling sering sekali sehari selama Keepin terbuka. Hanya rilis bertanda tangan yang diterima.", "At most once a day while Keepin is open. Only signed releases are taken.")),
 			func(p settings.Settings) bool { return p.AutoUpdates() }, func(p *settings.Settings, on bool) { p.AutoUpdate = &on })
-		rule()
-		choose(tr("Kanal pembaruan", "Update channel"), fixed(tr("Beta menerima versi lebih awal, yang mungkin masih memiliki masalah.", "Beta gets versions earlier, which may still have problems.")), func() {
-			segments(tr("Kanal pembaruan", "Update channel"), []string{update.ChannelStable, update.ChannelBeta}, func(ch string) string {
-				if ch == update.ChannelBeta {
-					return tr("Beta", "Beta")
-				}
-				return tr("Stabil", "Stable")
-			}, func() string { u.state.Get(); return u.Channel() }, a.followChannel)
-		})
 	})
 }
 

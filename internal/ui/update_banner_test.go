@@ -94,7 +94,7 @@ func TestUpdateBannerDuringTheAutomaticDownload(t *testing.T) {
 	}
 	h.until("settings", func() bool { return h.app.m.screen.Peek() == scrSettings })
 	h.tt.Frame()
-	if r, ok := h.tt.Find("Kanal pembaruan"); !ok || r.Y < 0 || r.Y > 600 {
+	if r, ok := h.tt.Find("Periksa pembaruan otomatis"); !ok || r.Y < 0 || r.Y > 600 {
 		t.Errorf("Settings does not open at Pembaruan: %+v", r)
 	}
 	h.app.m.goTo(scrDownload)
@@ -303,7 +303,7 @@ func TestUpdateBannerToldOnceAndKeepsTheFocus(t *testing.T) {
 func TestUpdateFoundInSettingsIsToldOnce(t *testing.T) {
 	h := bannerHarness(t, 960, 680, false, &fakeUpdates{on: true, offer: offer060()}, "", nil)
 	h.app.m.goTo(scrSettings)
-	h.until("settings", func() bool { return h.tt.HasText("Kanal pembaruan") })
+	h.until("settings", func() bool { return h.tt.HasText("Periksa pembaruan otomatis") })
 	h.app.m.checkUpdate(false)
 	h.until("found", func() bool { return h.tt.HasText("Versi 0.6.0 tersedia (21,0 MB).") })
 	if got := h.tt.Announcements(); slices.Contains(got, bannerTitle) {

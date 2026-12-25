@@ -251,11 +251,30 @@ func TestNewerFileKeyedInAnotherCaseIsNeverOverwritten(t *testing.T) {
 	}
 }
 
-// The update channel is stable, beta or the running version's own.
-func TestUpdateChannelNormalized(t *testing.T) {
-	for in, want := range map[string]string{"stable": "stable", "beta": "beta", "": "", "nightly": "", "Beta": ""} {
-		if got := (Settings{UpdateChannel: in}).Normalize().UpdateChannel; got != want {
-			t.Errorf("%q: %q, want %q", in, got, want)
+// The update channel, which Keepin could choose up to 0.5.1, is ignored
+// whatever it holds: the rest is read, and the next save leaves it out, which
+// 0.5.1 reads as its version's own.
+func TestOldUpdateChannelIsIgnored(t *testing.T) {
+	for _, old := range []string{`"beta"`, `"stable"`, `"nightly"`, `7`, `null`} {
+		p := filepath.Join(t.TempDir(), "settings.json")
+		body := `{"schemaVersion":1,"language":"en","theme":"dark","quality":"720","maxActive":3,"autoUpdate":false,"updateChannel":` + old + `,"seenVersion":"0.5.1"}`
+		if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		st := &Store{Path: p}
+		s, err := st.Load()
+		if err != nil || s.Language != "en" || s.Theme != ThemeDark || s.MaxActive != 3 || s.AutoUpdates() || s.SeenVersion != "0.5.1" {
+			t.Fatalf("%s: %+v, %v", old, s, err)
+		}
+		if _, _, err := st.NoteVersion("0.5.2", time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if raw, err := os.ReadFile(p); err != nil || strings.Contains(string(raw), "updateChannel") {
+			t.Errorf("%s: saved %s, %v", old, raw, err)
+		}
+		again, err := (&Store{Path: p}).Load()
+		if err != nil || again.Language != "en" || again.MaxActive != 3 || again.AutoUpdates() || again.SeenVersion != "0.5.2" {
+			t.Errorf("%s: read again %+v, %v", old, again, err)
 		}
 	}
 }

@@ -35,7 +35,7 @@ func main() {
 		}
 		a := newApp(root, newEngineFor(realPhone{}), realPhone{})
 		a.version = mygo.App.Version()
-		a.updates = newUpdates(newUpdater(root, a.version, a.prefs.Peek().UpdateChannel))
+		a.updates = newUpdates(newUpdater(root, a.version))
 		closed := make(chan struct{})
 		go a.watchUpdates(closed)
 		_ = a.diag.Record(diag.Event{Kind: "start", Version: a.version})

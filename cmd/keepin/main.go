@@ -47,7 +47,8 @@ var version = "0.5.0-phase5-dev"
 
 // The update channel, set at build time (PRD 9.4, 15): the keys whose
 // public halves verify the signed manifests, and optionally another
-// address for them ({channel} is replaced by stable or beta):
+// address for them ({channel} is replaced by stable, or by beta in a
+// pre-release):
 //
 //	-X main.updateKeys=<base64 Ed25519 public key>[,…]
 //	-X main.updateThreshold=1
@@ -368,7 +369,7 @@ func main() {
 		if manifests == "" {
 			manifests = update.Official
 		}
-		updates = update.New(update.Config{URL: manifests, Keys: keys, Channel: store.Current().UpdateChannel, Running: version,
+		updates = update.New(update.Config{URL: manifests, Keys: keys, Running: version,
 			Dir: updDir, Replace: hostfs.Replace, Skip: func(a update.Artifact) bool { return apply.Refused(a.SHA256) }, Owned: ledger})
 		deps.Updates = updates
 		if updates.On() && apply.Exe() != "" {

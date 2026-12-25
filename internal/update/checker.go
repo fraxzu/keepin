@@ -32,15 +32,12 @@ const retryAfter = time.Hour
 // no keys. Nothing is fetched.
 var ErrOff = errors.New("update: no update channel in this build")
 
-// The release channels. Stable offers releases; Beta offers pre-releases
-// as well, and is where a pre-release build starts.
+// The release channels. Stable offers final versions, and is what a final
+// version follows; Beta offers pre-releases as well, and is what one follows.
 const (
 	ChannelStable = "stable"
 	ChannelBeta   = "beta"
 )
-
-// ErrNoChannel marks a channel this Keepin does not know.
-var ErrNoChannel = errors.New("update: unknown release channel")
 
 // errNoRelease is the answer for a channel nothing was published on.
 var errNoRelease = errors.New("update: no release on this channel")
@@ -64,8 +61,8 @@ func Served(product, ch string) string {
 // channelOf is the channel in a served name.
 func channelOf(served string) string { return strings.TrimPrefix(served, Android+"-") }
 
-// DefaultChannel is the channel a build follows until the user picks one:
-// Beta for a pre-release such as 0.6.0-beta.1, Stable otherwise.
+// DefaultChannel is the channel a version follows: Beta for a pre-release
+// such as 0.6.0-beta.1, Stable otherwise.
 func DefaultChannel(running string) string {
 	if v, err := parseVersion(running); err == nil && len(v.pre) > 0 {
 		return ChannelBeta
@@ -87,8 +84,9 @@ type Config struct {
 	Keys Keys
 	// Product is what the build is: "" for Windows, or Android.
 	Product string
-	// Channel is the channel followed at start; empty or unknown, the
-	// running version's DefaultChannel.
+	// Channel is the channel followed; empty or unknown, the running
+	// version's DefaultChannel. Keepin leaves it empty. Up to 0.5.1 the user
+	// could choose one, which tests of the way from there set here.
 	Channel string
 	Running string
 	// Dir is where the state and downloads are kept (the data folder's
@@ -136,7 +134,7 @@ type Checker struct {
 	file fsutil.StateFile
 	mu   sync.Mutex
 	st   State
-	// channel is the channel followed now.
+	// channel is the channel followed.
 	channel string
 	// busy keeps one check or download at a time.
 	busy sync.Mutex
@@ -172,18 +170,20 @@ func New(cfg Config) *Checker {
 		if c.file.Load(&st) == nil {
 			c.st = st
 		}
-		// What another channel checked, offered or downloaded is not this
-		// one's (its floor stays).
-		switched := stateChannel(c.st) != c.channel
-		if switched {
-			c.st.CheckedAt, c.st.FailedAt, c.st.Failure = time.Time{}, time.Time{}, ""
-			c.st.Available, c.st.Ready = nil, ""
-			c.st.Channel = c.channel
-		}
 		// What was read from disk is checked again: a download offered
 		// must still be well formed.
 		if c.st.Available != nil && c.st.Available.valid() != nil {
 			c.st.Available, c.st.Ready = nil, ""
+		}
+		// What another channel checked, offered or downloaded is not this
+		// one's (its floor stays): the choice of Keepin 0.5.1 and before, or
+		// a final version after a pre-release.
+		switched := stateChannel(c.st) != c.channel
+		if switched {
+			c.adoptReadyLocked(c.st) // so that it goes below
+			c.st.CheckedAt, c.st.FailedAt, c.st.Failure = time.Time{}, time.Time{}, ""
+			c.st.Available, c.st.Ready = nil, ""
+			c.st.Channel = c.channel
 		}
 		// An offer no longer newer (it is the version now running) or
 		// skipped is withdrawn, and its download removed.
@@ -250,37 +250,8 @@ func withFloor(st State, ch string, l Last) State {
 	return st
 }
 
-// Channel is the channel followed now.
-func (c *Checker) Channel() string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.channel
-}
-
-// SetChannel follows ch from now on. What the other channel offered or
-// downloaded is dropped, never applied; ch is checked as never before.
-func (c *Checker) SetChannel(ch string) error {
-	if !ValidChannel(ch) {
-		return fmt.Errorf("%w: %q", ErrNoChannel, ch)
-	}
-	c.busy.Lock() // after a check or download under way
-	defer c.busy.Unlock()
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if ch == c.channel {
-		return nil
-	}
-	c.channel = ch
-	next := c.st
-	next.SchemaVersion = 1
-	next.Channel = ch
-	next.CheckedAt, next.FailedAt, next.Failure = time.Time{}, time.Time{}, ""
-	next.Available, next.Ready = nil, ""
-	err := c.saveLocked(next)
-	c.st = next // followed even if not saved: it is the user's choice
-	c.removeStaleLocked()
-	return err
-}
+// Channel is the channel followed.
+func (c *Checker) Channel() string { return c.channel }
 
 // served is ch's name for this product.
 func (c *Checker) served(ch string) string { return Served(c.cfg.Product, ch) }
@@ -357,7 +328,7 @@ func (c *Checker) ext() string {
 
 func (c *Checker) downloadName(a Artifact) string { return "Keepin-" + a.SHA256[:16] + c.ext() }
 
-// verifyOffer binds cached metadata to the selected channel and its
+// verifyOffer binds cached metadata to the channel followed and its
 // latest accepted serial. Call during construction or while holding busy.
 func (c *Checker) verifyOffer(st State) error {
 	ch := c.channel
@@ -427,8 +398,8 @@ func (c *Checker) Check(ctx context.Context) (*Artifact, error) {
 	}
 	c.busy.Lock()
 	defer c.busy.Unlock()
-	c.mu.Lock()
 	ch := c.channel
+	c.mu.Lock()
 	last := floorOf(c.st, ch)
 	c.mu.Unlock()
 	raw, err := c.fetch(ctx, ch)

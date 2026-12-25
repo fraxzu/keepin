@@ -163,52 +163,19 @@ func TestUpdateHistoryEmptyInEnglish(t *testing.T) {
 	h.hasAll("On this computer", "No version change has been recorded yet.", "Release notes", "First public beta of Keepin Desktop for Windows.")
 }
 
-// Choosing Beta saves it, follows it and checks it at once; a failed save
-// keeps the channel followed.
-func TestChooseUpdateChannel(t *testing.T) {
-	up := &fakeUpdates{on: true}
+// Settings > Pembaruan offers no channel; a check of one without a release
+// says that none is published.
+func TestNoUpdateChannelToChoose(t *testing.T) {
+	up := &fakeUpdates{on: true, st: update.State{FailedAt: p4Now, Failure: "none"}}
 	h := updatesHarness(t, 960, 2400, false, up, nil, nil, nil)
 	h.tt.Key(ui.Cmd, ui.KeyComma)
-	h.until("settings", func() bool { return h.tt.HasText("Kanal pembaruan") })
-	h.hasAll("Stabil", "Beta", "Stabil menerima rilis yang sudah teruji.")
-	if err := h.tt.Click("Beta"); err != nil {
-		t.Fatal(err)
+	h.until("settings", func() bool { return h.tt.HasText("Periksa pembaruan otomatis") })
+	h.hasAll("Belum ada rilis yang diterbitkan")
+	for _, gone := range []string{"Kanal", "kanal", "Stabil", "Beta"} {
+		if h.tt.HasText(gone) {
+			t.Errorf("Settings still says %q", gone)
+		}
 	}
-	h.until("checked", func() bool { up.mu.Lock(); defer up.mu.Unlock(); return up.checks == 1 })
-	if up.Channel() != update.ChannelBeta {
-		t.Errorf("following %q", up.Channel())
-	}
-	st, _ := (&settings.Store{Path: h.app.m.d.Settings.Path}).Load()
-	if st.UpdateChannel != update.ChannelBeta {
-		t.Errorf("saved %q", st.UpdateChannel)
-	}
-	// Choosing the channel followed changes nothing.
-	h.tt.Click("Beta")
-	h.tt.Frame()
-	if up.checks != 1 {
-		t.Errorf("%d checks", up.checks)
-	}
-}
-
-func TestChannelSelectionRestoredWhenBusy(t *testing.T) {
-	up := &fakeUpdates{on: true}
-	h := updatesHarness(t, 960, 2400, false, up, nil, nil, nil)
-	h.tt.Key(ui.Cmd, ui.KeyComma)
-	h.until("settings", func() bool { return h.tt.HasText("Kanal pembaruan") })
-	h.app.m.updBusy.Set("settings.update.checking")
-	if err := h.tt.Click("Beta"); err != nil {
-		t.Fatal(err)
-	}
-	h.tt.Frame()
-	if up.Channel() != update.ChannelStable {
-		t.Fatal("busy checker changed channel")
-	}
-	h.app.m.updBusy.Set("")
-	// A second click must still be a change from Stable.
-	if err := h.tt.Click("Beta"); err != nil {
-		t.Fatal(err)
-	}
-	h.until("beta", func() bool { return up.Channel() == update.ChannelBeta && h.app.m.updBusy.Peek() == "" })
 }
 
 // An update offered with release notes links to them; one that cannot be
@@ -263,7 +230,7 @@ func TestReadmeShots(t *testing.T) {
 
 		at := time.Date(2026, 12, 21, 3, 0, 0, 0, time.UTC)
 		versions := []settings.VersionChange{{To: "0.5.0-beta.1", At: at}}
-		up := &fakeUpdates{on: true, channel: update.ChannelBeta, offer: &update.Artifact{Version: "0.5.0-beta.2", Size: 20_700_000,
+		up := &fakeUpdates{on: true, offer: &update.Artifact{Version: "0.5.0-beta.2", Size: 20_700_000,
 			Notes: "https://github.com/fraxzu/keepin/releases/tag/v0.5.0-beta.2"}}
 		beta1, _ := releasenotes.Get("0.5.0-beta.1")
 		for _, lang := range []string{"en", "id"} {
@@ -274,7 +241,7 @@ func TestReadmeShots(t *testing.T) {
 			u.app.m.whatsNew.Set(false)
 			u.tt.Key(ui.Cmd, ui.KeyComma)
 			u.until("settings", func() bool {
-				return u.tt.HasText(map[string]string{"en": "Update channel", "id": "Kanal pembaruan"}[lang])
+				return u.tt.HasText(map[string]string{"en": "Check for updates automatically", "id": "Periksa pembaruan otomatis"}[lang])
 			})
 			u.app.m.checkUpdate(false)
 			u.until("offer", func() bool { return u.tt.HasText("0.5.0-beta.2") })

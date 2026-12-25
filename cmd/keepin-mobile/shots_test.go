@@ -153,7 +153,7 @@ func shoot(t *testing.T, out, name string, w, h, scale float32, dark bool, lang,
 	}}
 	a := newApp(root, e, &fakePhone{})
 	a.version = "0.4.0"
-	a.updates = newUpdates(&fakeUpdater{channel: "stable", st: update.State{CheckedAt: time.Now(), Available: offer()}})
+	a.updates = newUpdates(&fakeUpdater{st: update.State{CheckedAt: time.Now(), Available: offer()}})
 	tt := ui.NewTesterWith(a.view, w, h, ui.TesterOptions{})
 	tt.SetScale(2)
 	tt.SetInsets(28, 0, 48, 0)

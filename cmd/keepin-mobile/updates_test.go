@@ -25,22 +25,10 @@ type fakeUpdater struct {
 	err       error
 	checks    int
 	downloads int
-	channel   string
 	hold      chan struct{}
 }
 
-func (f *fakeUpdater) On() bool { return !f.off }
-func (f *fakeUpdater) Channel() string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.channel
-}
-func (f *fakeUpdater) SetChannel(ch string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.channel, f.st = ch, update.State{Channel: ch}
-	return nil
-}
+func (f *fakeUpdater) On() bool            { return !f.off }
 func (f *fakeUpdater) State() update.State { f.mu.Lock(); defer f.mu.Unlock(); return f.st }
 func (f *fakeUpdater) Due() bool           { return f.State().CheckedAt.IsZero() }
 func (f *fakeUpdater) count() (int, int) {
@@ -81,9 +69,6 @@ func (f *fakeUpdater) Download(ctx context.Context, progress func(done, total in
 func startUpdates(t *testing.T, f *fakeUpdater, p *fakePhone) (*app, *ui.Tester) {
 	a := newApp(t.TempDir(), &fakeEngine{}, p)
 	a.version = "0.4.0"
-	if f.channel == "" {
-		f.channel = update.ChannelStable
-	}
 	a.updates = newUpdates(f)
 	tt := ui.NewTester(a.view, 360, 3200)
 	t.Cleanup(func() {
@@ -166,17 +151,22 @@ func (u *updates) st0(f *fakeUpdater) {
 	f.mu.Unlock()
 }
 
-func TestUpdateChannelAndFailure(t *testing.T) {
+// Settings says what a check came to, and offers no channel.
+func TestUpdateFailure(t *testing.T) {
 	f := &fakeUpdater{err: errors.New("bad signature")}
 	a, tt := startUpdates(t, f, &fakePhone{})
 	a.page.Set(pageSettings)
 	tt.Frame()
-	click(t, tt, "Beta")
+	click(t, tt, "Pembaruan aplikasi")
 	until(t, tt, "refusal", func() bool {
 		return tt.HasText("Pembaruan terakhir ditolak: tidak lolos verifikasi. Versi ini tetap dipakai.")
 	})
-	if a.prefs.Peek().UpdateChannel != update.ChannelBeta || f.Channel() != update.ChannelBeta {
-		t.Errorf("channel %q saved, %q followed", a.prefs.Peek().UpdateChannel, f.Channel())
+	a.updates.state.Set(update.State{FailedAt: time.Now(), Failure: "none"})
+	until(t, tt, "no release", func() bool { return tt.HasText("Belum ada rilis yang diterbitkan. Versi ini tetap dipakai.") })
+	for _, gone := range []string{"Kanal pembaruan", "Stabil", "Beta"} {
+		if tt.HasText(gone) {
+			t.Errorf("Settings still says %q", gone)
+		}
 	}
 }
 
@@ -184,16 +174,13 @@ func TestUpdateChannelAndFailure(t *testing.T) {
 func TestNoUpdateChannel(t *testing.T) {
 	p := &fakePhone{}
 	a, tt := start(t, t.TempDir(), &fakeEngine{}, p)
-	a.updates = newUpdates(newUpdater(t.TempDir(), "0.4.0", ""))
+	a.updates = newUpdates(newUpdater(t.TempDir(), "0.4.0"))
 	a.autoCheck()
 	if a.updates.On() || a.updates.doing.Peek() != updIdle {
 		t.Error("a build without keys checks")
 	}
 	a.page.Set(pageSettings)
 	tt.Frame()
-	if tt.HasText("Kanal pembaruan") {
-		t.Error("a channel is offered")
-	}
 	click(t, tt, "Pembaruan aplikasi")
 	if len(p.opened) != 1 || p.opened[0] != releases {
 		t.Errorf("opened %v", p.opened)

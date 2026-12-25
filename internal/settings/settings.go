@@ -107,10 +107,6 @@ type Settings struct {
 	// AutoUpdate is whether Keepin checks for updates by itself while open
 	// (PRD 9.4); missing means on.
 	AutoUpdate *bool `json:"autoUpdate,omitempty"`
-	// UpdateChannel is the release channel the user picked, "stable" or
-	// "beta"; empty follows the running version (a pre-release follows
-	// Beta).
-	UpdateChannel string `json:"updateChannel,omitempty"`
 	// UpdateDismissed is the newest version whose update banner the user
 	// closed: the banner comes back only for a newer one. Settings >
 	// Pembaruan offers the update all the same. A newer member of schema 1.
@@ -200,9 +196,6 @@ func (s Settings) Normalize() Settings {
 	}
 	if !strings.HasPrefix(s.CopyTo, "content://") {
 		s.CopyTo, s.CopyToName = "", ""
-	}
-	if s.UpdateChannel != "stable" && s.UpdateChannel != "beta" {
-		s.UpdateChannel = ""
 	}
 	var versions []VersionChange
 	for _, v := range s.Versions {

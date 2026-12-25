@@ -70,9 +70,8 @@ These are the Windows app's; [Android](#android) has its own list below.
 - **Optional components only with your consent.** yt-dlp, FFmpeg and Deno
   are downloaded from versions Keepin approves, with their size shown first
   and their official checksums verified before they run.
-- **Updates.** Signed release manifests, verified downloads,
-  automatic rollback, Stable and Beta channels, and What's New after each
-  update.
+- **Updates.** Signed release manifests, verified downloads, automatic
+  rollback, and What's New after each update.
 - **Built for everyone.** Seven interface languages, light and dark themes,
   full keyboard use (`Ctrl+L`, `Ctrl+J`, `Ctrl+H`, `Ctrl+,`), screen
   reader labels, and layouts from 560 px wide at any display scale.
@@ -201,14 +200,15 @@ to 14 are untested.
 **0.5.0-beta.1 does not check for updates:** install a newer version by hand
 once.
 
-- **Stable and Beta channels.** Stable gets tested releases. Beta gets
-  pre-releases earlier. Pre-release builds follow Beta until you choose
-  otherwise in *Settings → Updates*.
-- **Signed and verified.** Keepin reads a signed manifest for its channel
-  from this repository ([`updates/`](updates/)). The manifest is signed
-  with Ed25519 keys whose public halves ship inside Keepin. The release it
-  names is downloaded from this repository's GitHub Releases and verified
-  by size and SHA-256.
+- **Nothing to choose.** A final version such as 0.5.2 is offered the next
+  final version. A pre-release such as 0.6.0-beta.1 is offered newer
+  pre-releases as well, up to the final version. Up to 0.5.1, *Settings →
+  Updates* had a choice of Stable or Beta; it is no longer used.
+- **Signed and verified.** Keepin reads a signed manifest from this
+  repository ([`updates/`](updates/)). The manifest is signed with Ed25519
+  keys whose public halves ship inside Keepin. The release it names is
+  downloaded from this repository's GitHub Releases and verified by size and
+  SHA-256.
 - **Applied safely.** On Android the system's installer asks you to confirm.
   On Windows an update is put in place when Keepin closes with no
   download unfinished. A version that does not start is taken back
@@ -223,7 +223,7 @@ once.
     <td width="50%">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/images/settings-updates-dark.png" />
-        <img src="docs/images/settings-updates-light.png" alt="Settings, Updates: the Stable or Beta channel, automatic checks turned on, Keepin up to date with Check now, then What's new and Update history" />
+        <img src="docs/images/settings-updates-light.png" alt="Settings, Updates: automatic checks turned on, Keepin up to date with Check now, then What's new and Update history" />
       </picture>
       <p align="center"><sub>Settings → Updates</sub></p>
     </td>

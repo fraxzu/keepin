@@ -278,10 +278,10 @@ func indexOf(list []string, v string) int {
 	return 0
 }
 
-// updatesGroup is Settings > Pembaruan (PRD 5.5, 9.4): the release
-// channel, whether Keepin checks by itself, Periksa sekarang, and what the
-// last check found; then What's New and the update history, which need no
-// channel. A build without an update channel says so and checks nothing.
+// updatesGroup is Settings > Pembaruan (PRD 5.5, 9.4): whether Keepin
+// checks by itself, Periksa sekarang, and what the last check found; then
+// What's New and the update history, which need no channel. A build without
+// an update channel says so and checks nothing.
 func updatesGroup(m *Model) {
 	if m.d.Updates == nil || !m.d.Updates.On() {
 		ui.Text(m.t("settings.update.off")).Style(mutedText)
@@ -300,7 +300,6 @@ func updatesGroup(m *Model) {
 // update channel.
 func updateChecks(m *Model) {
 	m.upd.Set(m.d.Updates.State())
-	channelRow(m)
 	on := ui.NewSignal(m.autoUpd.Peek())
 	ui.Effect(func() { on.Set(m.autoUpd.Get()) })
 	ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center)).Children(func() {

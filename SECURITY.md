@@ -2,9 +2,8 @@
 
 ## Supported versions
 
-Security fixes go into the newest
-release, on both the Stable and the Beta channel. Please update before you
-report a problem.
+Security fixes go into the newest release. Please update before you report a
+problem.
 
 | Version | Supported |
 | --- | --- |
@@ -52,10 +51,10 @@ Out of scope, reported to their own projects instead:
 
 ## How updates are protected
 
-- **Signed manifests.** Keepin reads a manifest for its release channel
-  (Stable or Beta). Each manifest is signed with Ed25519 keys whose public
-  halves are built into Keepin. A manifest is taken only if all of these
-  hold:
+- **Signed manifests.** Keepin reads the manifest of its channel: Stable for
+  a final version, Beta for a pre-release. Each manifest is signed with
+  Ed25519 keys whose public halves are built into Keepin. A manifest is taken
+  only if all of these hold:
   - enough of those keys signed exactly its bytes;
   - it has not expired;
   - it is not older than the last one taken on that channel;
