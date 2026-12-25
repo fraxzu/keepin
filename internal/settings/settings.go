@@ -342,6 +342,14 @@ func (st *Store) Current() Settings {
 	return clone(st.cur)
 }
 
+// Unread reports whether the file could not be read when the settings were
+// loaded, and has not been since: Current gives the defaults.
+func (st *Store) Unread() bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.unread != nil
+}
+
 // Update changes the settings under one lock and saves them: the one way
 // the interface and the component manager both write settings.json, so
 // neither loses the other's change (PRD 10.2). On failure nothing changes.

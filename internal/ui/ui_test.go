@@ -136,6 +136,8 @@ type fakeJobs struct {
 	running  bool
 	calls    []string
 	saveErr  error
+	// maxActive is the last SetMaxActive, from the window's thread.
+	maxActive int
 }
 
 func (f *fakeJobs) OnChange(fn func([]jobs.Job)) { f.mu.Lock(); f.listener = fn; f.mu.Unlock() }
@@ -195,7 +197,7 @@ func (f *fakeJobs) AllowNoAudio(id int) error {
 	return nil
 }
 func (f *fakeJobs) Remove(id int)      {}
-func (f *fakeJobs) SetMaxActive(n int) {}
+func (f *fakeJobs) SetMaxActive(n int) { f.maxActive = n }
 func (f *fakeJobs) Running() bool      { f.mu.Lock(); defer f.mu.Unlock(); return f.running }
 func (f *fakeJobs) record(what string, id int) {
 	f.mu.Lock()

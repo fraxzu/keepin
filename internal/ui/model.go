@@ -232,6 +232,8 @@ type Model struct {
 	maxActive *ui.Signal[int]
 	saveErr   *ui.Signal[string]
 	loadErr   *ui.Signal[string]
+	// unread is settings.json not read yet: the view shows the defaults.
+	unread bool
 	// saved are the settings the view last showed as saved.
 	saved settings.Settings
 
@@ -419,6 +421,7 @@ func newModel(d Deps) *Model {
 	if d.LoadErr != nil {
 		m.loadErr.Set(d.LoadErr.Error())
 	}
+	m.unread = d.Settings != nil && d.Settings.Unread()
 	if d.Updates != nil && d.Updates.On() {
 		m.upd.Set(d.Updates.State()) // what an earlier run found; in memory
 	}
@@ -476,6 +479,7 @@ func (m *Model) compChanged(st components.Status) {
 	prev := all[st.Name]
 	all[st.Name] = st
 	m.comps.Set(all)
+	m.readLate() // a decision may have read the settings
 	switch {
 	case installing(st) || st.Phase == components.Ready:
 		delete(m.starting, st.Name)
@@ -1069,7 +1073,7 @@ func (m *Model) save() {
 	// the same file stay as the component manager wrote them. Of its own,
 	// only those the user changed: a file that could not be read at start
 	// may hold others than the view shows.
-	st, err := m.d.Settings.Update(func(s *settings.Settings) {
+	if m.update(func(s *settings.Settings) {
 		put(&s.Language, m.saved.Language, string(m.lang.Peek()))
 		put(&s.Theme, m.saved.Theme, m.theme.Peek())
 		put(&s.Tint, m.saved.Tint, m.tint.Peek())
@@ -1079,17 +1083,38 @@ func (m *Model) save() {
 		put(&s.Folder, m.saved.Folder, m.folder.Peek())
 		put(&s.Quality, m.saved.Quality, m.quality.Peek())
 		put(&s.MaxActive, m.saved.MaxActive, m.maxActive.Peek())
-	})
-	// After a failure these are the values last read or saved.
+	}) == nil {
+		m.d.Jobs.SetMaxActive(m.maxActive.Peek())
+	}
+}
+
+// update saves what fn changes, and shows the settings then in use: after a
+// failure the ones last read or saved.
+func (m *Model) update(fn func(*settings.Settings)) error {
+	st, err := m.d.Settings.Update(fn)
 	m.showSettings(st)
+	m.readLate()
 	if err != nil {
 		// Said after going back, in the language now shown.
 		m.saveErr.Set(m.now("settings.savefailed"))
-		return
+		return err
 	}
 	m.saveErr.Set("")
-	if errors.Is(m.d.LoadErr, settings.ErrUnreadable) {
-		m.loadErr.Set("") // read by now: the defaults are no longer used
+	return nil
+}
+
+// readLate puts the settings in use once a file that could not be read at
+// start has been, by whichever change: until then the defaults are.
+func (m *Model) readLate() {
+	if !m.unread || m.d.Settings.Unread() {
+		return
+	}
+	m.unread = false
+	m.loadErr.Set("")
+	st := m.d.Settings.Current()
+	m.showSettings(st)
+	if m.updClosed.Peek() == "" {
+		m.updClosed.Set(st.UpdateDismissed)
 	}
 	m.d.Jobs.SetMaxActive(st.MaxActive)
 }
@@ -1363,13 +1388,7 @@ func (m *Model) setKeepHistory(on bool) {
 	if m.d.Settings == nil {
 		return
 	}
-	st, err := m.d.Settings.Update(func(s *settings.Settings) { s.History = &on })
-	if err != nil {
-		m.saveErr.Set(m.now("settings.savefailed"))
-		m.keepHist.Set(st.KeepHistory()) // what is really saved
-		return
-	}
-	m.saveErr.Set("")
+	_ = m.update(func(s *settings.Settings) { s.History = &on })
 }
 
 // forget removes one history entry, never its file.
@@ -1626,12 +1645,9 @@ func (m *Model) dismissUpdate() {
 	if m.d.Settings == nil {
 		return
 	}
-	if _, err := m.d.Settings.Update(func(s *settings.Settings) { s.UpdateDismissed = a.Version }); err != nil {
-		m.saveErr.Set(m.now("settings.savefailed"))
+	if err := m.update(func(s *settings.Settings) { s.UpdateDismissed = a.Version }); err != nil {
 		m.ctx.Announce(m.saveErr.Peek())
-		return
 	}
-	m.saveErr.Set("")
 }
 
 // seeUpdate opens Settings at Pembaruan, where the download's progress is.
@@ -1668,13 +1684,7 @@ func (m *Model) setAutoUpdate(on bool) {
 	if m.d.Settings == nil {
 		return
 	}
-	st, err := m.d.Settings.Update(func(s *settings.Settings) { s.AutoUpdate = &on })
-	if err != nil {
-		m.saveErr.Set(m.now("settings.savefailed"))
-		m.autoUpd.Set(st.AutoUpdates())
-		return
-	}
-	m.saveErr.Set("")
+	_ = m.update(func(s *settings.Settings) { s.AutoUpdate = &on })
 }
 
 // AutoCheck runs the day's update check when it is due and the user

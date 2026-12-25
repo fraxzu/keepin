@@ -15,6 +15,7 @@ import (
 	"keepin.my.id/desktop/internal/jobs"
 	"keepin.my.id/desktop/internal/planner"
 	"keepin.my.id/desktop/internal/settings"
+	"keepin.my.id/desktop/internal/update"
 )
 
 // Phase 3 Revision 1, review P3-02 and the interface of P3-01 and P3-03.
@@ -277,5 +278,79 @@ func TestSavingSettingsReadLateChangesNothingElse(t *testing.T) {
 	}
 	if m.loadErr.Peek() != "" {
 		t.Error("the view still says that the defaults are used")
+	}
+}
+
+// Whichever change reads settings.json late, a switch, the update banner's
+// closing or a component decision, all of its settings are in use from then
+// on: no check by itself for who turned it off, and no banner closed before.
+func TestSettingsReadLateAreInUseAtOnce(t *testing.T) {
+	if err := RegisterFonts(); err != nil {
+		t.Fatal(err)
+	}
+	offer := &update.Artifact{Version: "0.6.0", Size: 21e6}
+	for name, change := range map[string]func(m *Model, store *settings.Store, fc *fakeComps){
+		"notify":  func(m *Model, _ *settings.Store, _ *fakeComps) { m.setNotify(false) },
+		"history": func(m *Model, _ *settings.Store, _ *fakeComps) { m.setKeepHistory(false) },
+		"banner":  func(m *Model, _ *settings.Store, _ *fakeComps) { m.dismissUpdate() },
+		"component": func(m *Model, store *settings.Store, fc *fakeComps) {
+			if _, err := store.Update(func(s *settings.Settings) {
+				s.Components = map[string]settings.Choice{string(components.FFmpeg): {Decision: "later", Publisher: "x"}}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			m.later(components.FFmpeg)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := filepath.Join(t.TempDir(), "settings.json")
+			if err := os.Mkdir(p, 0o755); err != nil { // reading it fails
+				t.Fatal(err)
+			}
+			store := &settings.Store{Path: p}
+			st, err := store.Load()
+			up, fc := &fakeUpdates{on: true, offer: offer, st: update.State{Available: offer}, owed: true}, newFakeComps(t)
+			h := &harness{t: t, looker: &fakeLooker{}, jobs: &fakeJobs{}}
+			d := Deps{Looker: h.looker, Jobs: h.jobs, Settings: store, Initial: st, LoadErr: err, DefaultDir: `C:\x`, Version: "0.5.2-test",
+				Updates: up, Components: fc, NoOnboarding: true}
+			h.tt = ui.NewTesterWith(View(d, func(a *App) { h.app = a }, nil), 960, 680, ui.TesterOptions{})
+			t.Cleanup(h.tt.Close)
+			h.hasAll("Pengaturan tidak terbaca")
+			m := h.app.m
+			// Still held: the change is refused, and the defaults stay in use.
+			m.setNotify(false)
+			if m.loadErr.Peek() == "" || m.saveErr.Peek() == "" || !m.notify.Peek() {
+				t.Fatal("a change to a file that is still held reads as saved")
+			}
+			if err := os.Remove(p); err != nil {
+				t.Fatal(err)
+			}
+			off := false
+			if err := (&settings.Store{Path: p}).Save(settings.Settings{Language: "en", Theme: settings.ThemeDark, Quality: "720", MaxActive: 4,
+				History: &off, AutoUpdate: &off, UpdateDismissed: "0.6.0"}); err != nil {
+				t.Fatal(err)
+			}
+			change(m, store, fc)
+			h.tt.Frame()
+			if m.autoUpd.Peek() || m.keepHist.Peek() || m.theme.Peek() != settings.ThemeDark || m.maxActive.Peek() != 4 || m.lang.Peek() != "en" {
+				t.Error("the view still shows the defaults")
+			}
+			if m.loadErr.Peek() != "" {
+				t.Error("the view still says that the defaults are used")
+			}
+			if h.jobs.maxActive != 4 {
+				t.Errorf("%d jobs at once, want 4", h.jobs.maxActive)
+			}
+			if m.updOffer() != nil {
+				t.Error("the banner closed in an earlier run shows")
+			}
+			h.app.AutoCheck(true)
+			h.app.AutoCheck(false)
+			time.Sleep(50 * time.Millisecond)
+			h.tt.Frame()
+			if checks, downloads := up.count(); checks != 0 || downloads != 0 {
+				t.Errorf("%d checks and %d downloads with automatic updates off", checks, downloads)
+			}
+		})
 	}
 }
