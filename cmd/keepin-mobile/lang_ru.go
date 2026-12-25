@@ -3,9 +3,10 @@ package main
 // russian are the app's texts in Russian, by the English text. One left out
 // shows in English.
 var russian = map[string]string{
-	"%d active downloads":                    "Активных загрузок: %d",
-	"%d entries. No file is deleted.":        "Записей: %d. Файлы не удаляются.",
-	"%d files":                               "Файлов: %d",
+	"%d active downloads":             "Активных загрузок: %d",
+	"%d entries. No file is deleted.": "Записей: %d. Файлы не удаляются.",
+	"%d files":                        "Файлов: %d",
+	"%d files could not be copied. They are still in Keepin.": "Не удалось скопировать файлы: %d. Они остались в Keepin.",
 	"%d more":                                "Ещё %d",
 	"%d pictures":                            "Картинок: %d",
 	"%s asks for authentication (HTTP 401).": "%s требует авторизации (HTTP 401).",

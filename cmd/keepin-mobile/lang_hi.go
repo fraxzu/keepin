@@ -3,9 +3,10 @@ package main
 // hindi are the app's texts in Hindi, by the English text. One left out
 // shows in English.
 var hindi = map[string]string{
-	"%d active downloads":                    "%d डाउनलोड चालू",
-	"%d entries. No file is deleted.":        "एंट्री: %d. कोई फ़ाइल नहीं मिटाई जाएगी.",
-	"%d files":                               "फ़ाइलें: %d",
+	"%d active downloads":             "%d डाउनलोड चालू",
+	"%d entries. No file is deleted.": "एंट्री: %d. कोई फ़ाइल नहीं मिटाई जाएगी.",
+	"%d files":                        "फ़ाइलें: %d",
+	"%d files could not be copied. They are still in Keepin.": "%d फ़ाइलें कॉपी नहीं हो सकीं. वे अब भी Keepin में हैं.",
 	"%d more":                                "%d और",
 	"%d pictures":                            "तस्वीरें: %d",
 	"%s asks for authentication (HTTP 401).": "%s ने पहचान की पुष्टि मांगी है (HTTP 401).",

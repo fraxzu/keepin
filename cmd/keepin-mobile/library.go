@@ -222,6 +222,7 @@ func (a *app) refresh() {
 		}
 		saved = append(saved, r)
 	}
+	a.newDay()
 	a.listed.Set(listed)
 	a.files.Set(saved)
 }
@@ -262,21 +263,22 @@ func (a *app) finished(j jobs.Job) {
 	go func() {
 		defer a.service.copying(-1)
 		ctx := context.Background()
+		wrong := func(said string) {
+			// At once: the user may come back during the other copy.
+			a.service.copyFailed(copyFailure{j.ID, j.Title, said})
+			a.onUI(func() { a.toast(said, "", nil) })
+		}
 		if prefs.Gallery {
 			// Android 8 and 9 have none, and the settings do not offer it.
 			if _, err := a.phone.Gallery(ctx, j.Path, name, mimeOf(name)); err != nil && !errors.Is(err, errors.ErrUnsupported) {
 				log.Printf("keepin: gallery: %v", err)
-				a.onUI(func() {
-					a.toast(tr("Gagal menyimpan ke galeri. File tetap ada di Keepin.", "Could not save to the gallery. The file is still in Keepin."), "", nil)
-				})
+				wrong(tr("Gagal menyimpan ke galeri. File tetap ada di Keepin.", "Could not save to the gallery. The file is still in Keepin."))
 			}
 		}
 		if prefs.CopyTo != "" {
 			if err := a.phone.CopyTo(ctx, prefs.CopyTo, j.Path, name, mimeOf(name)); err != nil {
 				log.Printf("keepin: copy: %v", err)
-				a.onUI(func() {
-					a.toast(tr("Gagal menyalin ke folder pilihan. File tetap ada di Keepin.", "Could not copy to your folder. The file is still in Keepin."), "", nil)
-				})
+				wrong(tr("Gagal menyalin ke folder pilihan. File tetap ada di Keepin.", "Could not copy to your folder. The file is still in Keepin."))
 			}
 		}
 	}()
