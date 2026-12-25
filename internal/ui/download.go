@@ -109,6 +109,8 @@ func downloadScreen(m *Model, root ui.Element) {
 			// The quality and the one Download stay in view while the
 			// formats scroll below, also in a narrow window.
 			ui.Show(func() bool { return m.state.Get() == lkResult }, func() { pickRow(m) })
+			// Not above the card, where scrolling to its folder hides it.
+			ui.Show(func() bool { return m.state.Get() == lkResult }, func() { saveErrBanner(m) })
 			ui.Show(func() bool { return m.state.Get() == lkResult && needsFor(m) != "" }, func() { needsNote(m) })
 		})
 		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
@@ -346,7 +348,6 @@ func errorState(m *Model) {
 
 // resultState is the preview and the formats of the found media (PRD 5.3).
 func resultState(m *Model, compact func() bool) {
-	saveErrBanner(m)
 	ui.Column().Style(card).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(20), s.Wrap(true)).Children(func() {
 			// The picture keeps its own ratio, with neutral room around it;

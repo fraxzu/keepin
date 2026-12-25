@@ -640,3 +640,38 @@ func TestDeniedFolderIsToldWhereChosen(t *testing.T) {
 		h.until("taken", func() bool { return h.app.m.folder.Peek() == `D:\Lain` && !h.tt.HasText(denied) })
 	}
 }
+
+// Under a result the button is in the part that scrolls: the reason shows
+// whole however far that is scrolled, also in the smallest window.
+func TestDeniedFolderIsToldInAScrolledResult(t *testing.T) {
+	const denied = "Keepin tidak bisa menulis ke folder ini."
+	for _, size := range [][2]float32{{960, 680}, {560, 480}, {560, 420}} {
+		clicked := 0
+		for _, by := range []float32{0, 90, 180, 240} {
+			h := newP4Harness(t, p4Opts{w: size[0], h: size[1], edit: func(d *Deps) {
+				d.Writable = func(string) error { return errors.New("read-only") }
+			}})
+			h.search(bunnyURL)
+			h.until("result", func() bool { return h.tt.HasText("1920 × 1080") })
+			h.tt.Scroll(ui.Point{X: size[0] - 200, Y: size[1] - 100}, 0, by)
+			h.tt.Frame()
+			if h.tt.Click("Ubah folder tujuan") != nil {
+				continue // scrolled out of view
+			}
+			clicked++
+			h.until("why", func() bool { return h.tt.HasText(denied) })
+			h.tt.Frame()
+			// Bounds is only what shows of it.
+			whole, _ := h.tt.Find(denied)
+			if a, ok := h.tt.AccessByRole(ui.RoleAlert, denied); !ok || a.Bounds.H < whole.H || whole.H == 0 {
+				t.Errorf("%v scrolled by %v: shows %+v of %+v", size, by, a.Bounds, whole)
+			}
+			if err := h.tt.Click("Abaikan"); err != nil {
+				t.Errorf("%v scrolled by %v: %v", size, by, err)
+			}
+		}
+		if clicked == 0 {
+			t.Errorf("%v: the button was never in view", size)
+		}
+	}
+}
