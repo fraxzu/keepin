@@ -15,9 +15,9 @@ keeps every version there listed here.
 ### Added
 
 - On Windows, Keepin opens with the size and place its window had when it was
-  last closed, maximized if it was, also after *Restart now* for an update. If
-  the screen has changed since, the window is moved back inside it, or opens at
-  its first size when it no longer fits.
+  last closed, maximized if it was, also after *Restart now* for an update. A
+  window that was partly off the screen, or whose screen has changed since, is
+  moved back inside it; one that no longer fits opens at its first size.
 
 ### Changed
 
