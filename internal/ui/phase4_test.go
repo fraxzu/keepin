@@ -425,31 +425,11 @@ type fakeUpdates struct {
 	err       error
 	checks    int
 	downloads int
-	channel   string
 	// hold, when set, keeps a download at half until it closes.
 	hold chan struct{}
 }
 
 func (f *fakeUpdates) On() bool { return f.on }
-func (f *fakeUpdates) Channel() string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.channel == "" {
-		return update.ChannelStable
-	}
-	return f.channel
-}
-func (f *fakeUpdates) SetChannel(ch string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if !update.ValidChannel(ch) {
-		return update.ErrNoChannel
-	}
-	if ch != f.channel {
-		f.channel, f.st = ch, update.State{Channel: ch}
-	}
-	return nil
-}
 func (f *fakeUpdates) State() update.State {
 	f.mu.Lock()
 	defer f.mu.Unlock()

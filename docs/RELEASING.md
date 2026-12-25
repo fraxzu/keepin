@@ -54,8 +54,10 @@ clearly and keep Windows protection enabled.
 
 Stable accepts final versions only; Beta accepts both. Offer every final
 version on both channels of both apps, four manifests: `stable`, `beta`,
-`android-stable` and `android-beta`. Installed pre-releases, and anyone who
-chose Beta, read the Beta manifest alone and stay behind without it. A
+`android-stable` and `android-beta`. An installed final version reads the
+Stable manifest and a pre-release the Beta one; there is no choice in the app.
+Versions up to 0.5.1 had one, and those set to Beta, like installed
+pre-releases, read the Beta manifest alone and stay behind without it. A
 pre-release goes on the Beta channels only. Renew each manifest before its
 default 90-day expiration, even when the application version stays the same.
 Increase the serial independently per channel. The default is Unix time

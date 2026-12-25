@@ -5,6 +5,10 @@ After a release is available, the maintainer publishes a signed
 accepts pre-releases and final versions. Each channel has an independent
 serial number and expiration date.
 
+An installed final version reads Stable, and a pre-release reads Beta. Up to
+0.5.1 the user could choose, so installed copies set to Beta still read that
+one: publish every final version on both.
+
 Keepin for Android reads `android-stable.json` and `android-beta.json`,
 which name an APK. Neither product takes the other's manifest.
 

@@ -170,9 +170,6 @@ type Updates interface {
 	State() update.State
 	Check(ctx context.Context) (*update.Artifact, error)
 	Download(ctx context.Context, progress func(done, total int64)) (string, error)
-	// Channel is the release channel followed; SetChannel follows another.
-	Channel() string
-	SetChannel(ch string) error
 }
 
 // Diag is the local diagnostics log: diag.Log.
@@ -293,9 +290,8 @@ type Model struct {
 	updTold   string
 	updBanner ui.Element
 	toUpdates bool
-	// updChannel is the release channel followed; whatsNew whether What's
-	// New shows, and whatsNewOf the notes it shows.
-	updChannel *ui.Signal[string]
+	// whatsNew is whether What's New shows, and whatsNewOf the notes it
+	// shows.
 	whatsNew   *ui.Signal[bool]
 	whatsNewOf []releasenotes.Release
 	diagEvents *ui.Signal[[]diag.Event]
@@ -396,7 +392,6 @@ func newModel(d Deps) *Model {
 		updErr:      ui.NewSignal(""),
 		autoUpd:     ui.NewSignal(st.AutoUpdates()),
 		updClosed:   ui.NewSignal(st.UpdateDismissed),
-		updChannel:  ui.NewSignal(""),
 		whatsNew:    ui.NewSignal(len(d.WhatsNew) > 0),
 		whatsNewOf:  d.WhatsNew,
 		diagEvents:  ui.NewSignalFunc([]diag.Event(nil), nil),
@@ -419,7 +414,6 @@ func newModel(d Deps) *Model {
 		m.loadErr.Set(d.LoadErr.Error())
 	}
 	if d.Updates != nil && d.Updates.On() {
-		m.updChannel.Set(d.Updates.Channel())
 		m.upd.Set(d.Updates.State()) // what an earlier run found; in memory
 	}
 	m.jobs.Set(d.Jobs.Snapshot())
@@ -1621,28 +1615,6 @@ func (m *Model) dismissUpdate() {
 func (m *Model) seeUpdate() {
 	m.toUpdates = true
 	m.goTo(scrSettings)
-}
-
-// setChannel follows another release channel: saved in settings.json,
-// then followed, then checked at once, so the choice shows what it gives.
-func (m *Model) setChannel(ch string) {
-	if m.d.Updates == nil || !m.d.Updates.On() || ch == m.updChannel.Peek() || m.updBusy.Peek() != "" {
-		return
-	}
-	if m.d.Settings != nil {
-		if _, err := m.d.Settings.Update(func(s *settings.Settings) { s.UpdateChannel = ch }); err != nil {
-			m.saveErr.Set(m.now("settings.savefailed"))
-			m.updChannel.Set(m.d.Updates.Channel())
-			return
-		}
-	}
-	m.saveErr.Set("")
-	if err := m.d.Updates.SetChannel(ch); err != nil {
-		m.updErr.Set("settings.update.failed")
-	}
-	m.updChannel.Set(m.d.Updates.Channel())
-	m.upd.Set(m.d.Updates.State())
-	m.checkUpdate(false)
 }
 
 // openNotes opens a release's notes in the browser.

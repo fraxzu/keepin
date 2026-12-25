@@ -9,10 +9,7 @@ import (
 	"keepin.my.id/desktop/internal/i18n"
 	"keepin.my.id/desktop/internal/releasenotes"
 	"keepin.my.id/desktop/internal/settings"
-	"keepin.my.id/desktop/internal/update"
 )
-
-var channelOrder = []string{update.ChannelStable, update.ChannelBeta}
 
 // whatsNewDialog shows, once after an update, what changed since the
 // version that ran before (newest first); and again from Settings >
@@ -68,28 +65,6 @@ func releaseBlock(m *Model, r releasenotes.Release, heading bool) {
 				})
 			}
 		})
-	})
-}
-
-// channelRow is Settings > Pembaruan > Kanal pembaruan: Stable or Beta,
-// saved and followed at once.
-func channelRow(m *Model) {
-	ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center), s.Wrap(true)).Children(func() {
-		ui.Column().Style(s.Grow(1), s.Gap(2), s.Basis(0), s.MinWidth(200)).Children(func() {
-			ui.Text(m.t("settings.update.channel")).Style(bodyText, s.FontWeight(s.Medium))
-			ui.Text(m.t("settings.update.channel.note")).Style(metaText)
-		})
-		idx := ui.NewSignal(indexOf(channelOrder, m.updChannel.Peek()))
-		m.perLanguage(func() {
-			segmented(ui.Segmented(idx, m.now("settings.update.channel.stable"), m.now("settings.update.channel.beta")), 2).
-				Label(m.t("settings.update.channel")).OnChange(func() {
-				m.setChannel(channelOrder[idx.Peek()])
-				// Busy or read-only settings leave the model unchanged, so
-				// the effect below won't run to restore the selection.
-				idx.Set(indexOf(channelOrder, m.updChannel.Peek()))
-			})
-		})
-		ui.Effect(func() { idx.Set(indexOf(channelOrder, m.updChannel.Get())) }) // back to what is followed
 	})
 }
 

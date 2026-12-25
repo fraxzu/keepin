@@ -89,11 +89,11 @@ threshold, expiry, a version that only rises, no older app, HTTPS only, the
 artifact's size and SHA-256; it keeps the last valid manifest and the
 state in `updates\update.json`. Stable uses `manifest.json` and Beta uses
 `manifest-beta.json`. Each channel keeps its own highest accepted serial.
-Switching channels clears the current offer and pending download. The
-host reads the channel preference from settings and schedules checks
-after the window opens. `internal/releasenotes` supplies embedded bilingual
-notes for What's New and the update history. Settings retain up to 20
-version changes locally. `internal/selfupdate` (host) puts a
+A final version follows Stable and a pre-release Beta; a start on another
+channel than the last clears the offer and the pending download. The host
+schedules checks after the window opens. `internal/releasenotes` supplies
+embedded bilingual notes for What's New and the update history. Settings
+retain up to 20 version changes locally. `internal/selfupdate` (host) puts a
 verified download in place when Keepin closes with no job unfinished:
 the new file is run once with `-keepin-probe` and must answer the
 manifest's version, is copied beside `Keepin.exe` and swapped in with two
