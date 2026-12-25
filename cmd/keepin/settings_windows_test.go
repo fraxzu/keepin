@@ -3,7 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
-	"syscall"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,23 +13,34 @@ import (
 	"keepin.my.id/desktop/internal/settings"
 )
 
-// hold opens p as a program that shares it with nobody does. A virus scanner
-// may still have the file open from the moment before: hold waits for it.
+// hold keeps p from being read, as another program can: it opens p without
+// sharing it and locks its content. The lock is for CI's race detector, where
+// p was read although it was open without sharing. release ends it, once.
 func hold(t *testing.T, p string) (release func()) {
 	t.Helper()
-	name, err := syscall.UTF16PtrFromString(p)
+	name, err := windows.UTF16PtrFromString(p)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := syscall.CreateFile(name, syscall.GENERIC_READ, 0, nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL, 0)
-	for end := time.Now().Add(5 * time.Second); err == windows.ERROR_SHARING_VIOLATION && time.Now().Before(end); {
-		time.Sleep(10 * time.Millisecond)
-		h, err = syscall.CreateFile(name, syscall.GENERIC_READ, 0, nil, syscall.OPEN_EXISTING, syscall.FILE_ATTRIBUTE_NORMAL, 0)
+	var h windows.Handle
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		h, err = windows.CreateFile(name, windows.GENERIC_READ, 0, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+		if err != windows.ERROR_SHARING_VIOLATION || time.Now().After(end) {
+			break
+		}
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	return func() { syscall.CloseHandle(h) }
+	release = sync.OnceFunc(func() { windows.CloseHandle(h) })
+	t.Cleanup(release)
+	if err := windows.LockFileEx(h, windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1<<20, 0, new(windows.Overlapped)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(p); err == nil {
+		t.Fatal("the file can be read while it is held")
+	}
+	return release
 }
 
 // Another program holds settings.json as Keepin starts. For a moment, the
