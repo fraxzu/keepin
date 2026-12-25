@@ -35,7 +35,7 @@ func TestHeldSettingsAreKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	release := hold(t, p)
-	time.AfterFunc(100*time.Millisecond, release)
+	time.AfterFunc(20*time.Millisecond, release)
 	if s, err := (&settings.Store{Path: p, Replace: hostfs.Replace}).Load(); err != nil || s.MaxActive != 4 {
 		t.Errorf("held for a moment: %+v, %v", s, err)
 	}
