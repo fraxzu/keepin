@@ -310,3 +310,32 @@ func TestWindowStoreNeverHoldsUpTheClose(t *testing.T) {
 		t.Fatalf("a failed write changed the file: %+v, %v", states, err)
 	}
 }
+
+// askedWindow is a minimized window: Focus brings it back, as MyGo's does.
+type askedWindow struct {
+	minimized bool
+	posted    []func()
+}
+
+func (w *askedWindow) Update(fn func()) { w.posted = append(w.posted, fn) }
+func (w *askedWindow) Focus()           { w.minimized = false }
+
+// The question of a close with jobs running is drawn in the window, so a
+// minimized one comes back with it: but only once the close is over, as a
+// session that ends closes the window all the same.
+func TestCloseQuestionBringsTheWindowBack(t *testing.T) {
+	win, e, asked := &askedWindow{minimized: true}, &mygo.CloseEvent{}, false
+	askClose(win, e, func() { asked = true })
+	if !e.DefaultPrevented() {
+		t.Error("the window closes")
+	}
+	if asked || !win.minimized {
+		t.Error("the window came back while it was closing")
+	}
+	for _, fn := range win.posted {
+		fn()
+	}
+	if !asked || win.minimized {
+		t.Errorf("asked %v, still minimized %v", asked, win.minimized)
+	}
+}
