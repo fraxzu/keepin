@@ -2,6 +2,7 @@ package ui
 
 import (
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"os"
@@ -342,5 +343,58 @@ func TestTintShots(t *testing.T) {
 			h.settle()
 			h.shot(id + "-pengaturan")
 		}
+	}
+}
+
+// Every row of a long queue keeps its picture: none is read again as the
+// numbers move, and the pictures no row shows go again down to the most kept.
+func TestLongQueueKeepsItsPictures(t *testing.T) {
+	const n = shownPictures + 10
+	p := &fakePictures{data: map[string][]byte{}}
+	pic := paint(64, 36, 1)
+	var js []jobs.Job
+	for i := range n {
+		j := p4Job(i+1, fmt.Sprintf("Video %d", i+1), jobs.Done)
+		j.Key = fmt.Sprintf("k%d", i+1)
+		p.data[j.Key] = pic
+		js = append(js, j)
+	}
+	js[0].State, js[0].Total = jobs.Downloading, 100e6
+	reads := func() (all int) {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		for _, c := range p.reads {
+			all += c
+		}
+		return
+	}
+	h := newP4Harness(t, p4Opts{jobs: js, pics: p})
+	m := h.app.m
+	h.tt.Key(ui.Cmd, ui.KeyJ)
+	h.until("every picture read", func() bool { return reads() >= n })
+	h.settle()
+	before := reads()
+	for i := range 12 {
+		next := slices.Clone(js)
+		next[0].Done = int64(i+1) * 1e6
+		h.jobs.set(next)
+		h.settle()
+	}
+	if got := reads() - before; got != 0 {
+		t.Errorf("%d pictures read again as the numbers moved", got)
+	}
+	for _, j := range js {
+		if sig := m.pics[j.Key]; sig == nil || sig.Peek() == nil {
+			t.Errorf("%s has no picture", j.Title)
+		}
+	}
+	h.tt.Key(ui.Cmd, ui.KeyL)
+	h.until("no more kept than the most", func() bool { return len(m.pics) == shownPictures })
+
+	// What leaves the queue takes no room among those kept.
+	h.jobs.set(js[:3])
+	h.until("the pictures of the removed jobs gone", func() bool { return len(p.gone()) == n-3 })
+	if len(m.pics) > 3 || len(m.picOrder) != len(m.pics) {
+		t.Errorf("%d pictures and %d places kept for 3 jobs", len(m.pics), len(m.picOrder))
 	}
 }

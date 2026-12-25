@@ -302,7 +302,8 @@ type Model struct {
 	// layout is how the queue and the history are laid out, preview the key
 	// of the video shown large ("" for none), playErr whether its file
 	// could not be opened. pics holds the pictures in memory, oldest first
-	// in picOrder, and picKeys what the queue and the history name.
+	// in picOrder, picUses how many show each, and picKeys what the queue
+	// and the history name.
 	layout *ui.Signal[string]
 	tint   *ui.Signal[string] // the colors, one of settings.Tints
 	font   *ui.Signal[string] // the typeface, one of settings.Fonts
@@ -317,6 +318,7 @@ type Model struct {
 	playErr   *ui.Signal[bool]
 	pics      map[string]*ui.Signal[*ui.Bitmap]
 	picOrder  []string
+	picUses   map[string]int
 	picKeys   map[string]bool
 
 	// notify is whether the end of the queue is told while another window
@@ -409,6 +411,7 @@ func newModel(d Deps) *Model {
 		preview:     ui.NewSignal(""),
 		playErr:     ui.NewSignal(false),
 		pics:        map[string]*ui.Signal[*ui.Bitmap]{},
+		picUses:     map[string]int{},
 	}
 	if d.LoadErr != nil {
 		m.loadErr.Set(d.LoadErr.Error())
