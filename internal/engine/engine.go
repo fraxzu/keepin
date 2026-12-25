@@ -29,6 +29,7 @@ import (
 	"keepin.my.id/desktop/internal/media/mp3check"
 	"keepin.my.id/desktop/internal/media/mp4check"
 	"keepin.my.id/desktop/internal/media/mp4mux"
+	"keepin.my.id/desktop/internal/media/mpegts"
 	"keepin.my.id/desktop/internal/media/webm"
 	"keepin.my.id/desktop/internal/planner"
 	"keepin.my.id/desktop/internal/platform"
@@ -290,7 +291,7 @@ func (e *Engine) Lookup(ctx context.Context, text string) (*Lookup, error) {
 func confirmOffered(opt planner.Option, r *mp4check.Report) error {
 	unverified := false
 	for _, s := range opt.Streams {
-		unverified = unverified || s.Unverified
+		unverified = unverified || s.Unverified || s.Playlist != nil
 	}
 	if !unverified || opt.Kind != planner.Video {
 		return nil
@@ -425,6 +426,8 @@ type Track struct {
 	ETag         string `json:"etag,omitempty"`
 	LastModified string `json:"lastModified,omitempty"`
 	Stored       int64  `json:"stored"`
+	// Parts is set for a playlist: which segments the stored bytes hold.
+	Parts *mpegts.State `json:"parts,omitempty"`
 }
 
 // ErrStopped is the cause of a run stopped to go on later, because the
@@ -901,7 +904,7 @@ func expectFor(opt planner.Option, media time.Duration) mp4check.Expect {
 func (e *Engine) checkSpace(dir string, opt planner.Option, resume *Checkpoint) error {
 	var need int64
 	for _, s := range opt.Streams {
-		need += s.Size
+		need += bytesOf(s)
 	}
 	if resume != nil {
 		for _, t := range resume.Tracks {
@@ -947,11 +950,11 @@ func (e *Engine) download(ctx context.Context, job Job, work string, resume *Che
 	streams := job.Option.Streams
 	var total int64
 	for _, s := range streams {
-		if s.Size <= 0 {
+		if bytesOf(s) <= 0 {
 			total = 0
 			break
 		}
-		total += s.Size
+		total += bytesOf(s)
 	}
 	tracks, err := resumeTracks(job, work, resume)
 	if err != nil {
@@ -971,6 +974,7 @@ func (e *Engine) download(ctx context.Context, job Job, work string, resume *Che
 	// bytes were checked against (PRD 8.2.3).
 	streams = append([]platform.Stream(nil), streams...)
 	validators := make([]transfer.Validators, len(streams))
+	parts := make([][]transfer.Part, len(streams))
 	refreshes := 0
 	renew := e.renewer(job.Media, job.Renewed)
 	for i, s := range streams {
@@ -982,13 +986,20 @@ func (e *Engine) download(ctx context.Context, job Job, work string, resume *Che
 			continue // complete already
 		}
 		src := transfer.Source{URL: s.URL, Header: s.Header, Size: s.Size, Identity: s.Identity, DialNetwork: s.DialNetwork}
-		v, err := e.Downloader.Check(ctx, src)
+		check := func() (v transfer.Validators, err error) {
+			if s.Playlist != nil {
+				parts[i], err = e.Downloader.Parts(ctx, src)
+				return v, err // its identity alone holds the segments together
+			}
+			return e.Downloader.Check(ctx, src)
+		}
+		v, err := check()
 		if src.DialNetwork != "" && ctx.Err() == nil && apperr.Is(err, apperr.Offline) {
 			// The network the device is on now may lack the IP family this
 			// URL was given to. Asked over any other, the media server
 			// refuses the URL, and it is renewed below.
 			src.DialNetwork, streams[i].DialNetwork = "", ""
-			v, err = e.Downloader.Check(ctx, src)
+			v, err = check()
 		}
 		if errors.Is(err, transfer.ErrRefused) {
 			refreshes++
@@ -1001,7 +1012,7 @@ func (e *Engine) download(ctx context.Context, job Job, work string, resume *Che
 			}
 			streams[i].URL, streams[i].Header, streams[i].DialNetwork = next.URL, next.Header, next.DialNetwork
 			src.URL, src.Header, src.DialNetwork = next.URL, next.Header, next.DialNetwork
-			v, err = e.Downloader.Check(ctx, src)
+			v, err = check()
 		}
 		if errors.Is(err, transfer.ErrRefused) {
 			return nil, 0, refreshes, &apperr.Error{Code: apperr.SourceRefused,
@@ -1046,27 +1057,13 @@ func (e *Engine) download(ctx context.Context, job Job, work string, resume *Che
 			if full > 0 && start == full {
 				return // complete already
 			}
-			flag := os.O_RDWR | os.O_CREATE | os.O_EXCL
-			if start > 0 {
-				flag = os.O_RDWR
-			} else {
-				os.Remove(paths[i]) // nothing of it was confirmed
-			}
-			f, err := os.OpenFile(paths[i], flag, 0o644)
+			f, err := openTrack(paths[i], start)
 			if err != nil {
-				errs[i] = apperr.Wrap(apperr.FolderDenied, err, "opening a download file")
+				errs[i] = err
 				cancel()
 				return
 			}
 			defer f.Close()
-			if start > 0 {
-				// Bytes past the resume point were never confirmed on disk.
-				if err := f.Truncate(start); err != nil {
-					errs[i] = apperr.Wrap(apperr.FolderDenied, err, "trimming a download file")
-					cancel()
-					return
-				}
-			}
 			chunk := chunkFor(s)
 			if e.MaxChunk > 0 {
 				chunk = min(chunk, e.MaxChunk)
@@ -1089,13 +1086,22 @@ func (e *Engine) download(ctx context.Context, job Job, work string, resume *Che
 				refused = next.URL
 				return next, err
 			}
-			n, err := e.Downloader.Fetch(ctx, src, f, start, func(k int64) {
+			moved := func(k int64) {
 				mu.Lock()
 				done += k
 				d := done
 				mu.Unlock()
 				rep.update(StageDownloading, d, total)
-			}, counted)
+			}
+			if s.Playlist != nil {
+				if errs[i] = e.fetchPlaylist(ctx, src, s, parts[i], tracks[i], f, func(t Track) {
+					cp.set(func(c *Checkpoint) { c.Tracks[i] = t })
+				}, moved, counted); errs[i] != nil {
+					cancel()
+				}
+				return
+			}
+			n, err := e.Downloader.Fetch(ctx, src, f, start, moved, counted)
 			if err == nil && full > 0 && n != full {
 				err = apperr.New(apperr.RestartNeeded, "downloaded %d of %d bytes", n, full)
 			}
@@ -1145,7 +1151,7 @@ func resumeTracks(job Job, work string, resume *Checkpoint) ([]Track, error) {
 			continue
 		}
 		st, err := os.Stat(filepath.Join(work, r.File))
-		if err != nil || st.Size() < r.Stored || (s.Size > 0 && r.Stored > s.Size) || (r.Total > 0 && r.Stored > r.Total) {
+		if err != nil || (s.Playlist != nil) != (r.Parts != nil) || st.Size() < r.Stored || (s.Size > 0 && r.Stored > s.Size) || (r.Total > 0 && r.Stored > r.Total) {
 			return nil, apperr.New(apperr.RestartNeeded, "the saved bytes are incomplete")
 		}
 		tracks[i] = r

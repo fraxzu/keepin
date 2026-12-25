@@ -387,3 +387,37 @@ func TestUnverifiedSizeIsAnEstimate(t *testing.T) {
 		}
 	}
 }
+
+// YouTube gives some clients a file of 360p and the rest as playlists.
+func TestPlaylistsFillWhatFilesLack(t *testing.T) {
+	list := func(id string, w, h int, aac string, size int64) platform.Stream {
+		return platform.Stream{ID: id, Container: "mp4", VideoCodec: "avc1.640020", AudioCodec: aac, Width: w, Height: h, FPS: 60,
+			Playlist: &platform.Playlist{Size: size, Video: time.Minute, Audio: time.Minute}}
+	}
+	file := platform.Stream{ID: "18", Container: "mp4", VideoCodec: "avc1.42001E", AudioCodec: "mp4a.40.2", Width: 640, Height: 360, FPS: 30, Size: 9000}
+	m := &platform.Media{Duration: time.Minute, Streams: []platform.Stream{
+		list("91", 256, 144, "mp4a.40.5", 1000), list("93", 640, 360, "mp4a.40.2", 5000), file,
+		list("300", 1280, 720, "mp4a.40.2", 20000), list("301", 1920, 1080, "mp4a.40.2", 40000)}}
+	want := map[int]string{144: "91", 360: "18", 720: "300", 1080: "301"}
+	opts := Options(m)
+	for _, o := range opts {
+		if o.Kind == Video {
+			if o.Streams[0].ID != want[o.Class] {
+				t.Errorf("%dp from %s, want %s", o.Class, o.Streams[0].ID, want[o.Class])
+			}
+			delete(want, o.Class)
+		} else if o.Streams[0].ID != "18" {
+			t.Errorf("%s from %s", o.ID, o.Streams[0].ID)
+		}
+	}
+	if len(want) > 0 {
+		t.Errorf("not offered: %v", want)
+	}
+	if o, _ := Find(opts, "v720-h264-muxed"); o.Size != 20000 || !o.SizeEstimated {
+		t.Errorf("720p size %d, estimated %v", o.Size, o.SizeEstimated)
+	}
+	m.Streams = append(m.Streams[:2:2], m.Streams[3:]...)
+	if a, ok := Find(Options(m), "a-m4a"); !ok || a.Streams[0].ID != "93" {
+		t.Errorf("without a file, the sound comes from %+v", a.Streams)
+	}
+}

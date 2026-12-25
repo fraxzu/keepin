@@ -30,6 +30,7 @@ var core = []string{
 	"media/mp4mux",
 	"media/mp4probe",
 	"media/mp4test",
+	"media/mpegts",
 	"media/webm",
 	"pictures",
 	"planner",

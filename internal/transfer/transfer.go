@@ -240,7 +240,7 @@ func (d *Downloader) Fetch(ctx context.Context, src Source, dst *os.File, start 
 				} else if err == nil || ctx.Err() == nil {
 					// Never gone on from: a later sync that succeeds would
 					// not tell that these bytes are lost.
-					return off, writeError(serr)
+					return off, WriteError(serr)
 				}
 			}
 			if err == nil {
@@ -302,7 +302,7 @@ func (d *Downloader) Fetch(ctx context.Context, src Source, dst *os.File, start 
 		}
 	}
 	if err := dst.Sync(); err != nil {
-		return off, writeError(err)
+		return off, WriteError(err)
 	}
 	return off, nil
 }
@@ -423,7 +423,7 @@ func (d *Downloader) chunk(ctx context.Context, src *Source, dst *os.File, off, 
 				progress(int64(m))
 			}
 			if werr != nil {
-				return written, writeError(werr)
+				return written, WriteError(werr)
 			}
 		}
 		if rerr == io.EOF {
@@ -482,7 +482,7 @@ func (d *Downloader) endOfAnswer(ctx context.Context, cancelReq context.CancelFu
 // back to the progress as negative.
 func rollback(dst *os.File, off, written int64, progress func(int64)) error {
 	if err := dst.Truncate(off); err != nil {
-		return writeError(err)
+		return WriteError(err)
 	}
 	if _, err := dst.Seek(off, io.SeekStart); err != nil {
 		return apperr.Wrap(apperr.Internal, err, "seeking the destination")
@@ -493,8 +493,8 @@ func rollback(dst *os.File, off, written int64, progress func(int64)) error {
 	return nil
 }
 
-// writeError maps a failed write: a full disk has its own code.
-func writeError(err error) error {
+// WriteError maps a failed write: a full disk has its own code.
+func WriteError(err error) error {
 	if isDiskFull(err) {
 		return apperr.Wrap(apperr.DiskFull, err, "writing the download")
 	}

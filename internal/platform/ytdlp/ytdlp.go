@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -596,6 +597,7 @@ func (c *Client) build(ctx context.Context, in info, l link.Link, route, dialNet
 		}
 		m.Streams = append(m.Streams, s)
 	}
+	probe = keepOriginalSound(m, probe)
 	if len(probe) > 0 {
 		probeStats = c.probeAll(ctx, m, probe)
 	}
@@ -682,13 +684,20 @@ func seconds(f float64) time.Duration {
 const unknown = "?"
 
 // stream turns one yt-dlp format into a stream Keepin can transfer, or
-// rejects it: only plain HTTPS files of MP4, M4A or WebM (no HLS or DASH
-// manifests, which would need FFmpeg to join), no watermarked copies, and
+// rejects it: only plain HTTPS files of MP4, M4A or WebM, or a YouTube HLS
+// playlist Keepin can join itself (no other HLS or DASH manifests, which
+// would need FFmpeg), no watermarked copies, and
 // for TikTok no separate audio, which is the catalog song rather than the
 // video's own sound (PRD 6.1).
 func stream(f format, p link.Platform, mediaDur time.Duration) (platform.Stream, string) {
 	if drm(f.HasDRM) {
 		return platform.Stream{}, "drm"
+	}
+	if f.Protocol == "m3u8_native" && p == link.YouTube {
+		if s, ok := playlist(f); ok {
+			return s, ""
+		}
+		return platform.Stream{}, "protocol"
 	}
 	if f.Protocol != "https" || !strings.HasPrefix(f.URL, "https://") {
 		return platform.Stream{}, "protocol"
@@ -742,6 +751,84 @@ func stream(f format, p link.Platform, mediaDur time.Duration) (platform.Stream,
 		s.Bitrate = int64(f.Approx * 8 / mediaDur.Seconds())
 	}
 	return s, ""
+}
+
+// playlist reads one of YouTube's HLS formats of H.264 with AAC. To some
+// clients YouTube gives a file of 360p only, and more than that as a
+// playlist. Its address names the two tracks it is made of, with their
+// bytes, lengths and versions; one that does not is left out, as nothing
+// would tell a later run that it still is the same video.
+func playlist(f format) (platform.Stream, bool) {
+	v, a := codec(f.VCodec), codec(f.ACodec)
+	if !strings.HasPrefix(v, "avc1.") || !strings.HasPrefix(a, "mp4a.") || f.Width <= 0 || f.Height <= 0 {
+		return platform.Stream{}, false
+	}
+	u, err := url.Parse(f.URL)
+	if err != nil || u.Scheme != "https" || !strings.HasSuffix(u.Hostname(), ".googlevideo.com") {
+		return platform.Stream{}, false
+	}
+	video, ok1 := trackOf(u.Path, "sgovp")
+	audio, ok2 := trackOf(u.Path, "sgoap")
+	if !ok1 || !ok2 {
+		return platform.Stream{}, false
+	}
+	return platform.Stream{
+		ID: f.ID, URL: f.URL, Container: "mp4", VideoCodec: v, AudioCodec: a,
+		Width: f.Width, Height: f.Height, FPS: int(f.FPS + 0.5),
+		Bitrate: int64(float64(video.size+audio.size) * 8 / max(video.length, audio.length).Seconds()),
+		Header:  header(f), Identity: "hls-" + video.version + "-" + audio.version,
+		AudioLanguagePref: f.LanguagePreference,
+		Playlist:          &platform.Playlist{Size: video.size + audio.size, Video: video.length, Audio: audio.length},
+	}, true
+}
+
+type track struct {
+	size    int64
+	length  time.Duration
+	version string
+}
+
+// trackOf reads "/<name>/clen=…;dur=…;lmt=…" in the path of a playlist.
+func trackOf(path, name string) (track, bool) {
+	_, rest, found := strings.Cut(path, "/"+name+"/")
+	if !found {
+		return track{}, false
+	}
+	rest, _, _ = strings.Cut(rest, "/")
+	q := map[string]string{}
+	for _, kv := range strings.Split(rest, ";") {
+		k, v, _ := strings.Cut(kv, "=")
+		q[k] = v
+	}
+	size, err1 := strconv.ParseInt(q["clen"], 10, 64)
+	dur, err2 := strconv.ParseFloat(q["dur"], 64)
+	t := track{size, seconds(dur), q["itag"] + "." + q["lmt"]}
+	return t, err1 == nil && err2 == nil && size > 0 && dur > 0 && dur < 1e6 && q["lmt"] != ""
+}
+
+// keepOriginalSound leaves out the playlists of a video with several
+// languages that carry another sound than the preferred one. probe holds
+// positions in m.Streams, and is returned for what is left.
+func keepOriginalSound(m *platform.Media, probe []int) []int {
+	best := math.MinInt
+	for _, s := range m.Streams {
+		if s.Playlist != nil {
+			best = max(best, s.AudioLanguagePref)
+		}
+	}
+	var kept []platform.Stream
+	var left []int
+	for i, s := range m.Streams {
+		if s.Playlist != nil && s.AudioLanguagePref < best {
+			continue
+		}
+		if slices.Contains(probe, i) {
+			left = append(left, len(kept))
+		}
+		kept = append(kept, s)
+	}
+	m.Streams = kept
+	return left
 }
 
 // youtubeIdentity is the version of a YouTube stream: its URL names the
@@ -804,7 +891,7 @@ func codec(c *string) string {
 // needsProbe tells a stream whose MP4 Keepin must read first: codecs,
 // dimensions or size unstated, or a bare "avc1" with no profile.
 func needsProbe(s platform.Stream) bool {
-	if s.Container != "mp4" {
+	if s.Container != "mp4" || s.Playlist != nil {
 		return false
 	}
 	return s.VideoCodec == unknown || s.AudioCodec == unknown || s.Size == 0 ||

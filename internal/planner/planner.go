@@ -247,11 +247,23 @@ func smallestMuxed(streams []platform.Stream) *platform.Stream {
 		if !s.HasVideo() || s.Container != "mp4" || !aacCodec(s.AudioCodec) || videoRank(s.VideoCodec) == 0 {
 			continue
 		}
-		if best == nil || weight(s) < weight(best) {
+		if best == nil || soundBefore(s, best) {
 			best = s
 		}
 	}
 	return best
+}
+
+// soundBefore reports that a is the better one to take the sound from: a
+// file, then a playlist with the better sound (YouTube's small ones have
+// less of it), then the smaller.
+func soundBefore(a, b *platform.Stream) bool {
+	if pa, pb := a.Playlist != nil, b.Playlist != nil; pa != pb {
+		return !pa
+	} else if la, lb := a.AudioCodec == "mp4a.40.2", b.AudioCodec == "mp4a.40.2"; pa && la != lb {
+		return la
+	}
+	return weight(a) < weight(b)
 }
 
 func weight(s *platform.Stream) int64 {
@@ -288,6 +300,10 @@ func better(a, b *Option) bool {
 	}
 	if a.NoAudio != b.NoAudio {
 		return !a.NoAudio
+	}
+	// A file goes on from any byte; a playlist stands in where there is none.
+	if pa, pb := a.Streams[0].Playlist != nil, b.Streams[0].Playlist != nil; pa != pb {
+		return !pa
 	}
 	if a.Muxed != b.Muxed {
 		return a.Muxed
@@ -375,6 +391,9 @@ func size(streams []platform.Stream, d time.Duration) (int64, bool) {
 		switch {
 		case s.Size > 0:
 			total += s.Size
+		case s.Playlist != nil && s.Playlist.Size > 0:
+			total += s.Playlist.Size
+			estimated = true
 		case s.Bitrate > 0 && d > 0:
 			total += int64(float64(s.Bitrate) * d.Seconds() / 8)
 			estimated = true
