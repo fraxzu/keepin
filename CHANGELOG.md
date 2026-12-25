@@ -12,6 +12,25 @@ keeps every version there listed here.
 
 ## [Unreleased]
 
+### Added
+
+- On Windows, Keepin opens with the size and place its window had when it was
+  last closed, maximized if it was, also after *Restart now* for an update. If
+  the screen has changed since, the window is moved back inside it, or opens at
+  its first size when it no longer fits.
+
+### Changed
+
+- The README files give the current sizes of the programs and say which Android
+  versions were tested.
+
+### Removed
+
+- The choice of update channel, *Stable* or *Beta*, in Settings, on Windows and
+  Android. Versions are final ones now, and Keepin offers the next one, whatever
+  was chosen before. A pre-release, should you install one, is offered newer
+  pre-releases as well, up to the final version.
+
 ## [0.5.1] - 2026-12-25
 
 ### Fixed
