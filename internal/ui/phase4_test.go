@@ -606,3 +606,37 @@ func (h *harness) goTo(key ui.Key, want string) {
 	h.tt.Key(ui.Cmd, key)
 	h.until(want, func() bool { return h.tt.HasText(want) })
 }
+
+// A folder that takes no files says so where it was chosen, on the first
+// screen and under a result, until another choice or Abaikan.
+func TestDeniedFolderIsToldWhereChosen(t *testing.T) {
+	const denied = "Keepin tidak bisa menulis ke folder ini."
+	for _, result := range []bool{false, true} {
+		err := errors.New("read-only")
+		h := newP4Harness(t, p4Opts{edit: func(d *Deps) { d.Writable = func(string) error { return err } }})
+		if result {
+			h.search(bunnyURL)
+			h.until("result", func() bool { return h.tt.HasText("1920 × 1080") })
+		}
+		if err := h.tt.Click("Ubah folder tujuan"); err != nil {
+			t.Fatal(err)
+		}
+		h.until("why", func() bool { return h.tt.HasText(denied) })
+		if got := h.tt.Announcements(); !slices.Contains(got, denied) {
+			t.Errorf("announced %q", got)
+		}
+		if h.app.m.folder.Peek() != "" {
+			t.Error("the folder was taken")
+		}
+		h.shot(fmt.Sprintf("63-folder-ditolak-%v", result))
+		if err := h.tt.Click("Abaikan"); err != nil {
+			t.Fatal(err)
+		}
+		h.until("put away", func() bool { return !h.tt.HasText(denied) })
+		h.tt.Click("Ubah folder tujuan")
+		h.until("why again", func() bool { return h.tt.HasText(denied) })
+		err = nil
+		h.tt.Click("Ubah folder tujuan")
+		h.until("taken", func() bool { return h.app.m.folder.Peek() == `D:\Lain` && !h.tt.HasText(denied) })
+	}
+}

@@ -1120,6 +1120,7 @@ func (m *Model) chooseFolder() {
 		c.Post(func() {
 			if err != nil {
 				m.saveErr.Set(m.now("settings.folder.denied"))
+				m.ctx.Announce(m.saveErr.Peek())
 				return
 			}
 			m.folder.Set(dir)
@@ -1613,8 +1614,8 @@ func (m *Model) tellUpdate() {
 }
 
 // dismissUpdate closes the update banner for the version it tells of
-// (Tutup), kept in settings.json; not saved, which is announced and told
-// in Settings, it stays closed for this run.
+// (Tutup), kept in settings.json; not saved, which is announced and told,
+// it stays closed for this run.
 // A download goes on, and Settings offers the update as before.
 func (m *Model) dismissUpdate() {
 	a := m.updOffer()

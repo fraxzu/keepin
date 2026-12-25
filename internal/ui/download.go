@@ -260,6 +260,7 @@ func idleState(m *Model) {
 			ui.Text(m.t("hint.bulk")).Style(bodyText)
 			ui.Text(m.t("platforms.phase3")).Style(metaText, s.MarginTop(4))
 		})
+		saveErrBanner(m)
 		ui.Column().Style(s.Width(s.Fill), s.Gap(0), s.BorderWidth(s.Pad(1, 0, 0, 0)), s.BorderColor(hairline)).Children(func() {
 			settingRow(m.t("dest.label"), func() string { return displayDirIn(m) }, func() {
 				button("secondary", iconFolder, m.t("dest.change"), m.chooseFolder).Style(smallPill).Label(m.t("dest.change.label"))
@@ -345,6 +346,7 @@ func errorState(m *Model) {
 
 // resultState is the preview and the formats of the found media (PRD 5.3).
 func resultState(m *Model, compact func() bool) {
+	saveErrBanner(m)
 	ui.Column().Style(card).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(20), s.Wrap(true)).Children(func() {
 			// The picture keeps its own ratio, with neutral room around it;
