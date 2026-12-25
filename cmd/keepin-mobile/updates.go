@@ -27,6 +27,7 @@ type updater interface {
 	Due() bool
 	Check(ctx context.Context) (*update.Artifact, error)
 	Download(ctx context.Context, progress func(done, total int64)) (string, error)
+	Shutdown(ctx context.Context) error
 }
 
 func newUpdater(root, version string) updater {

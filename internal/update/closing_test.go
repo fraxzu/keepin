@@ -1,0 +1,164 @@
+package update
+
+import (
+	"context"
+	"crypto/ed25519"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"keepin.my.id/desktop/internal/dataclean"
+	"keepin.my.id/desktop/internal/owned"
+)
+
+// bigApp is more than what a download confirms first (256 KiB), and stalls
+// after stallAt bytes where a test cuts it, the last of them unconfirmed.
+var bigApp = []byte(strings.Repeat("Keepin 0.5.0 ", 80000))
+
+const stallAt = 600 << 10
+
+// inData is a checker with its folder in the data folder, as Keepin has it.
+func inData(h *host, s signer, data string, at time.Time) *Checker {
+	return New(Config{URL: h.srv.URL + "/manifest.json", Keys: Keys{Public: map[string]ed25519.PublicKey{KeyID(s.pub): s.pub}, Threshold: 1},
+		Running: "0.4.0", Dir: filepath.Join(data, "updates"), HTTP: h.srv.Client(), Now: func() time.Time { return at }, Owned: owned.Open(data, nil)})
+}
+
+// cutting starts the download of bigApp and returns once stallAt bytes of it
+// are on disk, with the part's path and what the download ends with.
+func cutting(t *testing.T, h *host, c *Checker) (part string, ended <-chan error) {
+	t.Helper()
+	h.mu.Lock()
+	h.stall = stallAt
+	h.mu.Unlock()
+	if _, err := c.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	end := make(chan error, 1)
+	go func() {
+		_, err := c.Download(ctx, nil)
+		end <- err
+	}()
+	part = filepath.Join(c.cfg.Dir, c.downloadName(*c.State().Available)+".part")
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if fi, err := os.Stat(part); err == nil && fi.Size() == stallAt {
+			return part, end
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the download never got to where it stalls")
+		}
+	}
+}
+
+func files(t *testing.T, dir string) (names []string) {
+	t.Helper()
+	filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			names = append(names, d.Name())
+		}
+		return nil
+	})
+	return names
+}
+
+// Keepin closes during the download of an update: it stops, nothing of it
+// stays, nothing more is asked of the server, and removing the data at
+// uninstall leaves no file.
+func TestClosingDuringADownloadLeavesNothing(t *testing.T) {
+	h, s, data := newHost(t), newSigner(t), t.TempDir()
+	h.publish(t, s, 7, "0.5.0", bigApp)
+	c := inData(h, s, data, now)
+	part, ended := cutting(t, h, c)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := c.Shutdown(ctx); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	if _, err := os.Lstat(part); err == nil {
+		t.Error("the part stayed")
+	}
+	select {
+	case err := <-ended:
+		if err == nil {
+			t.Error("the stopped download finished")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the download goes on")
+	}
+	if _, _, ok := c.ReadyToApply(); ok {
+		t.Error("a cut download is ready")
+	}
+	if _, err := c.Download(context.Background(), nil); err == nil || h.served != 1 {
+		t.Errorf("a download after closing: %v, served %d", err, h.served)
+	}
+	before := c.State()
+	if _, err := c.Check(context.Background()); err == nil || c.State().Failure != "" || !c.State().CheckedAt.Equal(before.CheckedAt) {
+		t.Errorf("a check cut by closing is kept as failed: %v, %+v", err, c.State())
+	}
+	if _, err := dataclean.Remove(data); err != nil {
+		t.Error(err)
+	}
+	if left := files(t, data); len(left) != 0 {
+		t.Errorf("after an uninstall: %q", left)
+	}
+}
+
+// Keepin ended by force during the download leaves a part whose last bytes
+// nothing proves. It is set aside, and goes once the same release is
+// downloaded and verified; a file the user put in its place stays.
+func TestADownloadCutByForceGoesWithTheNext(t *testing.T) {
+	h, s, data := newHost(t), newSigner(t), t.TempDir()
+	h.publish(t, s, 7, "0.5.0", bigApp)
+	c := inData(h, s, data, now)
+	part, _ := cutting(t, h, c)
+	// The data folder as the end of the process leaves it.
+	killed, changed := t.TempDir(), t.TempDir()
+	for _, to := range []string{killed, changed} {
+		if err := os.CopyFS(to, os.DirFS(data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := c.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	h.mu.Lock()
+	h.stall = 0
+	h.mu.Unlock()
+	os.WriteFile(filepath.Join(changed, "updates", filepath.Base(part)), []byte("milik pengguna"), 0o644)
+
+	for _, dir := range []string{killed, changed} {
+		next := inData(h, s, dir, now.Add(25*time.Hour))
+		if _, err := next.Check(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := next.Download(context.Background(), nil); err != nil {
+			t.Fatal(err)
+		}
+		left, _ := filepath.Glob(filepath.Join(dir, "staging", "kept", "*"))
+		if dir == killed && len(left) != 0 {
+			t.Errorf("the cut download stayed: %q", left)
+		}
+		if dir == changed {
+			if len(left) != 1 {
+				t.Fatalf("the user's file is gone: %q", left)
+			}
+			if b, _ := os.ReadFile(left[0]); string(b) != "milik pengguna" {
+				t.Errorf("the user's file holds %q", b)
+			}
+		}
+		if _, _, ok := next.ReadyToApply(); !ok {
+			t.Error("the download is not ready")
+		}
+	}
+	if _, err := dataclean.Remove(killed); err != nil {
+		t.Error(err)
+	}
+	if left := files(t, killed); len(left) != 0 {
+		t.Errorf("after an uninstall: %q", left)
+	}
+}

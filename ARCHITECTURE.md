@@ -128,7 +128,9 @@ Keepin's bytes. A new file that got no byte is removed as it closes.
 When Keepin closes, component downloads stop as the download jobs do,
 confirming all they wrote, so the next start goes on from them; a
 Keepin ended by force between two confirms leaves its partial whole,
-and the download starts over.
+and the download starts over. The download of an update stops too, with
+nothing left of it; what a Keepin ended by force left of one goes once the
+same release is downloaded and verified, and starts with exactly its bytes.
 
 The state files (`settings.json`, `history.json` and the rest) are written
 through a copy named `.<name>-<random>-<SHA-256 of its content>.tmp`. A

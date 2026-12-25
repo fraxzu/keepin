@@ -2,6 +2,8 @@ package update
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -138,6 +140,9 @@ type Checker struct {
 	channel string
 	// busy keeps one check or download at a time.
 	busy sync.Mutex
+	// open is done once Keepin closes (Shutdown).
+	open  context.Context
+	close context.CancelFunc
 }
 
 // New returns a checker of cfg, reading what an earlier run kept. A
@@ -162,6 +167,7 @@ func New(cfg Config) *Checker {
 	}
 	c := &Checker{cfg: cfg, file: fsutil.StateFile{Path: filepath.Join(cfg.Dir, "update.json"), Schema: 1, Replace: cfg.Replace},
 		channel: cfg.Channel}
+	c.open, c.close = context.WithCancel(context.Background())
 	if !ValidChannel(c.channel) {
 		c.channel = DefaultChannel(cfg.Running)
 	}
@@ -318,6 +324,33 @@ func (c *Checker) ReadyToApply() (string, *Artifact, bool) {
 	return filepath.Join(c.cfg.Dir, st.Ready), st.Available, true
 }
 
+// Shutdown stops the check or download under way because Keepin closes, and
+// starts no other. It waits for it to end, at most until ctx is done: a
+// download cut by the end of the process would leave a file whose last bytes
+// nothing proves are Keepin's, and that nothing would then remove.
+func (c *Checker) Shutdown(ctx context.Context) error {
+	c.close()
+	ended := make(chan struct{})
+	go func() {
+		c.busy.Lock()
+		c.busy.Unlock()
+		close(ended)
+	}()
+	select {
+	case <-ended:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// untilClosed returns ctx, done as well once Keepin closes.
+func (c *Checker) untilClosed(ctx context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(c.open, cancel)
+	return ctx, func() { stop(); cancel() }
+}
+
 // ext is what the product's releases are.
 func (c *Checker) ext() string {
 	if c.cfg.Product == Android {
@@ -398,6 +431,8 @@ func (c *Checker) Check(ctx context.Context) (*Artifact, error) {
 	}
 	c.busy.Lock()
 	defer c.busy.Unlock()
+	ctx, cancel := c.untilClosed(ctx)
+	defer cancel()
 	ch := c.channel
 	c.mu.Lock()
 	last := floorOf(c.st, ch)
@@ -413,6 +448,9 @@ func (c *Checker) Check(ctx context.Context) (*Artifact, error) {
 	// manifest names it. The signed manifest says nothing newer is there.
 	if errors.Is(err, ErrDowngrade) && m != nil {
 		err, newer = nil, false
+	}
+	if err != nil && c.open.Err() != nil {
+		return nil, err // cut by closing: no failure to keep
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -552,6 +590,11 @@ func (c *Checker) Download(ctx context.Context, progress func(done, total int64)
 	}
 	c.busy.Lock()
 	defer c.busy.Unlock()
+	ctx, cancel := c.untilClosed(ctx)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	st := c.State() // an older or current app is not offered here
 	if st.Available == nil {
 		return "", errors.New("update: nothing newer to download")
@@ -620,7 +663,36 @@ func (c *Checker) Download(ctx context.Context, progress func(done, total int64)
 	if err != nil {
 		return "", err
 	}
+	c.removeCut(name)
 	return final, nil
+}
+
+// removeCut removes what a Keepin ended by force left of the download name:
+// set aside whole, as its last bytes were not confirmed, it is Keepin's now
+// that the verified release starts with exactly them. Another file stays.
+func (c *Checker) removeCut(name string) {
+	kept := filepath.Join(c.cfg.Owned.Dir(), "staging", "kept")
+	entries, _ := os.ReadDir(kept)
+	for _, e := range entries {
+		if !e.Type().IsRegular() || !strings.HasSuffix(e.Name(), "-"+name+".part") {
+			continue
+		}
+		fi, err := e.Info()
+		if err != nil {
+			continue
+		}
+		f, err := os.Open(filepath.Join(c.cfg.Dir, name))
+		if err != nil {
+			return
+		}
+		h := sha256.New()
+		n, err := io.Copy(h, io.LimitReader(f, fi.Size()))
+		f.Close()
+		rel := c.rel(filepath.Join(kept, e.Name()))
+		if err == nil && n == fi.Size() && c.cfg.Owned.SealIf(rel, hex.EncodeToString(h.Sum(nil)), n) {
+			_, _ = c.cfg.Owned.Remove(rel)
+		}
+	}
 }
 
 func (c *Checker) downloadTo(ctx context.Context, a Artifact, part string, progress func(done, total int64)) error {

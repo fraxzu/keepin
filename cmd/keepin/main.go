@@ -372,6 +372,13 @@ func main() {
 		updates = update.New(update.Config{URL: manifests, Keys: keys, Running: version,
 			Dir: updDir, Replace: hostfs.Replace, Skip: func(a update.Artifact) bool { return apply.Refused(a.SHA256) }, Owned: ledger})
 		deps.Updates = updates
+		// An update being downloaded stops with nothing left of it, also as
+		// Windows ends the session, when Run may not return.
+		mygo.App.OnQuit(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_ = updates.Shutdown(ctx)
+		})
 		if updates.On() && apply.Exe() != "" {
 			deps.Restart = func() {
 				restart.Store(true)
