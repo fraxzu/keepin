@@ -170,6 +170,9 @@ type Updates interface {
 	State() update.State
 	Check(ctx context.Context) (*update.Artifact, error)
 	Download(ctx context.Context, progress func(done, total int64)) (string, error)
+	// DownloadDue reports that a download that did not finish may be tried
+	// again by itself.
+	DownloadDue() bool
 }
 
 // Diag is the local diagnostics log: diag.Log.
@@ -1676,11 +1679,16 @@ func (m *Model) setAutoUpdate(on bool) {
 
 // AutoCheck runs the day's update check when it is due and the user
 // lets Keepin check by itself; the host calls it once the window shows,
-// so it never holds up the start (PRD 9.4).
+// so it never holds up the start (PRD 9.4). Between two checks, a download
+// that did not finish is tried again.
 func (a *App) AutoCheck(due bool) {
 	a.m.tellUpdate() // one found by an earlier run
-	if a.m.autoUpd.Peek() && due {
+	switch {
+	case !a.m.autoUpd.Peek():
+	case due:
 		a.m.checkUpdate(true)
+	case a.m.d.Updates != nil && a.m.d.Updates.DownloadDue():
+		a.m.downloadUpdate()
 	}
 }
 

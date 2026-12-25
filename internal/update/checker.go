@@ -27,7 +27,7 @@ const Every = 24 * time.Hour
 // maxManifest bounds a manifest download.
 const maxManifest = 64 << 10
 
-// retryAfter is how soon a failed check is tried again.
+// retryAfter is how soon a failed check or download is tried again.
 const retryAfter = time.Hour
 
 // ErrOff marks a Keepin built without an update channel: no address or
@@ -127,6 +127,9 @@ type State struct {
 	Available *Artifact `json:"available,omitempty"`
 	// Ready names the verified download of Available, in Dir.
 	Ready string `json:"ready,omitempty"`
+	// TriedAt is when a download of Available began that did not finish:
+	// it failed, or Keepin closed or was ended meanwhile.
+	TriedAt time.Time `json:"triedAt,omitempty"`
 }
 
 // Checker checks for and downloads updates. Its methods are safe for
@@ -188,7 +191,7 @@ func New(cfg Config) *Checker {
 		if switched {
 			c.adoptReadyLocked(c.st) // so that it goes below
 			c.st.CheckedAt, c.st.FailedAt, c.st.Failure = time.Time{}, time.Time{}, ""
-			c.st.Available, c.st.Ready = nil, ""
+			c.st.Available, c.st.Ready, c.st.TriedAt = nil, "", time.Time{}
 			c.st.Channel = c.channel
 		}
 		// An offer no longer newer (it is the version now running) or
@@ -383,16 +386,30 @@ func (c *Checker) verifyOffer(st State) error {
 }
 
 // Due reports whether a check is due: none yet, the last a day ago, and
-// no failed one within the hour.
+// no failed one within the hour, nor a failed download, which the host may
+// try again after it.
 func (c *Checker) Due() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.cfg.Now()
-	// A time still to come was written while the clock was wrong.
-	if !c.st.FailedAt.IsZero() && !c.st.FailedAt.After(now) && c.st.FailedAt.After(c.st.CheckedAt) && now.Sub(c.st.FailedAt) < retryAfter {
+	if withinRetry(c.st.TriedAt, now) || c.st.FailedAt.After(c.st.CheckedAt) && withinRetry(c.st.FailedAt, now) {
 		return false
 	}
 	return c.st.CheckedAt.IsZero() || c.st.CheckedAt.After(now) || now.Sub(c.st.CheckedAt) >= Every
+}
+
+// DownloadDue reports whether a download that did not finish is due again,
+// an hour after it began. One never begun is not: the user may have only
+// asked whether there is a newer version.
+func (c *Checker) DownloadDue() bool {
+	st := c.State()
+	return c.On() && st.Available != nil && st.Ready == "" && !st.TriedAt.IsZero() && !withinRetry(st.TriedAt, c.cfg.Now())
+}
+
+// withinRetry reports whether what failed at t waits before it is tried
+// again. A time still to come was written while the clock was wrong.
+func withinRetry(t, now time.Time) bool {
+	return !t.IsZero() && !t.After(now) && now.Sub(t) < retryAfter
 }
 
 // manifestCopy is ch's last valid manifest kept, in Dir: manifest.json
@@ -476,12 +493,12 @@ func (c *Checker) Check(ctx context.Context) (*Artifact, error) {
 	c.adoptReadyLocked(next) // before it may stop being the one ready
 	if newer && c.offered(m.App) {
 		if next.Available == nil || *next.Available != m.App {
-			next.Ready = "" // another release: an earlier download is not it
+			next.Ready, next.TriedAt = "", time.Time{} // another release: an earlier download is not it
 		}
 		a := m.App
 		next.Available = &a
 	} else {
-		next.Available, next.Ready = nil, ""
+		next.Available, next.Ready, next.TriedAt = nil, "", time.Time{}
 	}
 	// Keep the signed proof before advertising the offer. If saving
 	// update.json fails, the copy still protects the floor on restart.
@@ -642,7 +659,18 @@ func (c *Checker) Download(ctx context.Context, progress func(done, total int64)
 			return "", fmt.Errorf("%w: %s", owned.ErrForeign, name)
 		}
 	}
-	err := c.downloadTo(ctx, a, part, progress)
+	// Recorded before the server is asked, so that the end of the process
+	// counts too, and what cannot be recorded is not fetched in vain.
+	c.mu.Lock()
+	next := c.st
+	next.TriedAt = c.cfg.Now().UTC()
+	err := c.saveLocked(next)
+	c.st.TriedAt = next.TriedAt
+	c.mu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	err = c.downloadTo(ctx, a, part, progress)
 	if err == nil {
 		err = c.cfg.Owned.Rename(c.rel(part), c.rel(final))
 	}
@@ -654,9 +682,9 @@ func (c *Checker) Download(ctx context.Context, progress func(done, total int64)
 		return "", err
 	}
 	c.mu.Lock()
-	next := c.st
+	next = c.st
 	if next.Available != nil && *next.Available == a {
-		next.Ready = name
+		next.Ready, next.TriedAt = name, time.Time{}
 	}
 	err = c.saveLocked(next)
 	c.mu.Unlock()

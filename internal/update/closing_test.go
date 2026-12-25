@@ -162,3 +162,133 @@ func TestADownloadCutByForceGoesWithTheNext(t *testing.T) {
 		t.Errorf("after an uninstall: %q", left)
 	}
 }
+
+// A download that fails, is cut by closing or by the end of the process is
+// due again an hour after it began, across starts too, and no check with its
+// own download comes sooner. One that finished is not, nor a release that
+// was only found.
+func TestACutDownloadIsDueAgainAfterAnHour(t *testing.T) {
+	h, s, data := newHost(t), newSigner(t), t.TempDir()
+	h.publish(t, s, 7, "0.5.0", bigApp)
+	c := inData(h, s, data, now)
+	_, ended := cutting(t, h, c)
+	killed := t.TempDir()
+	if err := os.CopyFS(killed, os.DirFS(data)); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := c.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	<-ended
+	h.mu.Lock()
+	h.stall = 0
+	h.mu.Unlock()
+	for _, dir := range []string{data, killed} {
+		if inData(h, s, dir, now.Add(retryAfter-time.Minute)).DownloadDue() {
+			t.Error("due again within the hour")
+		}
+		later := inData(h, s, dir, now.Add(retryAfter))
+		if !later.DownloadDue() || later.Due() {
+			t.Fatalf("an hour later: download due %v, check due %v", later.DownloadDue(), later.Due())
+		}
+		// The server fails: again an hour later, not before.
+		h.mu.Lock()
+		good := h.app
+		h.app = []byte("something else")
+		h.mu.Unlock()
+		if _, err := later.Download(context.Background(), nil); err == nil {
+			t.Fatal("another content was taken")
+		}
+		h.mu.Lock()
+		h.app = good
+		h.mu.Unlock()
+		if later.DownloadDue() {
+			t.Error("due again right after it failed")
+		}
+		last := inData(h, s, dir, now.Add(2*retryAfter))
+		if !last.DownloadDue() {
+			t.Fatal("not due an hour after it failed")
+		}
+		if _, err := last.Download(context.Background(), nil); err != nil {
+			t.Fatal(err)
+		}
+		if last.DownloadDue() || inData(h, s, dir, now.Add(9*retryAfter)).DownloadDue() {
+			t.Error("due again once it is ready")
+		}
+	}
+}
+
+func TestDownloadDue(t *testing.T) {
+	h, s, data := newHost(t), newSigner(t), t.TempDir()
+	h.publish(t, s, 7, "0.5.0", []byte("Keepin 0.5.0"))
+	at := now
+	c := inData(h, s, data, now)
+	c.cfg.Now = func() time.Time { return at }
+	if _, err := c.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if at = now.Add(2 * retryAfter); c.DownloadDue() {
+		t.Error("a release that was only found is downloaded by itself")
+	}
+	fail := func() {
+		t.Helper()
+		h.mu.Lock()
+		h.app = []byte("something else")
+		h.mu.Unlock()
+		if _, err := c.Download(context.Background(), nil); err == nil {
+			t.Fatal("another content was taken")
+		}
+	}
+	// The day's check, which downloads too, waits out the hour as well.
+	at = now.Add(Every - 10*time.Minute)
+	fail()
+	if at = now.Add(Every); c.Due() {
+		t.Error("the day's check is due minutes after a download that failed")
+	}
+	if at = now.Add(Every + retryAfter); !c.Due() || !c.DownloadDue() {
+		t.Error("nothing is due an hour after it")
+	}
+	// Tried while the clock was years ahead.
+	if at = now.AddDate(-4, 0, 0); !c.DownloadDue() {
+		t.Error("a download in the future stops the next")
+	}
+	// Another release found since was not tried.
+	at = now.Add(Every)
+	h.publish(t, s, 8, "0.6.0", []byte("Keepin 0.6.0"))
+	if _, err := c.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if at = now.Add(Every + 2*retryAfter); c.DownloadDue() {
+		t.Error("another release is downloaded by itself")
+	}
+	// State that cannot be saved: the server is not asked for the app.
+	served := h.served
+	c.cfg.Replace, c.file.Replace = nil, func(string, string) error { return os.ErrPermission }
+	if _, err := c.Download(context.Background(), nil); err == nil || h.served != served {
+		t.Errorf("downloaded what could not be recorded: %v, served %d", err, h.served-served)
+	}
+}
+
+// A build that follows another channel than the one kept checks it at once,
+// whatever download the other had going.
+func TestACutDownloadOfAnotherChannelHoldsNothingUp(t *testing.T) {
+	h, s, data := newHost(t), newSigner(t), t.TempDir()
+	h.publish(t, s, 7, "0.5.0", bigApp)
+	c := inData(h, s, data, now)
+	h.mu.Lock()
+	h.app = []byte("something else")
+	h.mu.Unlock()
+	if _, err := c.Check(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Download(context.Background(), nil); err == nil {
+		t.Fatal("another content was taken")
+	}
+	cfg := c.cfg
+	cfg.Running = "0.4.0-beta.1"
+	if b := New(cfg); b.Channel() != ChannelBeta || !b.Due() || b.DownloadDue() {
+		t.Errorf("on %s: check due %v, download due %v", b.Channel(), b.Due(), b.DownloadDue())
+	}
+}
