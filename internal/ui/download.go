@@ -109,6 +109,8 @@ func downloadScreen(m *Model, root ui.Element) {
 			// The quality and the one Download stay in view while the
 			// formats scroll below, also in a narrow window.
 			ui.Show(func() bool { return m.state.Get() == lkResult }, func() { pickRow(m) })
+			// Not above the card, where scrolling to its folder hides it.
+			ui.Show(func() bool { return m.state.Get() == lkResult }, func() { saveErrBanner(m) })
 			ui.Show(func() bool { return m.state.Get() == lkResult && needsFor(m) != "" }, func() { needsNote(m) })
 		})
 		ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
@@ -260,6 +262,7 @@ func idleState(m *Model) {
 			ui.Text(m.t("hint.bulk")).Style(bodyText)
 			ui.Text(m.t("platforms.phase3")).Style(metaText, s.MarginTop(4))
 		})
+		saveErrBanner(m)
 		ui.Column().Style(s.Width(s.Fill), s.Gap(0), s.BorderWidth(s.Pad(1, 0, 0, 0)), s.BorderColor(hairline)).Children(func() {
 			settingRow(m.t("dest.label"), func() string { return displayDirIn(m) }, func() {
 				button("secondary", iconFolder, m.t("dest.change"), m.chooseFolder).Style(smallPill).Label(m.t("dest.change.label"))

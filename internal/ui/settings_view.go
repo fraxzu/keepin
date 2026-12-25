@@ -12,6 +12,16 @@ import (
 
 var themeOrder = []string{settings.ThemeSystem, settings.ThemeLight, settings.ThemeDark}
 
+// saveErrBanner tells of a setting that was not saved or a folder that was
+// refused, on each screen that offers to change one, until it is put away.
+func saveErrBanner(m *Model) {
+	ui.Show(func() bool { return m.saveErr.Get() != "" }, func() {
+		banner(kindError, func() string { return m.saveErr.Get() }, nil, func() {
+			button("ghost", nil, m.t("bulk.ignore"), func() { m.saveErr.Set("") }).Style(smallPill)
+		})
+	})
+}
+
 // settingsScreen saves each change as it is made, shows a failed save and
 // puts the view back to what is saved (PRD 5.5). Groups of Phase 3–5 say
 // when they arrive.
@@ -19,11 +29,7 @@ func settingsScreen(m *Model) {
 	ui.ScrollView().Style(fill).Children(func() {
 		ui.Column().Style(s.Width(s.Fill), s.MaxWidth(760), s.Padding(contentPad), s.Gap(28)).Children(func() {
 			ui.Text(m.t("settings.title")).Style(titleText).Role(ui.RoleHeading).Level(1)
-			ui.Show(func() bool { return m.saveErr.Get() != "" }, func() {
-				banner(kindError, func() string { return m.saveErr.Get() }, nil, func() {
-					button("ghost", nil, m.t("bulk.ignore"), func() { m.saveErr.Set("") }).Style(smallPill)
-				})
-			})
+			saveErrBanner(m)
 
 			group(m.t("settings.downloads"), func() {
 				settingRow(m.t("settings.folder"), func() string { return displayDirIn(m) }, func() {

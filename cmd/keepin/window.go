@@ -260,3 +260,17 @@ func displayPixels(displays []mygo.Display, i int) (bounds, work pixelRect) {
 	return pixelRect{x, y, float64(b.Width) * s, float64(b.Height) * s},
 		pixelRect{x + float64(a.X-b.X)*s, y + float64(a.Y-b.Y)*s, float64(a.Width) * s, float64(a.Height) * s}
 }
+
+// askClose keeps win open and asks first. The question is drawn in the
+// window, so one that is minimized or behind others comes to the front with
+// it; not while win closes, as a session that ends takes it away anyway.
+func askClose(win interface {
+	Update(func())
+	Focus()
+}, e *mygo.CloseEvent, ask func()) {
+	e.PreventDefault()
+	win.Update(func() {
+		ask()
+		win.Focus()
+	})
+}

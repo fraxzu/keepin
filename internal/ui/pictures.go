@@ -2,6 +2,7 @@ package ui
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -25,8 +26,9 @@ type Pictures interface {
 	OnChange(fn func(key string))
 }
 
-// shownPictures is how many decoded pictures stay in memory, and
-// pictureSide their longer side: what a card of the gallery shows.
+// shownPictures is how many decoded pictures stay in memory, more only
+// while more are on the screen's list, and pictureSide their longer side:
+// what a card of the gallery shows.
 const (
 	shownPictures = 60
 	pictureSide   = 640
@@ -105,6 +107,7 @@ func (m *Model) tidyPictures() {
 	}
 	m.picKeys = now
 	if len(gone) > 0 {
+		m.picOrder = slices.DeleteFunc(m.picOrder, func(k string) bool { return m.pics[k] == nil })
 		go func() {
 			for _, k := range gone {
 				m.d.Pictures.Remove(k)
@@ -124,13 +127,40 @@ func (m *Model) picture(key string) *ui.Bitmap {
 		sig = ui.NewSignal[*ui.Bitmap](nil)
 		m.pics[key] = sig
 		m.picOrder = append(m.picOrder, key)
-		if len(m.picOrder) > shownPictures {
-			delete(m.pics, m.picOrder[0])
-			m.picOrder = m.picOrder[1:]
-		}
+		m.trimPictures()
 		m.loadPicture(key, sig)
 	}
 	return sig.Get()
+}
+
+// holdPicture keeps the picture key names in memory while what calls it
+// shows: put away, a row of the queue would read it again at once, and put
+// away another's, with every number that moves.
+func (m *Model) holdPicture(key func() string) {
+	ui.Effect(func() {
+		k := key()
+		m.picUses[k]++
+		ui.OnCleanup(func() {
+			if m.picUses[k]--; m.picUses[k] <= 0 {
+				delete(m.picUses, k)
+			}
+			m.trimPictures()
+		})
+	})
+}
+
+// trimPictures puts away the oldest pictures nothing shows, down to
+// shownPictures.
+func (m *Model) trimPictures() {
+	for i := 0; i < len(m.picOrder) && len(m.picOrder) > shownPictures; {
+		k := m.picOrder[i]
+		if m.picUses[k] > 0 {
+			i++
+			continue
+		}
+		delete(m.pics, k)
+		m.picOrder = slices.Delete(m.picOrder, i, i+1)
+	}
 }
 
 func (m *Model) loadPicture(key string, sig *ui.Signal[*ui.Bitmap]) {
@@ -195,8 +225,10 @@ func thumb(m *Model, key, title func() string, audio func() bool, size ...s.Attr
 
 // cover is the picture itself, or its stand-in.
 func cover(m *Model, key func() string, audio func() bool, fit ui.Fit) {
-	ui.Show(func() bool { return m.picture(key()) != nil }, func() {
-		ui.Image(func() ui.ImageSource { return m.picture(key()) }).Fit(fit).Style(fill)
+	k := ui.NewMemo(key).Get // the same as the job's numbers move
+	m.holdPicture(k)
+	ui.Show(func() bool { return m.picture(k()) != nil }, func() {
+		ui.Image(func() ui.ImageSource { return m.picture(k()) }).Fit(fit).Style(fill)
 	}, func() {
 		ui.Column().Style(fill, s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 			ui.Show(audio, func() {

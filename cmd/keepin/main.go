@@ -425,8 +425,7 @@ func main() {
 			if app != nil && app.Running() {
 				// A restart is only for a close with no job running.
 				restart.Store(false)
-				e.PreventDefault()
-				win.Update(app.AskClose)
+				askClose(win, e, app.AskClose)
 			}
 		})
 		// The day's update check, once the window shows: it never holds

@@ -569,3 +569,109 @@ func TestFailedCheckIsShownAsFailed(t *testing.T) {
 		t.Errorf("diagnostics: %+v", ev)
 	}
 }
+
+// The time left to the next try counts down between two snapshots, and
+// nothing keeps time once no job waits for one, or the window is away.
+func TestRetryCountsDown(t *testing.T) {
+	now := p4Now
+	net := p4Job(1, "Menunggu", jobs.WaitingNetwork)
+	net.Err, net.RetryAt = apperr.Offline, now.Add(2*time.Minute)
+	h := newP4Harness(t, p4Opts{jobs: []jobs.Job{net}, edit: func(d *Deps) { d.Clock = func() time.Time { return now } }})
+	pass := func(d time.Duration) { now = now.Add(d); h.tt.Advance(d) }
+	h.goTo(ui.KeyJ, "coba lagi dalam 02:00")
+	pass(time.Second)
+	h.hasAll("coba lagi dalam 01:59")
+	pass(99 * time.Second)
+	h.hasAll("coba lagi dalam 00:20")
+
+	h.tt.SetWindowHidden(true)
+	if n := h.tt.Timers(); n != 0 {
+		t.Errorf("%d timers run while the window is away", n)
+	}
+	pass(10 * time.Second)
+	h.tt.SetWindowHidden(false)
+	pass(time.Second)
+	h.hasAll("coba lagi dalam 00:09")
+
+	net.State, net.RetryAt = jobs.Paused, time.Time{}
+	h.jobs.set([]jobs.Job{net})
+	h.until("paused", func() bool { return h.tt.HasText("Dijeda") })
+	if n := h.tt.Timers(); n != 0 {
+		t.Errorf("%d timers run with no job waiting", n)
+	}
+}
+
+func (h *harness) goTo(key ui.Key, want string) {
+	h.t.Helper()
+	h.tt.Key(ui.Cmd, key)
+	h.until(want, func() bool { return h.tt.HasText(want) })
+}
+
+// A folder that takes no files says so where it was chosen, on the first
+// screen and under a result, until another choice or Abaikan.
+func TestDeniedFolderIsToldWhereChosen(t *testing.T) {
+	const denied = "Keepin tidak bisa menulis ke folder ini."
+	for _, result := range []bool{false, true} {
+		err := errors.New("read-only")
+		h := newP4Harness(t, p4Opts{edit: func(d *Deps) { d.Writable = func(string) error { return err } }})
+		if result {
+			h.search(bunnyURL)
+			h.until("result", func() bool { return h.tt.HasText("1920 × 1080") })
+		}
+		if err := h.tt.Click("Ubah folder tujuan"); err != nil {
+			t.Fatal(err)
+		}
+		h.until("why", func() bool { return h.tt.HasText(denied) })
+		if got := h.tt.Announcements(); !slices.Contains(got, denied) {
+			t.Errorf("announced %q", got)
+		}
+		if h.app.m.folder.Peek() != "" {
+			t.Error("the folder was taken")
+		}
+		h.shot(fmt.Sprintf("63-folder-ditolak-%v", result))
+		if err := h.tt.Click("Abaikan"); err != nil {
+			t.Fatal(err)
+		}
+		h.until("put away", func() bool { return !h.tt.HasText(denied) })
+		h.tt.Click("Ubah folder tujuan")
+		h.until("why again", func() bool { return h.tt.HasText(denied) })
+		err = nil
+		h.tt.Click("Ubah folder tujuan")
+		h.until("taken", func() bool { return h.app.m.folder.Peek() == `D:\Lain` && !h.tt.HasText(denied) })
+	}
+}
+
+// Under a result the button is in the part that scrolls: the reason shows
+// whole however far that is scrolled, also in the smallest window.
+func TestDeniedFolderIsToldInAScrolledResult(t *testing.T) {
+	const denied = "Keepin tidak bisa menulis ke folder ini."
+	for _, size := range [][2]float32{{960, 680}, {560, 480}, {560, 420}} {
+		clicked := 0
+		for _, by := range []float32{0, 90, 180, 240} {
+			h := newP4Harness(t, p4Opts{w: size[0], h: size[1], edit: func(d *Deps) {
+				d.Writable = func(string) error { return errors.New("read-only") }
+			}})
+			h.search(bunnyURL)
+			h.until("result", func() bool { return h.tt.HasText("1920 × 1080") })
+			h.tt.Scroll(ui.Point{X: size[0] - 200, Y: size[1] - 100}, 0, by)
+			h.tt.Frame()
+			if h.tt.Click("Ubah folder tujuan") != nil {
+				continue // scrolled out of view
+			}
+			clicked++
+			h.until("why", func() bool { return h.tt.HasText(denied) })
+			h.tt.Frame()
+			// Bounds is only what shows of it.
+			whole, _ := h.tt.Find(denied)
+			if a, ok := h.tt.AccessByRole(ui.RoleAlert, denied); !ok || a.Bounds.H < whole.H || whole.H == 0 {
+				t.Errorf("%v scrolled by %v: shows %+v of %+v", size, by, a.Bounds, whole)
+			}
+			if err := h.tt.Click("Abaikan"); err != nil {
+				t.Errorf("%v scrolled by %v: %v", size, by, err)
+			}
+		}
+		if clicked == 0 {
+			t.Errorf("%v: the button was never in view", size)
+		}
+	}
+}

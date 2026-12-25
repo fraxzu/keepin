@@ -302,7 +302,8 @@ type Model struct {
 	// layout is how the queue and the history are laid out, preview the key
 	// of the video shown large ("" for none), playErr whether its file
 	// could not be opened. pics holds the pictures in memory, oldest first
-	// in picOrder, and picKeys what the queue and the history name.
+	// in picOrder, picUses how many show each, and picKeys what the queue
+	// and the history name.
 	layout *ui.Signal[string]
 	tint   *ui.Signal[string] // the colors, one of settings.Tints
 	font   *ui.Signal[string] // the typeface, one of settings.Fonts
@@ -317,6 +318,7 @@ type Model struct {
 	playErr   *ui.Signal[bool]
 	pics      map[string]*ui.Signal[*ui.Bitmap]
 	picOrder  []string
+	picUses   map[string]int
 	picKeys   map[string]bool
 
 	// notify is whether the end of the queue is told while another window
@@ -335,6 +337,8 @@ type Model struct {
 	asked string
 	// known keeps the states announced, to announce each change once.
 	known map[int]jobs.State
+	// seconds moves each second while a job counts down to its next try.
+	seconds *ui.Signal[int]
 	// starting holds the components whose install the model asked for and
 	// whose status does not show it yet, so one need asks once.
 	starting map[components.Name]bool
@@ -374,6 +378,7 @@ func newModel(d Deps) *Model {
 		need:        ui.NewSignal[components.Name](""),
 		toolErr:     ui.NewSignal(""),
 		known:       map[int]jobs.State{},
+		seconds:     ui.NewSignal(0),
 		hist:        ui.NewSignalFunc([]history.Entry(nil), nil),
 		histQuery:   ui.NewSignal(""),
 		histPlat:    ui.NewSignal(""),
@@ -409,6 +414,7 @@ func newModel(d Deps) *Model {
 		preview:     ui.NewSignal(""),
 		playErr:     ui.NewSignal(false),
 		pics:        map[string]*ui.Signal[*ui.Bitmap]{},
+		picUses:     map[string]int{},
 	}
 	if d.LoadErr != nil {
 		m.loadErr.Set(d.LoadErr.Error())
@@ -425,6 +431,7 @@ func newModel(d Deps) *Model {
 	}
 	m.watchPictures()
 	m.followPictures()
+	m.followCountdown()
 	c := m.ctx
 	if d.History != nil {
 		// Read again after each change, whoever made it (second review of
@@ -1113,6 +1120,7 @@ func (m *Model) chooseFolder() {
 		c.Post(func() {
 			if err != nil {
 				m.saveErr.Set(m.now("settings.folder.denied"))
+				m.ctx.Announce(m.saveErr.Peek())
 				return
 			}
 			m.folder.Set(dir)
@@ -1193,7 +1201,8 @@ func (m *Model) jobLine(j jobs.Job) string {
 			parts = append(parts, i18n.F(l, "state.saved", i18n.Size(l, j.Done)))
 		}
 	}
-	if j.State == jobs.WaitingNetwork && !j.RetryAt.IsZero() {
+	if countsDown(j) {
+		m.seconds.Get()
 		parts = append(parts, i18n.F(l, "state.network.retry", i18n.Clock(max(0, j.RetryAt.Sub(m.clock())).Round(time.Second))))
 	}
 	if j.State == jobs.Failed {
@@ -1203,6 +1212,23 @@ func (m *Model) jobLine(j jobs.Job) string {
 		}
 	}
 	return strings.Join(parts, " · ")
+}
+
+// countsDown reports a job that waits for the network until a known time.
+func countsDown(j jobs.Job) bool {
+	return j.State == jobs.WaitingNetwork && !j.RetryAt.IsZero()
+}
+
+// followCountdown moves the time left of the jobs that count down, for
+// which the queue sends no snapshot. A window that is away needs none.
+func (m *Model) followCountdown() {
+	hidden := m.ctx.WindowHidden()
+	ui.Effect(func() {
+		m.seconds.Get()
+		if !hidden.Get() && slices.ContainsFunc(m.jobs.Get(), countsDown) {
+			ui.OnCleanup(m.ctx.After(time.Second, func() { m.seconds.Set(m.seconds.Peek() + 1) }))
+		}
+	})
 }
 
 func stateText(l i18n.Lang, j jobs.Job) string {
@@ -1588,8 +1614,8 @@ func (m *Model) tellUpdate() {
 }
 
 // dismissUpdate closes the update banner for the version it tells of
-// (Tutup), kept in settings.json; not saved, which is announced and told
-// in Settings, it stays closed for this run.
+// (Tutup), kept in settings.json; not saved, which is announced and told,
+// it stays closed for this run.
 // A download goes on, and Settings offers the update as before.
 func (m *Model) dismissUpdate() {
 	a := m.updOffer()
