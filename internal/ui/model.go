@@ -337,6 +337,8 @@ type Model struct {
 	asked string
 	// known keeps the states announced, to announce each change once.
 	known map[int]jobs.State
+	// seconds moves each second while a job counts down to its next try.
+	seconds *ui.Signal[int]
 	// starting holds the components whose install the model asked for and
 	// whose status does not show it yet, so one need asks once.
 	starting map[components.Name]bool
@@ -376,6 +378,7 @@ func newModel(d Deps) *Model {
 		need:        ui.NewSignal[components.Name](""),
 		toolErr:     ui.NewSignal(""),
 		known:       map[int]jobs.State{},
+		seconds:     ui.NewSignal(0),
 		hist:        ui.NewSignalFunc([]history.Entry(nil), nil),
 		histQuery:   ui.NewSignal(""),
 		histPlat:    ui.NewSignal(""),
@@ -428,6 +431,7 @@ func newModel(d Deps) *Model {
 	}
 	m.watchPictures()
 	m.followPictures()
+	m.followCountdown()
 	c := m.ctx
 	if d.History != nil {
 		// Read again after each change, whoever made it (second review of
@@ -1196,7 +1200,8 @@ func (m *Model) jobLine(j jobs.Job) string {
 			parts = append(parts, i18n.F(l, "state.saved", i18n.Size(l, j.Done)))
 		}
 	}
-	if j.State == jobs.WaitingNetwork && !j.RetryAt.IsZero() {
+	if countsDown(j) {
+		m.seconds.Get()
 		parts = append(parts, i18n.F(l, "state.network.retry", i18n.Clock(max(0, j.RetryAt.Sub(m.clock())).Round(time.Second))))
 	}
 	if j.State == jobs.Failed {
@@ -1206,6 +1211,23 @@ func (m *Model) jobLine(j jobs.Job) string {
 		}
 	}
 	return strings.Join(parts, " · ")
+}
+
+// countsDown reports a job that waits for the network until a known time.
+func countsDown(j jobs.Job) bool {
+	return j.State == jobs.WaitingNetwork && !j.RetryAt.IsZero()
+}
+
+// followCountdown moves the time left of the jobs that count down, for
+// which the queue sends no snapshot. A window that is away needs none.
+func (m *Model) followCountdown() {
+	hidden := m.ctx.WindowHidden()
+	ui.Effect(func() {
+		m.seconds.Get()
+		if !hidden.Get() && slices.ContainsFunc(m.jobs.Get(), countsDown) {
+			ui.OnCleanup(m.ctx.After(time.Second, func() { m.seconds.Set(m.seconds.Peek() + 1) }))
+		}
+	})
 }
 
 func stateText(l i18n.Lang, j jobs.Job) string {

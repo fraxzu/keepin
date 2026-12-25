@@ -569,3 +569,40 @@ func TestFailedCheckIsShownAsFailed(t *testing.T) {
 		t.Errorf("diagnostics: %+v", ev)
 	}
 }
+
+// The time left to the next try counts down between two snapshots, and
+// nothing keeps time once no job waits for one, or the window is away.
+func TestRetryCountsDown(t *testing.T) {
+	now := p4Now
+	net := p4Job(1, "Menunggu", jobs.WaitingNetwork)
+	net.Err, net.RetryAt = apperr.Offline, now.Add(2*time.Minute)
+	h := newP4Harness(t, p4Opts{jobs: []jobs.Job{net}, edit: func(d *Deps) { d.Clock = func() time.Time { return now } }})
+	pass := func(d time.Duration) { now = now.Add(d); h.tt.Advance(d) }
+	h.goTo(ui.KeyJ, "coba lagi dalam 02:00")
+	pass(time.Second)
+	h.hasAll("coba lagi dalam 01:59")
+	pass(99 * time.Second)
+	h.hasAll("coba lagi dalam 00:20")
+
+	h.tt.SetWindowHidden(true)
+	if n := h.tt.Timers(); n != 0 {
+		t.Errorf("%d timers run while the window is away", n)
+	}
+	pass(10 * time.Second)
+	h.tt.SetWindowHidden(false)
+	pass(time.Second)
+	h.hasAll("coba lagi dalam 00:09")
+
+	net.State, net.RetryAt = jobs.Paused, time.Time{}
+	h.jobs.set([]jobs.Job{net})
+	h.until("paused", func() bool { return h.tt.HasText("Dijeda") })
+	if n := h.tt.Timers(); n != 0 {
+		t.Errorf("%d timers run with no job waiting", n)
+	}
+}
+
+func (h *harness) goTo(key ui.Key, want string) {
+	h.t.Helper()
+	h.tt.Key(ui.Cmd, key)
+	h.until(want, func() bool { return h.tt.HasText(want) })
+}
