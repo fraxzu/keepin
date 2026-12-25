@@ -613,11 +613,12 @@ func (c *Client) build(ctx context.Context, in info, l link.Link, route, dialNet
 	m.Streams = kept
 	// Every probe refused (401/403) and nothing left: the source refused
 	// Keepin, which is not a missing format (PRD 11, owner 2026-12-20).
-	if len(m.Streams) == 0 && probeStats.failed > 0 && probeStats.refused == probeStats.failed {
-		return nil, apperr.New(apperr.SourceRefused, "%s refused every format", l.Platform)
+	if len(m.Streams) == 0 && probeStats.failed > 0 && (probeStats.refused == probeStats.failed || probeStats.signIn > 0) {
+		return nil, probeStats.refusal(l.Platform)
 	}
-	// Nor is a file that could not be read for a reason that passes.
-	if len(m.Streams) == 0 {
+	// Nor is a file that could not be read for a reason that passes. A post
+	// whose pictures all went that way is not one of sound only.
+	if len(m.Streams) == 0 || probeStats.lostVideo && !slices.ContainsFunc(m.Streams, func(s platform.Stream) bool { return s.HasVideo() }) {
 		if err := probeStats.passing(ctx, l.Platform); err != nil {
 			return nil, err
 		}
@@ -814,9 +815,22 @@ type probeReport struct {
 	ran, fragmented, failed, retried, refused, skippedKept, skippedDropped int
 	// limited, down and offline count the failures that may pass.
 	limited, down, offline int
+	// signIn counts the refusals that ask to sign in.
+	signIn int
+	// lostVideo tells that a file with a picture, or that may have one, was
+	// left out for a failure that may pass.
+	lostVideo bool
 }
 
-// passing is why no file could be read, when trying later may change that;
+// refusal is the error of a source that refused its files.
+func (r probeReport) refusal(p link.Platform) error {
+	if r.signIn > 0 {
+		return apperr.New(apperr.Restricted, "%s asks to sign in for the media", p)
+	}
+	return apperr.New(apperr.SourceRefused, "%s refused to serve the media", p)
+}
+
+// passing is why files could not be read, when trying later may change that;
 // nil when the servers' answers were final. Beside a refusal the refusal is
 // told: "offline" would have the queue ask the source again by itself
 // (PRD 6.1).
@@ -827,7 +841,7 @@ func (r probeReport) passing(ctx context.Context, p link.Platform) error {
 	case r.limited+r.down+r.offline == 0:
 		return nil
 	case r.refused > 0:
-		return apperr.New(apperr.SourceRefused, "%s refused a format, and the others could not be read", p)
+		return r.refusal(p)
 	case r.limited > 0:
 		return apperr.New(apperr.RateLimited, "%s's media server answered 429", p)
 	case r.down > 0:
@@ -994,7 +1008,7 @@ func (c *Client) probeAll(ctx context.Context, m *platform.Media, idx []int) pro
 			info, err := probe()
 			// A passing failure (a timeout, a reset, 408, 429, 5xx) is tried
 			// once more; a definite one is not (owner, 2026-12-20).
-			if err != nil && !definite(err) && !errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+			if err != nil && !definite(err) && redirectRefused(err) == "" && !errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
 				select {
 				case <-time.After(probeRetryWait):
 					mu.Lock()
@@ -1007,9 +1021,14 @@ func (c *Client) probeAll(ctx context.Context, m *platform.Media, idx []int) pro
 			if err != nil {
 				var se *statusError
 				answered := errors.As(err, &se)
+				led := redirectRefused(err)
 				mu.Lock()
 				rep.failed++
 				switch {
+				case led == apperr.Restricted:
+					rep.refused++
+					rep.signIn++
+				case led != "": // the server answered: elsewhere
 				case answered && (se.code == http.StatusUnauthorized || se.code == http.StatusForbidden):
 					rep.refused++
 				case answered && se.code == http.StatusTooManyRequests:
@@ -1019,6 +1038,8 @@ func (c *Client) probeAll(ctx context.Context, m *platform.Media, idx []int) pro
 				case !definite(err):
 					rep.offline++
 				}
+				passing := !definite(err) && led == ""
+				rep.lostVideo = rep.lostVideo || passing && s.HasVideo() && !hasSufficientMeta(*s)
 				mu.Unlock()
 				// Kept, marked unverified, only when the failure may pass and
 				// yt-dlp's metadata is complete (codec and dimensions); a file
@@ -1026,7 +1047,7 @@ func (c *Client) probeAll(ctx context.Context, m *platform.Media, idx []int) pro
 				// chosen instead.
 				// A stream only yt-dlp's own client may fetch (TikTok) is
 				// refused to Keepin's probe by design: its metadata decides.
-				if (definite(err) && s.Fetcher == "") || !hasSufficientMeta(*s) {
+				if ((definite(err) || led == apperr.Restricted) && s.Fetcher == "") || !hasSufficientMeta(*s) {
 					s.VideoCodec = unknown
 				} else {
 					s.Unverified = true
@@ -1152,6 +1173,17 @@ func definite(err error) bool {
 		return se.code >= 400 && se.code < 500 && se.code != http.StatusRequestTimeout && se.code != http.StatusTooManyRequests
 	}
 	return errors.Is(err, mp4probe.ErrNotMP4)
+}
+
+// redirectRefused is the code with which the reader's own client refused to
+// follow a file's redirect: Restricted for a sign-in page, another for a
+// server it does not know. "" for any other failure.
+func redirectRefused(err error) apperr.Code {
+	var ae *apperr.Error
+	if errors.As(err, &ae) {
+		return ae.Code
+	}
+	return ""
 }
 
 // header builds a format's request headers, with only the cookies yt-dlp
