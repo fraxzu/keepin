@@ -12,15 +12,7 @@ keeps every version there listed here.
 
 ## [Unreleased]
 
-### Fixed
-
-- TikTok videos are offered in their HD quality. TikTok serves 720p and 1080p
-  of some videos in H.265 only, which Keepin left out, so that 540p was the
-  most it offered. H.264 is still taken where both exist.
-  A PC without Microsoft's H.265 decoder is offered it too, but keeps H.264 as
-  the one chosen by itself.
-
-## [0.5.3] - 2026-12-25
+## [0.5.3] - 2026-12-26
 
 ### Fixed
 
@@ -42,6 +34,13 @@ keeps every version there listed here.
   served the same one in another form.
 - Android: a download that failed left the Download page without a word. A
   message now says so, and leads to the queue.
+- TikTok videos are offered in their HD quality. TikTok serves its 1080p, and
+  often 720p too, in H.265 only, which Keepin left out, so that 540p or 720p
+  was the most it offered. H.264 is still taken where both exist, and M4A and
+  MP3 keep their sound from it. A PC without Microsoft's H.265 decoder is
+  offered HD as well, but keeps H.264 as the one chosen by itself.
+- Android: scrolling asks less of the phone's graphics. The background was drawn
+  twice, and the color cards in Settings in many small steps.
 
 ## [0.5.2] - 2026-12-25
 
