@@ -35,7 +35,27 @@ var (
 		t.Edits = []mp4.ElstEntry{{SegmentDuration: 1000, MediaTime: -1, MediaRateInteger: 1}, {SegmentDuration: 8986, MediaRateInteger: 1}}
 		return t
 	}()
+	shortSound = func() mp4test.Track {
+		t := sound
+		t.Samples = 78 // 1.811 s
+		return t
+	}()
 )
+
+// bFrames is a picture as x264 writes it: every fourth frame a P frame, the
+// ones between presented in another order than decoded, and all of them two
+// frames late, which the edit list takes back.
+func bFrames(samples int, dur uint32) mp4test.Track {
+	t := mp4test.Track{Video: true, Timescale: 12800, Samples: samples, Dur: dur, GOP: samples, SampleSize: 300}
+	t.CtoPattern = []int32{2 * int32(dur)}
+	for len(t.CtoPattern) < samples {
+		for _, n := range []int32{5, 2, 0, 1} {
+			t.CtoPattern = append(t.CtoPattern, n*int32(dur))
+		}
+	}
+	t.Edits = []mp4.ElstEntry{{SegmentDuration: uint64(samples) * uint64(dur) * 1000 / 12800, MediaTime: 2 * int64(dur), MediaRateInteger: 1}}
+	return t
+}
 
 type postReader struct {
 	url, route string
@@ -121,22 +141,59 @@ func TestTracksOfDifferentLengthsAreSaved(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				for _, opt := range lk.Options {
-					if opt.Container == planner.MP3 {
-						continue
-					}
-					res, err := e.Run(context.Background(), Job{Media: lk.Media, Option: opt, Dir: t.TempDir()}, nil)
-					if err != nil {
-						t.Errorf("%s: %v", opt.ID, err)
-						continue
-					}
-					if d := res.MP4.Audio().Duration; !near(d, v.length) {
-						t.Errorf("%s: the sound lasts %v", opt.ID, d)
-					}
-					if opt.Kind == planner.Video && !near(res.MP4.Video().Duration, 10*time.Second) {
-						t.Errorf("%s: the picture lasts %v", opt.ID, res.MP4.Video().Duration)
-					}
+				saveAll(t, e, lk, 10*time.Second, v.length)
+			})
+		}
+	}
+}
+
+// saveAll saves every MP4 and M4A of lk; the tracks must have these lengths.
+func saveAll(t *testing.T, e *Engine, lk *Lookup, video, audio time.Duration) {
+	t.Helper()
+	for _, opt := range lk.Options {
+		if opt.Container == planner.MP3 {
+			continue
+		}
+		res, err := e.Run(context.Background(), Job{Media: lk.Media, Option: opt, Dir: t.TempDir()}, nil)
+		if err != nil {
+			t.Errorf("%s: %v", opt.ID, err)
+			continue
+		}
+		if a := res.MP4.Audio(); a != nil && !near(a.Duration, audio) || a == nil && audio > 0 {
+			t.Errorf("%s: the sound is %+v", opt.ID, a)
+		}
+		if opt.Kind == planner.Video && !near(res.MP4.Video().Duration, video) {
+			t.Errorf("%s: the picture lasts %v", opt.ID, res.MP4.Video().Duration)
+		}
+	}
+}
+
+// Frames presented in another order than decoded end after the media's own
+// length: a short clip, held to one frame, and one of few frames a second
+// are saved all the same.
+func TestReorderedFramesAreSaved(t *testing.T) {
+	plain := bFrames(45, 512)
+	plain.Edits = nil
+	for file, v := range map[string]struct {
+		tracks       []mp4test.Track
+		video, audio time.Duration
+	}{
+		"short":              {[]mp4test.Track{bFrames(45, 512), shortSound}, 1800 * time.Millisecond, 1811 * time.Millisecond},
+		"short, no edits":    {[]mp4test.Track{plain, shortSound}, 1880 * time.Millisecond, 1811 * time.Millisecond},
+		"three frames a sec": {[]mp4test.Track{bFrames(61, 4267), sound}, 20334 * time.Millisecond, 8986 * time.Millisecond},
+	} {
+		b := progressive(t, v.tracks...)
+		var clip atomic.Pointer[[]byte]
+		clip.Store(&b)
+		srv := serveClip(t, &clip)
+		for route, open := range muxedRoutes {
+			t.Run(route+"/"+file, func(t *testing.T) {
+				e, page := open(t, srv, len(b))
+				lk, err := e.Lookup(context.Background(), page)
+				if err != nil {
+					t.Fatal(err)
 				}
+				saveAll(t, e, lk, v.video, v.audio)
 			})
 		}
 	}
@@ -145,7 +202,11 @@ func TestTracksOfDifferentLengthsAreSaved(t *testing.T) {
 // A file that holds less than it says, or that ended early, is refused on
 // each of those routes and leaves nothing.
 func TestCutOrDamagedMuxedSourceIsRefused(t *testing.T) {
-	whole := progressive(t, picture, sound)
+	t.Run("long", func(t *testing.T) { refuseCutOrDamaged(t, progressive(t, picture, sound)) })
+	t.Run("short with B-frames", func(t *testing.T) { refuseCutOrDamaged(t, progressive(t, bFrames(45, 512), shortSound)) })
+}
+
+func refuseCutOrDamaged(t *testing.T, whole []byte) {
 	cut := whole[:len(whole)*6/10]
 	// The sound's header tells twice the samples the file has.
 	damaged := bytes.Clone(whole)

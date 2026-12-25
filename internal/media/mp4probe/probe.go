@@ -175,12 +175,17 @@ func describe(raw []byte) (*Info, error) {
 	return info, nil
 }
 
-// edited applies a track's edit list to the length of its media, as mp4mux
-// carries it over: a track may start late, or play only part of its media.
+// edited is when a track of that much media ends, as mp4mux carries it over:
+// with its last presented frame, which B-frames move past the media's own
+// length, and where its edit list has it start late or play only a part.
 // The edits of a fragmented file refer to its fragments, which are not read.
 func edited(trak *mp4.TrakBox, media time.Duration, movieTS uint32) time.Duration {
 	stsz := trak.Mdia.Minf.Stbl.Stsz
-	if stsz == nil || stsz.SampleNumber == 0 || trak.Edts == nil || len(trak.Edts.Elst) == 0 {
+	if stsz == nil || stsz.SampleNumber == 0 {
+		return media
+	}
+	media = max(media, ticks(lastFrame(trak.Mdia.Minf.Stbl), trak.Mdia.Mdhd.Timescale))
+	if trak.Edts == nil || len(trak.Edts.Elst) == 0 {
 		return media
 	}
 	var delay time.Duration
@@ -196,6 +201,35 @@ func edited(trak *mp4.TrakBox, media time.Duration, movieTS uint32) time.Duratio
 		break
 	}
 	return delay + media
+}
+
+// lastFrame is the end of the last presented frame: the largest decode time
+// + composition offset + duration. The tables are walked by their entries,
+// so a count no file could hold costs nothing.
+func lastFrame(stbl *mp4.StblBox) uint64 {
+	if stbl.Stts == nil {
+		return 0
+	}
+	var end, dts int64
+	var nr uint32 // samples passed
+	c := 0        // the ctts entry of the next one
+	for i, n := range stbl.Stts.SampleCount {
+		for n > 0 {
+			run, cto := n, int64(0)
+			if ctts := stbl.Ctts; ctts != nil {
+				for c < ctts.NrSampleCount() && ctts.EndSampleNr[c+1] <= nr {
+					c++
+				}
+				if c < ctts.NrSampleCount() {
+					run, cto = min(n, ctts.EndSampleNr[c+1]-nr), int64(ctts.SampleOffset[c])
+				}
+			}
+			dts += int64(run) * int64(stbl.Stts.SampleTimeDelta[i])
+			end = max(end, dts+cto)
+			nr, n = nr+run, n-run
+		}
+	}
+	return uint64(end)
 }
 
 // audioCodec names an mp4a entry by its object and audio object type

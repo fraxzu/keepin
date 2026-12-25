@@ -3,11 +3,14 @@ package mp4probe
 import (
 	"context"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Eyevinn/mp4ff/mp4"
 
 	"keepin.my.id/desktop/internal/media/mp4test"
 )
@@ -57,6 +60,46 @@ func TestProgressiveBothLayouts(t *testing.T) {
 		if stats[1] > st.Size()/2 {
 			t.Errorf("moovLast=%v read %d of %d bytes", moovLast, stats[1], st.Size())
 		}
+	}
+}
+
+// A track's length is when its last frame has been presented: B-frames move
+// it past the media's own length, and the edit list moves it back.
+func TestLengthOfReorderedFrames(t *testing.T) {
+	v := video
+	v.CtoPattern = []int32{1024, 2560, 1024, 0, 512}
+	for name, edits := range map[string][]mp4.ElstEntry{
+		"no edits":  nil,
+		"whole":     {{SegmentDuration: 2000, MediaTime: 1024, MediaRateInteger: 1}},
+		"open":      {{MediaTime: 1024, MediaRateInteger: 1}},
+		"trimmed":   {{SegmentDuration: 1500, MediaTime: 1024, MediaRateInteger: 1}},
+		"starts at": {{SegmentDuration: 300, MediaTime: -1, MediaRateInteger: 1}, {SegmentDuration: 2000, MediaTime: 1024, MediaRateInteger: 1}},
+	} {
+		v.Edits = edits
+		p := filepath.Join(t.TempDir(), "v.mp4")
+		if err := mp4test.WriteProgressive(p, false, v); err != nil {
+			t.Fatal(err)
+		}
+		read, _ := fromFile(t, p)
+		info, err := Probe(context.Background(), read)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := time.Duration(mp4test.PresentationEnd(v, 1000) * float64(time.Second))
+		if d := info.Video.Duration; (d - want).Abs() > time.Millisecond {
+			t.Errorf("%s: %v, want %v", name, d, want)
+		}
+	}
+}
+
+// Tables that claim samples no file could hold cost no memory or time.
+func TestLengthOfAbsurdTables(t *testing.T) {
+	stbl := &mp4.StblBox{
+		Stts: &mp4.SttsBox{SampleCount: []uint32{math.MaxUint32, math.MaxUint32}, SampleTimeDelta: []uint32{1, 1}},
+		Ctts: &mp4.CttsBox{EndSampleNr: []uint32{0, 10, 5, math.MaxUint32}, SampleOffset: []int32{7, 7, 7}},
+	}
+	if end := lastFrame(stbl); end != 2*math.MaxUint32+7 && end != 2*math.MaxUint32 {
+		t.Errorf("ends at %d", end)
 	}
 }
 
