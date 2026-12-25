@@ -181,6 +181,29 @@ func TestTikTokKeepsTheVideosOwnSound(t *testing.T) {
 	}
 }
 
+// The formats yt-dlp 2026.12.12 lists for a TikTok video whose HD is in
+// H.265 only (26 December 2026).
+func TestTikTokHDInH265(t *testing.T) {
+	page := "https://www.tiktok.com/@someone/video/7059698374567611694"
+	f := func(id, codec string, w, h, size int) string {
+		return fmt.Sprintf(`{"format_id":"%s","url":"https://v16-webapp-prime.tiktok.com/%[1]s.mp4","protocol":"https","ext":"mp4","vcodec":"%s","acodec":"aac","width":%d,"height":%d,"filesize":%d}`, id, codec, w, h, size)
+	}
+	js := `{"_type":"video","id":"7059698374567611694","webpage_url":"` + page + `","duration":10,"formats":[` + strings.Join([]string{
+		f("h264_540p_2240963-0", "h264", 576, 1024, 2953029), f("bytevc1_540p_916841-0", "h265", 576, 1024, 1202896),
+		f("bytevc1_720p_1175403-0", "h265", 720, 1280, 1542130), f("bytevc2_1080p_900000-0", "h266", 1080, 1920, 1100000)}, ",") + `]}`
+	m, err := client(&fakeRunner{json: map[string]string{page: js}}, nil, components.YtDlp).Fetch(context.Background(), parse(t, page))
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := planner.Options(m)
+	if opts[0].ID != "v720-h265-muxed" || opts[1].ID != "v576-h264-muxed" || opts[2].Kind != planner.Audio {
+		t.Fatalf("options %+v", opts)
+	}
+	if s := opts[0].Streams[0]; s.ID != "bytevc1_720p_1175403-0" || s.Fetcher != Route || s.Unverified || s.Size != 1542130 {
+		t.Errorf("stream %+v", s)
+	}
+}
+
 func TestProbesUnstatedFormats(t *testing.T) {
 	c := newCDN(t)
 	fb := fmt.Sprintf(`{"_type":"video","id":"1015","extractor_key":"Facebook","title":"News","duration":44.181,

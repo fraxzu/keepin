@@ -39,6 +39,10 @@ func serve(t *testing.T, answers ...string) *service {
 	if err := mp4test.WriteProgressive(filepath.Join(dir, "av.mp4"), true, v, a); err != nil {
 		t.Fatal(err)
 	}
+	v.H265 = "hvc1" // 720x1280
+	if err := mp4test.WriteProgressive(filepath.Join(dir, "h265.mp4"), true, v, a); err != nil {
+		t.Fatal(err)
+	}
 	s := &service{Client: New()}
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/" {
@@ -117,6 +121,27 @@ func TestFetch(t *testing.T) {
 	}
 	if f := s.forms[0]; len(s.forms) != 1 || f.Get("url") != page || f.Get("hd") != "1" || len(f) != 2 {
 		t.Errorf("asked %v", s.forms)
+	}
+}
+
+// tikwm's "hdplay" is an H.265 file where TikTok has the HD in no other
+// codec: it is offered beside the H.264 one.
+func TestHDInH265(t *testing.T) {
+	s := serve(t, strings.Replace(good, "/hd/av.mp4", "/hd/h265.mp4", 1))
+	l, _ := link.Parse(page)
+	m, err := s.Fetch(context.Background(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := m.Streams[0]
+	if st.ID != "hd" || st.VideoCodec != "hvc1" || st.Width != 720 || st.Height != 1280 || st.Unverified {
+		t.Fatalf("hd = %+v", st)
+	}
+	// With the smaller H.264 file TikTok gives beside it.
+	m.Streams[1].Width, m.Streams[1].Height = 576, 1024
+	opts := planner.Options(m)
+	if opts[0].ID != "v720-h265-muxed" || opts[1].ID != "v576-h264-muxed" {
+		t.Errorf("options %s, %s", opts[0].ID, opts[1].ID)
 	}
 }
 

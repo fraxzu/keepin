@@ -954,16 +954,6 @@ func hasSufficientMeta(s platform.Stream) bool {
 	return true
 }
 
-func probeCodecRank(c string) int {
-	switch {
-	case strings.HasPrefix(c, "avc1"), strings.HasPrefix(c, "avc3"):
-		return 2
-	case strings.HasPrefix(c, "av01"):
-		return 1
-	}
-	return 0
-}
-
 func prioritizeProbes(streams []platform.Stream, idx []int) []int {
 	var aud, vid []int
 	for _, i := range idx {
@@ -1034,7 +1024,7 @@ func prioritizeProbes(streams []platform.Stream, idx []int) []int {
 		if ca, cb := sa.Class(), sb.Class(); ca != cb {
 			return cb - ca
 		}
-		if ra, rb := probeCodecRank(sa.VideoCodec), probeCodecRank(sb.VideoCodec); ra != rb {
+		if ra, rb := planner.VideoRank(sa.VideoCodec), planner.VideoRank(sb.VideoCodec); ra != rb {
 			return rb - ra
 		}
 		if sa.FPS != sb.FPS {

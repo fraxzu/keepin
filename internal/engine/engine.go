@@ -296,7 +296,7 @@ func confirmOffered(opt planner.Option, r *mp4check.Report) error {
 	if v == nil {
 		return apperr.New(apperr.MediaInvalid, "the result has no video track")
 	}
-	if codecRank(v.Codec) != codecRank(opt.VideoCodec) || platform.ClassOf(v.Width, v.Height) != opt.Class {
+	if planner.VideoRank(v.Codec) != planner.VideoRank(opt.VideoCodec) || platform.ClassOf(v.Width, v.Height) != opt.Class {
 		return apperr.New(apperr.MediaInvalid, "the result is %s %dx%d, not the %s %dp offered",
 			v.Codec, v.Width, v.Height, planner.CodecName(opt.VideoCodec), opt.Class)
 	}
@@ -338,24 +338,13 @@ func fallbackBetter(native, fb []planner.Option) bool {
 		// A higher class that loses the sound native has is not better.
 		return f.Class > n.Class && (!f.NoAudio || n.NoAudio)
 	}
-	if rf, rn := codecRank(f.VideoCodec), codecRank(n.VideoCodec); rf != rn {
+	if rf, rn := planner.VideoRank(f.VideoCodec), planner.VideoRank(n.VideoCodec); rf != rn {
 		return rf > rn
 	}
 	if bf, bn := borrowedAudio(f), borrowedAudio(n); bf != bn {
 		return !bf
 	}
 	return n.NoAudio && !f.NoAudio
-}
-
-// codecRank: H.264 plays everywhere, AV1 needs a recent decoder.
-func codecRank(codec string) int {
-	switch {
-	case strings.HasPrefix(codec, "avc1"), strings.HasPrefix(codec, "avc3"):
-		return 2
-	case strings.HasPrefix(codec, "av01"):
-		return 1
-	}
-	return 0
 }
 
 // borrowedAudio reports a video whose sound comes from another, muxed file.

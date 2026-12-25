@@ -134,7 +134,7 @@ Downloads are made in ranged chunks:
 - with progress, retries, refresh of expired URLs and cancellation;
 - without holding media in memory.
 
-H.264 or AV1 video and AAC audio are joined into a **progressive MP4 with
+H.264, AV1 or H.265 video and AAC audio are joined into a **progressive MP4 with
 faststart** (`ftyp → moov → mdat`, no fragments):
 - with [mp4ff](https://github.com/Eyevinn/mp4ff), without re-encoding;
 - keeping each track's timescale and real durations in `mvhd`, `tkhd` and

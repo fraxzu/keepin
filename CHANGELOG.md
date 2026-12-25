@@ -12,6 +12,12 @@ keeps every version there listed here.
 
 ## [Unreleased]
 
+### Fixed
+
+- TikTok videos are offered in their HD quality. TikTok serves 720p and 1080p
+  of some videos in H.265 only, which Keepin left out, so that 540p was the
+  most it offered. H.264 is still taken where both exist.
+
 ## [0.5.3] - 2026-12-25
 
 ### Fixed

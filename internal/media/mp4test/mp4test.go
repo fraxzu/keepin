@@ -1,6 +1,6 @@
 // Package mp4test writes synthetic MP4 files for tests: fragmented (as
 // YouTube's DASH streams are) and progressive (with moov first or last),
-// with H.264 and AAC sample descriptions. The media payloads are not
+// with H.264 or H.265 and AAC sample descriptions. The media payloads are not
 // decodable pictures or sound: each sample holds a unique marker of its
 // track and number, so a test can prove that a mux copied every sample's
 // bytes and kept its timing.
@@ -23,9 +23,19 @@ var (
 	pps, _ = hex.DecodeString("68ebecb22c")
 )
 
+// The parameter sets of a 720x1280 H.265 file as TikTok encodes it.
+var (
+	vps265, _ = hex.DecodeString("40010c02ffff0160000003000003000003000003005d000095ca4812")
+	sps265, _ = hex.DecodeString("4201030160000003000003000003000003005d0000a005a200501fe595ca4c92642c91124989997d9f5e6ce5fd78ce204320")
+	pps265, _ = hex.DecodeString("4401c1253c1890")
+)
+
 // Track describes one synthetic track.
 type Track struct {
-	Video     bool
+	Video bool
+	// H265 is the sample entry of an H.265 video, "hvc1" or "hev1"; "" is
+	// H.264.
+	H265      string
 	Timescale uint32
 	Samples   int
 	// Dur is each sample's duration; Durs, when set, overrides it.
@@ -94,6 +104,9 @@ func Payload(ti, i, size int) []byte {
 func addTrack(init *mp4.InitSegment, t Track) (*mp4.TrakBox, error) {
 	if t.Video {
 		trak := init.AddEmptyTrack(t.Timescale, "video", "und")
+		if t.H265 != "" {
+			return trak, trak.SetHEVCDescriptor(t.H265, [][]byte{vps265}, [][]byte{sps265}, [][]byte{pps265}, nil, true)
+		}
 		if err := trak.SetAVCDescriptor("avc1", [][]byte{sps}, [][]byte{pps}, true); err != nil {
 			return nil, err
 		}

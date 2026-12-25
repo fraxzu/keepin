@@ -421,3 +421,44 @@ func TestPlaylistsFillWhatFilesLack(t *testing.T) {
 		t.Errorf("without a file, the sound comes from %+v", a.Streams)
 	}
 }
+
+// TikTok gives a video above 540p in H.265 only. That class is offered and
+// taken; H.264, and AV1, keep every class they reach, and the sound comes
+// from an H.264 file.
+func TestH265FillsWhatH264Lacks(t *testing.T) {
+	file := func(id string, w, h int, codec string, size int64) platform.Stream {
+		s := vid(id, w, h, 30, codec, size, size)
+		s.AudioCodec = "mp4a.40.2"
+		return s
+	}
+	streams := []platform.Stream{
+		file("h264_540p", 576, 1024, "avc1", 2_900_000),
+		file("bytevc1_540p", 576, 1024, "hvc1", 1_200_000),
+		file("bytevc1_1080p", 1080, 1920, "hev1.1.6.L120.90", 2_400_000),
+	}
+	opts := Options(&platform.Media{Duration: 10 * time.Second, Streams: streams})
+	var ids []string
+	for _, o := range opts {
+		ids = append(ids, o.ID+"="+o.Streams[0].ID)
+	}
+	if got, want := strings.Join(ids, " "), "v1080-h265-muxed=bytevc1_1080p v576-h264-muxed=h264_540p a-m4a=h264_540p a-mp3=h264_540p"; got != want {
+		t.Fatalf("options %s, want %s", got, want)
+	}
+	if l := opts[0].Label(); l != "1080 × 1920 · MP4 · H.265" {
+		t.Errorf("label %q", l)
+	}
+	for p, want := range map[Preference]string{Auto: "v1080-h265-muxed", Up1080: "v1080-h265-muxed", Up720: "v576-h264-muxed"} {
+		if o, err := Choose(opts, p); err != nil || o.ID != want {
+			t.Errorf("%s: %s, %v, want %s", p, o.ID, err, want)
+		}
+	}
+	// AV1 keeps its class, and an only file in H.265 is no longer refused.
+	both := Options(&platform.Media{Streams: []platform.Stream{file("a", 1280, 720, "hvc1", 9), file("b", 1280, 720, "av01.0.05M.08", 9)}})
+	if both[0].ID != "v720-av1-muxed" {
+		t.Errorf("chose %s over AV1", both[0].ID)
+	}
+	only := Options(&platform.Media{Streams: streams[2:]})
+	if len(only) != 3 || only[0].Class != 1080 || only[1].ID != "a-m4a" {
+		t.Errorf("H.265 alone: %+v", only)
+	}
+}

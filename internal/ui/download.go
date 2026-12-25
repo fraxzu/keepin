@@ -83,7 +83,7 @@ func optionName(l i18n.Lang, o planner.Option) string {
 func optionSpoken(l i18n.Lang, o planner.Option) string {
 	if o.Kind == planner.Video {
 		spoken := []string{optionName(l, o), fmt.Sprintf("%d × %d", o.Width, o.Height), planner.CodecName(o.VideoCodec)}
-		if planner.IsAV1(o.VideoCodec) {
+		if !planner.PlaysEverywhere(o.VideoCodec) {
 			spoken = append(spoken, i18n.T(l, "format.av1.note"))
 		}
 		return strings.Join(spoken, i18n.T(l, "list.comma"))
@@ -477,9 +477,9 @@ func optionDetails(l i18n.Lang, o planner.Option) []string {
 		if o.FPS > 0 {
 			out = append(out, i18n.F(l, "format.fps", o.FPS))
 		}
-		// AV1 is offered where H.264 has no such class; not every device
-		// plays it (owner, 2026-12-20).
-		if planner.IsAV1(o.VideoCodec) {
+		// AV1 and H.265 are offered where H.264 has no such class; not every
+		// device plays them (owner, 2026-12-20).
+		if !planner.PlaysEverywhere(o.VideoCodec) {
 			out = append(out, i18n.T(l, "format.av1.note"))
 		}
 		return out
