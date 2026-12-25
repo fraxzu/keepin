@@ -229,6 +229,8 @@ type Model struct {
 	maxActive *ui.Signal[int]
 	saveErr   *ui.Signal[string]
 	loadErr   *ui.Signal[string]
+	// saved are the settings the view last showed as saved.
+	saved settings.Settings
 
 	screen   *ui.Signal[string]
 	input    *ui.Signal[string]
@@ -350,6 +352,7 @@ func newModel(d Deps) *Model {
 	m := &Model{
 		d:           d,
 		ctx:         ui.Current(),
+		saved:       st,
 		lang:        ui.NewSignal(i18n.Parse(st.Language)),
 		theme:       ui.NewSignal(st.Theme),
 		folder:      ui.NewSignal(st.Folder),
@@ -1053,46 +1056,63 @@ func (m *Model) counts() (active, waiting, attention, done int) {
 	return
 }
 
-// save writes the settings as they are now. A failed write shows the error
-// and puts the view back to what is saved (PRD 5.5).
+// save writes what the settings screen changed. A failed write shows the
+// error and puts the view back to what is saved (PRD 5.5).
 func (m *Model) save() {
 	if m.d.Settings == nil {
 		return
 	}
 	// Only the interface's own fields change: the component decisions in
-	// the same file stay as the component manager wrote them.
+	// the same file stay as the component manager wrote them. Of its own,
+	// only those the user changed: a file that could not be read at start
+	// may hold others than the view shows.
 	st, err := m.d.Settings.Update(func(s *settings.Settings) {
-		s.Language = string(m.lang.Peek())
-		s.Theme = m.theme.Peek()
-		s.Tint = m.tint.Peek()
-		s.FollowPicture = m.follow.Peek()
-		s.Font = m.font.Peek()
-		s.Layout = m.layout.Peek()
-		s.Folder = m.folder.Peek()
-		s.Quality = m.quality.Peek()
-		s.MaxActive = m.maxActive.Peek()
+		put(&s.Language, m.saved.Language, string(m.lang.Peek()))
+		put(&s.Theme, m.saved.Theme, m.theme.Peek())
+		put(&s.Tint, m.saved.Tint, m.tint.Peek())
+		put(&s.FollowPicture, m.saved.FollowPicture, m.follow.Peek())
+		put(&s.Font, m.saved.Font, m.font.Peek())
+		put(&s.Layout, m.saved.Layout, m.layout.Peek())
+		put(&s.Folder, m.saved.Folder, m.folder.Peek())
+		put(&s.Quality, m.saved.Quality, m.quality.Peek())
+		put(&s.MaxActive, m.saved.MaxActive, m.maxActive.Peek())
 	})
+	// After a failure these are the values last read or saved.
+	m.showSettings(st)
 	if err != nil {
-		// A newer settings.json reads as far as this Keepin understands
-		// it: those are the saved values to go back to.
-		back, lerr := m.d.Settings.Load()
-		if lerr == nil || errors.Is(lerr, settings.ErrNewer) {
-			m.lang.Set(i18n.Parse(back.Language))
-			m.theme.Set(back.Theme)
-			m.tint.Set(back.Tint)
-			m.follow.Set(back.FollowPicture)
-			m.font.Set(back.Font)
-			m.layout.Set(back.Layout)
-			m.folder.Set(back.Folder)
-			m.quality.Set(back.Quality)
-			m.maxActive.Set(back.MaxActive)
-		}
 		// Said after going back, in the language now shown.
 		m.saveErr.Set(m.now("settings.savefailed"))
 		return
 	}
 	m.saveErr.Set("")
+	if errors.Is(m.d.LoadErr, settings.ErrUnreadable) {
+		m.loadErr.Set("") // read by now: the defaults are no longer used
+	}
 	m.d.Jobs.SetMaxActive(st.MaxActive)
+}
+
+// put sets a field the user changed from was to now.
+func put[T comparable](field *T, was, now T) {
+	if now != was {
+		*field = now
+	}
+}
+
+// showSettings shows st, as it is saved.
+func (m *Model) showSettings(st settings.Settings) {
+	m.saved = st
+	m.lang.Set(i18n.Parse(st.Language))
+	m.theme.Set(st.Theme)
+	m.tint.Set(st.Tint)
+	m.follow.Set(st.FollowPicture)
+	m.font.Set(st.Font)
+	m.layout.Set(st.Layout)
+	m.folder.Set(st.Folder)
+	m.quality.Set(st.Quality)
+	m.maxActive.Set(st.MaxActive)
+	m.keepHist.Set(st.KeepHistory())
+	m.notify.Set(st.Notifies())
+	m.autoUpd.Set(st.AutoUpdates())
 }
 
 // chooseFolder shows the folder dialog off the main thread.

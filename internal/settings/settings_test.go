@@ -370,3 +370,113 @@ func TestLanguages(t *testing.T) {
 		t.Errorf("%+v, %v", s, err)
 	}
 }
+
+// hidden puts a folder where the settings file was, so that reading it fails
+// as for a file another program holds, and returns what puts the file back.
+func hidden(t *testing.T, p string) (back func()) {
+	t.Helper()
+	if err := os.Rename(p, p+".held"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(p, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		if err := errors.Join(os.Remove(p), os.Rename(p+".held", p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A file that cannot be read at start is never written over with the
+// defaults: nothing is saved while it stays so, and once it can be read a
+// change is made to what it holds.
+func TestUnreadableFileIsNeverOverwritten(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "settings.json")
+	kept := Settings{Language: "en", Theme: ThemeLight, Quality: "720", MaxActive: 4, Folder: dir, SeenVersion: "0.5.1",
+		Components: map[string]Choice{"yt-dlp": {"granted", "yt-dlp/yt-dlp"}}}
+	if err := (&Store{Path: p}).Save(kept); err != nil {
+		t.Fatal(err)
+	}
+	back := hidden(t, p)
+	st := &Store{Path: p}
+	if s, err := st.Load(); !errors.Is(err, ErrUnreadable) || !reflect.DeepEqual(s, Defaults()) {
+		t.Fatalf("Load = %+v, %v", s, err)
+	}
+	dark := func(s *Settings) { s.Theme = ThemeDark }
+	if _, err := st.Update(dark); apperr.CodeOf(err) != apperr.StateWriteFailed || !errors.Is(err, ErrUnreadable) {
+		t.Errorf("Update of a file that cannot be read: %v", err)
+	}
+	if err := st.Save(Defaults()); !errors.Is(err, ErrUnreadable) {
+		t.Errorf("Save over a file that cannot be read: %v", err)
+	}
+	back()
+	if err := st.Save(Defaults()); !errors.Is(err, ErrUnreadable) {
+		t.Errorf("Save of the defaults over the file: %v", err)
+	}
+	want := kept
+	want.SchemaVersion, want.Theme = SchemaVersion, ThemeDark
+	if s, err := st.Update(dark); err != nil || !reflect.DeepEqual(s, want) {
+		t.Errorf("Update once it can be read: %+v, %v", s, err)
+	}
+	if s, err := (&Store{Path: p}).Load(); err != nil || !reflect.DeepEqual(s, want) {
+		t.Errorf("read again: %+v, %v", s, err)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Errorf("%d files beside the settings", len(entries)-1)
+	}
+}
+
+// What a file holds once it can be read counts as at start: a newer
+// Keepin's is still never written over.
+func TestUnreadableThenNewerFileIsNeverOverwritten(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "settings.json")
+	body := `{"schemaVersion": 7, "language": "en"}`
+	os.WriteFile(p, []byte(body), 0o644)
+	back := hidden(t, p)
+	st := &Store{Path: p}
+	st.Load()
+	back()
+	if _, err := st.Update(func(s *Settings) { s.Theme = ThemeDark }); !errors.Is(err, ErrNewer) {
+		t.Errorf("Update = %v", err)
+	}
+	if b, _ := os.ReadFile(p); string(b) != body {
+		t.Error("newer file overwritten")
+	}
+}
+
+// The first save over a damaged file keeps a copy of it, once.
+func TestDamagedFileIsKeptOnce(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "settings.json")
+	body := "\xef\xbb\xbf" + `{"schemaVersion": 1, "folder": "D:\\Video",`
+	os.WriteFile(p, []byte(body), 0o644)
+	st := &Store{Path: p}
+	st.Load()
+	if _, err := os.Stat(p + ".damaged"); err == nil {
+		t.Error("loading already wrote the copy")
+	}
+	st.Replace = func(string, string) error { return errors.New("disk said no") }
+	if _, err := st.Update(func(s *Settings) { s.Theme = ThemeDark }); err == nil {
+		t.Error("saved without keeping the damaged file")
+	}
+	if b, _ := os.ReadFile(p); string(b) != body {
+		t.Errorf("the damaged file changed: %q", b)
+	}
+	st.Replace = nil
+	for _, theme := range []string{ThemeDark, ThemeLight} {
+		if _, err := st.Update(func(s *Settings) { s.Theme = theme }); err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := os.ReadFile(p + ".damaged"); string(b) != body {
+			t.Fatalf("the copy holds %q", b)
+		}
+		if theme == ThemeDark {
+			os.Remove(p + ".damaged") // the user's to remove: it does not come back
+			body = ""
+		}
+	}
+	if s, err := (&Store{Path: p}).Load(); err != nil || s.Theme != ThemeLight {
+		t.Errorf("saved: %+v, %v", s, err)
+	}
+}

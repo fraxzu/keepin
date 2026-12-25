@@ -68,8 +68,10 @@ most four jobs at once (two lookups), ordered snapshots throttled to
 retry, duplicates and a choice when the preferred quality is missing.
 `internal/settings` keeps the settings in a versioned JSON file written
 atomically (temporary file, sync, read back, replace); a damaged file
-gives the defaults and an error to show, and a newer schema is never
-overwritten. `internal/i18n` holds the interface's strings in every language and
+gives the defaults and an error to show, and is kept as
+`settings.json.damaged` by the first save; one that cannot be read gives
+the defaults too, and is read again before a change is saved to it; a newer
+schema is never overwritten. `internal/i18n` holds the interface's strings in every language and
 number formats. `internal/link` splits pasted text into lines for bulk
 paste. None of these import MyGo, so Android can reuse them.
 

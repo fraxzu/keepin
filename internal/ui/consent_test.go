@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -228,5 +229,53 @@ func TestSameVersionFromAnotherSourceSaysSo(t *testing.T) {
 		if got, _ := toolPhase("id", st); got != tc.want {
 			t.Errorf("%+v: %q, want %q", tc.inst, got, tc.want)
 		}
+	}
+}
+
+// settings.json could not be read at start, and can be by the first change:
+// only that change is made to it, by the settings screen and by its switches,
+// and the view shows what the file holds rather than the defaults.
+func TestSavingSettingsReadLateChangesNothingElse(t *testing.T) {
+	if err := RegisterFonts(); err != nil {
+		t.Fatal(err)
+	}
+	p, dir := filepath.Join(t.TempDir(), "settings.json"), t.TempDir()
+	if err := os.Mkdir(p, 0o755); err != nil { // reading it fails
+		t.Fatal(err)
+	}
+	store := &settings.Store{Path: p}
+	st, err := store.Load()
+	if err == nil {
+		t.Fatal("a folder was read as the settings")
+	}
+	h := &harness{t: t, looker: &fakeLooker{}, jobs: &fakeJobs{}}
+	d := Deps{Looker: h.looker, Jobs: h.jobs, Settings: store, Initial: st, LoadErr: err, DefaultDir: `C:\x`, Version: "0.5.2-test"}
+	h.tt = ui.NewTesterWith(View(d, func(a *App) { h.app = a }, nil), 960, 680, ui.TesterOptions{})
+	t.Cleanup(h.tt.Close)
+	h.hasAll("Pengaturan tidak terbaca")
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	kept := settings.Settings{Language: "en", Theme: settings.ThemeDark, Tint: settings.TintSea, Font: settings.FontLora, Layout: settings.LayoutGallery,
+		Folder: dir, Quality: "720", MaxActive: 4}
+	if err := (&settings.Store{Path: p}).Save(kept); err != nil {
+		t.Fatal(err)
+	}
+	m := h.app.m
+	m.setNotify(false)
+	m.tint.Set(settings.TintDusk)
+	m.save()
+	h.tt.Frame()
+	off := false
+	want := kept.Normalize()
+	want.Notify, want.Tint = &off, settings.TintDusk
+	if got, err := (&settings.Store{Path: p}).Load(); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("saved %+v, %v\nwant %+v", got, err, want)
+	}
+	if m.folder.Peek() != dir || m.maxActive.Peek() != 4 || m.theme.Peek() != settings.ThemeDark || m.lang.Peek() != "en" {
+		t.Error("the view still shows the defaults")
+	}
+	if m.loadErr.Peek() != "" {
+		t.Error("the view still says that the defaults are used")
 	}
 }
