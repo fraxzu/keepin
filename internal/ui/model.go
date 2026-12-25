@@ -170,9 +170,9 @@ type Updates interface {
 	State() update.State
 	Check(ctx context.Context) (*update.Artifact, error)
 	Download(ctx context.Context, progress func(done, total int64)) (string, error)
-	// Channel is the release channel followed; SetChannel follows another.
-	Channel() string
-	SetChannel(ch string) error
+	// DownloadDue reports that a download that did not finish may be tried
+	// again by itself.
+	DownloadDue() bool
 }
 
 // Diag is the local diagnostics log: diag.Log.
@@ -232,6 +232,10 @@ type Model struct {
 	maxActive *ui.Signal[int]
 	saveErr   *ui.Signal[string]
 	loadErr   *ui.Signal[string]
+	// unread is settings.json not read yet: the view shows the defaults.
+	unread bool
+	// saved are the settings the view last showed as saved.
+	saved settings.Settings
 
 	screen   *ui.Signal[string]
 	input    *ui.Signal[string]
@@ -293,9 +297,8 @@ type Model struct {
 	updTold   string
 	updBanner ui.Element
 	toUpdates bool
-	// updChannel is the release channel followed; whatsNew whether What's
-	// New shows, and whatsNewOf the notes it shows.
-	updChannel *ui.Signal[string]
+	// whatsNew is whether What's New shows, and whatsNewOf the notes it
+	// shows.
 	whatsNew   *ui.Signal[bool]
 	whatsNewOf []releasenotes.Release
 	diagEvents *ui.Signal[[]diag.Event]
@@ -306,7 +309,8 @@ type Model struct {
 	// layout is how the queue and the history are laid out, preview the key
 	// of the video shown large ("" for none), playErr whether its file
 	// could not be opened. pics holds the pictures in memory, oldest first
-	// in picOrder, and picKeys what the queue and the history name.
+	// in picOrder, picUses how many show each, and picKeys what the queue
+	// and the history name.
 	layout *ui.Signal[string]
 	tint   *ui.Signal[string] // the colors, one of settings.Tints
 	font   *ui.Signal[string] // the typeface, one of settings.Fonts
@@ -321,6 +325,7 @@ type Model struct {
 	playErr   *ui.Signal[bool]
 	pics      map[string]*ui.Signal[*ui.Bitmap]
 	picOrder  []string
+	picUses   map[string]int
 	picKeys   map[string]bool
 
 	// notify is whether the end of the queue is told while another window
@@ -339,6 +344,8 @@ type Model struct {
 	asked string
 	// known keeps the states announced, to announce each change once.
 	known map[int]jobs.State
+	// seconds moves each second while a job counts down to its next try.
+	seconds *ui.Signal[int]
 	// starting holds the components whose install the model asked for and
 	// whose status does not show it yet, so one need asks once.
 	starting map[components.Name]bool
@@ -354,6 +361,7 @@ func newModel(d Deps) *Model {
 	m := &Model{
 		d:           d,
 		ctx:         ui.Current(),
+		saved:       st,
 		lang:        ui.NewSignal(i18n.Parse(st.Language)),
 		theme:       ui.NewSignal(st.Theme),
 		folder:      ui.NewSignal(st.Folder),
@@ -378,6 +386,7 @@ func newModel(d Deps) *Model {
 		need:        ui.NewSignal[components.Name](""),
 		toolErr:     ui.NewSignal(""),
 		known:       map[int]jobs.State{},
+		seconds:     ui.NewSignal(0),
 		hist:        ui.NewSignalFunc([]history.Entry(nil), nil),
 		histQuery:   ui.NewSignal(""),
 		histPlat:    ui.NewSignal(""),
@@ -396,7 +405,6 @@ func newModel(d Deps) *Model {
 		updErr:      ui.NewSignal(""),
 		autoUpd:     ui.NewSignal(st.AutoUpdates()),
 		updClosed:   ui.NewSignal(st.UpdateDismissed),
-		updChannel:  ui.NewSignal(""),
 		whatsNew:    ui.NewSignal(len(d.WhatsNew) > 0),
 		whatsNewOf:  d.WhatsNew,
 		diagEvents:  ui.NewSignalFunc([]diag.Event(nil), nil),
@@ -414,12 +422,13 @@ func newModel(d Deps) *Model {
 		preview:     ui.NewSignal(""),
 		playErr:     ui.NewSignal(false),
 		pics:        map[string]*ui.Signal[*ui.Bitmap]{},
+		picUses:     map[string]int{},
 	}
 	if d.LoadErr != nil {
 		m.loadErr.Set(d.LoadErr.Error())
 	}
+	m.unread = d.Settings != nil && d.Settings.Unread()
 	if d.Updates != nil && d.Updates.On() {
-		m.updChannel.Set(d.Updates.Channel())
 		m.upd.Set(d.Updates.State()) // what an earlier run found; in memory
 	}
 	m.jobs.Set(d.Jobs.Snapshot())
@@ -431,6 +440,7 @@ func newModel(d Deps) *Model {
 	}
 	m.watchPictures()
 	m.followPictures()
+	m.followCountdown()
 	c := m.ctx
 	if d.History != nil {
 		// Read again after each change, whoever made it (second review of
@@ -476,6 +486,7 @@ func (m *Model) compChanged(st components.Status) {
 	prev := all[st.Name]
 	all[st.Name] = st
 	m.comps.Set(all)
+	m.readLate() // a decision may have read the settings
 	switch {
 	case installing(st) || st.Phase == components.Ready:
 		delete(m.starting, st.Name)
@@ -1059,46 +1070,84 @@ func (m *Model) counts() (active, waiting, attention, done int) {
 	return
 }
 
-// save writes the settings as they are now. A failed write shows the error
-// and puts the view back to what is saved (PRD 5.5).
+// save writes what the settings screen changed. A failed write shows the
+// error and puts the view back to what is saved (PRD 5.5).
 func (m *Model) save() {
 	if m.d.Settings == nil {
 		return
 	}
 	// Only the interface's own fields change: the component decisions in
-	// the same file stay as the component manager wrote them.
-	st, err := m.d.Settings.Update(func(s *settings.Settings) {
-		s.Language = string(m.lang.Peek())
-		s.Theme = m.theme.Peek()
-		s.Tint = m.tint.Peek()
-		s.FollowPicture = m.follow.Peek()
-		s.Font = m.font.Peek()
-		s.Layout = m.layout.Peek()
-		s.Folder = m.folder.Peek()
-		s.Quality = m.quality.Peek()
-		s.MaxActive = m.maxActive.Peek()
-	})
+	// the same file stay as the component manager wrote them. Of its own,
+	// only those the user changed: a file that could not be read at start
+	// may hold others than the view shows.
+	if m.update(func(s *settings.Settings) {
+		put(&s.Language, m.saved.Language, string(m.lang.Peek()))
+		put(&s.Theme, m.saved.Theme, m.theme.Peek())
+		put(&s.Tint, m.saved.Tint, m.tint.Peek())
+		put(&s.FollowPicture, m.saved.FollowPicture, m.follow.Peek())
+		put(&s.Font, m.saved.Font, m.font.Peek())
+		put(&s.Layout, m.saved.Layout, m.layout.Peek())
+		put(&s.Folder, m.saved.Folder, m.folder.Peek())
+		put(&s.Quality, m.saved.Quality, m.quality.Peek())
+		put(&s.MaxActive, m.saved.MaxActive, m.maxActive.Peek())
+	}) == nil {
+		m.d.Jobs.SetMaxActive(m.maxActive.Peek())
+	}
+}
+
+// update saves what fn changes, and shows the settings then in use: after a
+// failure the ones last read or saved.
+func (m *Model) update(fn func(*settings.Settings)) error {
+	st, err := m.d.Settings.Update(fn)
+	m.showSettings(st)
+	m.readLate()
 	if err != nil {
-		// A newer settings.json reads as far as this Keepin understands
-		// it: those are the saved values to go back to.
-		back, lerr := m.d.Settings.Load()
-		if lerr == nil || errors.Is(lerr, settings.ErrNewer) {
-			m.lang.Set(i18n.Parse(back.Language))
-			m.theme.Set(back.Theme)
-			m.tint.Set(back.Tint)
-			m.follow.Set(back.FollowPicture)
-			m.font.Set(back.Font)
-			m.layout.Set(back.Layout)
-			m.folder.Set(back.Folder)
-			m.quality.Set(back.Quality)
-			m.maxActive.Set(back.MaxActive)
-		}
 		// Said after going back, in the language now shown.
 		m.saveErr.Set(m.now("settings.savefailed"))
-		return
+		return err
 	}
 	m.saveErr.Set("")
+	return nil
+}
+
+// readLate puts the settings in use once a file that could not be read at
+// start has been, by whichever change: until then the defaults are.
+func (m *Model) readLate() {
+	if !m.unread || m.d.Settings.Unread() {
+		return
+	}
+	m.unread = false
+	m.loadErr.Set("")
+	st := m.d.Settings.Current()
+	m.showSettings(st)
+	if m.updClosed.Peek() == "" {
+		m.updClosed.Set(st.UpdateDismissed)
+	}
 	m.d.Jobs.SetMaxActive(st.MaxActive)
+}
+
+// put sets a field the user changed from was to now.
+func put[T comparable](field *T, was, now T) {
+	if now != was {
+		*field = now
+	}
+}
+
+// showSettings shows st, as it is saved.
+func (m *Model) showSettings(st settings.Settings) {
+	m.saved = st
+	m.lang.Set(i18n.Parse(st.Language))
+	m.theme.Set(st.Theme)
+	m.tint.Set(st.Tint)
+	m.follow.Set(st.FollowPicture)
+	m.font.Set(st.Font)
+	m.layout.Set(st.Layout)
+	m.folder.Set(st.Folder)
+	m.quality.Set(st.Quality)
+	m.maxActive.Set(st.MaxActive)
+	m.keepHist.Set(st.KeepHistory())
+	m.notify.Set(st.Notifies())
+	m.autoUpd.Set(st.AutoUpdates())
 }
 
 // chooseFolder shows the folder dialog off the main thread.
@@ -1119,6 +1168,7 @@ func (m *Model) chooseFolder() {
 		c.Post(func() {
 			if err != nil {
 				m.saveErr.Set(m.now("settings.folder.denied"))
+				m.ctx.Announce(m.saveErr.Peek())
 				return
 			}
 			m.folder.Set(dir)
@@ -1199,7 +1249,8 @@ func (m *Model) jobLine(j jobs.Job) string {
 			parts = append(parts, i18n.F(l, "state.saved", i18n.Size(l, j.Done)))
 		}
 	}
-	if j.State == jobs.WaitingNetwork && !j.RetryAt.IsZero() {
+	if countsDown(j) {
+		m.seconds.Get()
 		parts = append(parts, i18n.F(l, "state.network.retry", i18n.Clock(max(0, j.RetryAt.Sub(m.clock())).Round(time.Second))))
 	}
 	if j.State == jobs.Failed {
@@ -1209,6 +1260,23 @@ func (m *Model) jobLine(j jobs.Job) string {
 		}
 	}
 	return strings.Join(parts, " · ")
+}
+
+// countsDown reports a job that waits for the network until a known time.
+func countsDown(j jobs.Job) bool {
+	return j.State == jobs.WaitingNetwork && !j.RetryAt.IsZero()
+}
+
+// followCountdown moves the time left of the jobs that count down, for
+// which the queue sends no snapshot. A window that is away needs none.
+func (m *Model) followCountdown() {
+	hidden := m.ctx.WindowHidden()
+	ui.Effect(func() {
+		m.seconds.Get()
+		if !hidden.Get() && slices.ContainsFunc(m.jobs.Get(), countsDown) {
+			ui.OnCleanup(m.ctx.After(time.Second, func() { m.seconds.Set(m.seconds.Peek() + 1) }))
+		}
+	})
 }
 
 func stateText(l i18n.Lang, j jobs.Job) string {
@@ -1346,13 +1414,7 @@ func (m *Model) setKeepHistory(on bool) {
 	if m.d.Settings == nil {
 		return
 	}
-	st, err := m.d.Settings.Update(func(s *settings.Settings) { s.History = &on })
-	if err != nil {
-		m.saveErr.Set(m.now("settings.savefailed"))
-		m.keepHist.Set(st.KeepHistory()) // what is really saved
-		return
-	}
-	m.saveErr.Set("")
+	_ = m.update(func(s *settings.Settings) { s.History = &on })
 }
 
 // forget removes one history entry, never its file.
@@ -1594,8 +1656,8 @@ func (m *Model) tellUpdate() {
 }
 
 // dismissUpdate closes the update banner for the version it tells of
-// (Tutup), kept in settings.json; not saved, which is announced and told
-// in Settings, it stays closed for this run.
+// (Tutup), kept in settings.json; not saved, which is announced and told,
+// it stays closed for this run.
 // A download goes on, and Settings offers the update as before.
 func (m *Model) dismissUpdate() {
 	a := m.updOffer()
@@ -1609,40 +1671,15 @@ func (m *Model) dismissUpdate() {
 	if m.d.Settings == nil {
 		return
 	}
-	if _, err := m.d.Settings.Update(func(s *settings.Settings) { s.UpdateDismissed = a.Version }); err != nil {
-		m.saveErr.Set(m.now("settings.savefailed"))
+	if err := m.update(func(s *settings.Settings) { s.UpdateDismissed = a.Version }); err != nil {
 		m.ctx.Announce(m.saveErr.Peek())
-		return
 	}
-	m.saveErr.Set("")
 }
 
 // seeUpdate opens Settings at Pembaruan, where the download's progress is.
 func (m *Model) seeUpdate() {
 	m.toUpdates = true
 	m.goTo(scrSettings)
-}
-
-// setChannel follows another release channel: saved in settings.json,
-// then followed, then checked at once, so the choice shows what it gives.
-func (m *Model) setChannel(ch string) {
-	if m.d.Updates == nil || !m.d.Updates.On() || ch == m.updChannel.Peek() || m.updBusy.Peek() != "" {
-		return
-	}
-	if m.d.Settings != nil {
-		if _, err := m.d.Settings.Update(func(s *settings.Settings) { s.UpdateChannel = ch }); err != nil {
-			m.saveErr.Set(m.now("settings.savefailed"))
-			m.updChannel.Set(m.d.Updates.Channel())
-			return
-		}
-	}
-	m.saveErr.Set("")
-	if err := m.d.Updates.SetChannel(ch); err != nil {
-		m.updErr.Set("settings.update.failed")
-	}
-	m.updChannel.Set(m.d.Updates.Channel())
-	m.upd.Set(m.d.Updates.State())
-	m.checkUpdate(false)
 }
 
 // openNotes opens a release's notes in the browser.
@@ -1673,22 +1710,21 @@ func (m *Model) setAutoUpdate(on bool) {
 	if m.d.Settings == nil {
 		return
 	}
-	st, err := m.d.Settings.Update(func(s *settings.Settings) { s.AutoUpdate = &on })
-	if err != nil {
-		m.saveErr.Set(m.now("settings.savefailed"))
-		m.autoUpd.Set(st.AutoUpdates())
-		return
-	}
-	m.saveErr.Set("")
+	_ = m.update(func(s *settings.Settings) { s.AutoUpdate = &on })
 }
 
 // AutoCheck runs the day's update check when it is due and the user
 // lets Keepin check by itself; the host calls it once the window shows,
-// so it never holds up the start (PRD 9.4).
+// so it never holds up the start (PRD 9.4). Between two checks, a download
+// that did not finish is tried again.
 func (a *App) AutoCheck(due bool) {
 	a.m.tellUpdate() // one found by an earlier run
-	if a.m.autoUpd.Peek() && due {
+	switch {
+	case !a.m.autoUpd.Peek():
+	case due:
 		a.m.checkUpdate(true)
+	case a.m.d.Updates != nil && a.m.d.Updates.DownloadDue():
+		a.m.downloadUpdate()
 	}
 }
 

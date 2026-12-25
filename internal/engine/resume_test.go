@@ -173,6 +173,46 @@ func TestStoppedRunGoesOnToTheSameFile(t *testing.T) {
 	}
 }
 
+// A connection cut within every range: each run goes on from the last, and
+// the file is the one a whole run gives (0.5.2, bug 13).
+func TestCutConnectionsStillReachTheEnd(t *testing.T) {
+	f := newFake(t)
+	e := newEngine(f)
+	e.Downloader.Sleep = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
+	whole, err := e.Run(context.Background(), lookupJob(t, e, t.TempDir(), "aa11"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.cut.Store(1000)
+	var sv saves
+	dir := t.TempDir()
+	job := lookupJob(t, e, dir, "aa12")
+	e.MaxChunk = 1 << 20 // the whole track is one range
+	job.Saved = sv.add
+	last := int64(0)
+	for range 200 {
+		res, err := e.Run(context.Background(), job, nil)
+		if err == nil {
+			if fileHash(t, res.Path) != fileHash(t, whole.Path) {
+				t.Error("the result put together from cut ranges differs")
+			}
+			return
+		}
+		if !apperr.Is(err, apperr.Offline) {
+			t.Fatal(err)
+		}
+		cp, now := sv.get(), int64(0)
+		for _, tr := range cp.Tracks {
+			now += tr.Stored
+		}
+		if now <= last {
+			t.Fatalf("a run moved no further than %d bytes", last)
+		}
+		last, job.Resume = now, &cp
+	}
+	t.Fatal("never finished")
+}
+
 func TestGoingOnNeedsTheSameRepresentation(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -413,5 +453,62 @@ func TestCompleteTrackOfUnknownSizeGoesOn(t *testing.T) {
 	again.Resume = &cp
 	if _, err := e.Run(context.Background(), again, nil); err != nil {
 		t.Fatalf("going on: %v (resume point %+v)", err, cp.Tracks)
+	}
+}
+
+// A folder, or a file in it, that cannot be written keeps what was saved,
+// and the job goes on once it can (0.5.2, bug 12).
+func TestDeniedFolderKeepsPartialTracks(t *testing.T) {
+	f := newFake(t)
+	e := newEngine(f)
+	whole, err := e.Run(context.Background(), lookupJob(t, e, t.TempDir(), "ac01"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "drive")
+	job := lookupJob(t, e, dir, "ac02")
+	cp := stopAfter(t, e, job)
+	job.Resume = &cp
+	denied := func(what string) {
+		t.Helper()
+		if _, err := e.Run(context.Background(), job, nil); !apperr.Is(err, apperr.FolderDenied) {
+			t.Fatalf("%s: err = %v, want folder_denied", what, err)
+		}
+	}
+	// The drive is away: its folder cannot even be made.
+	if err := os.Rename(dir, dir+"-away"); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(dir, nil, 0o644)
+	denied("folder away")
+	os.Remove(dir)
+	if err := os.Rename(dir+"-away", dir); err != nil {
+		t.Fatal(err)
+	}
+	// Back, and the unfinished files cannot be written.
+	files, _ := filepath.Glob(filepath.Join(WorkDir(dir, "ac02"), "src*"))
+	for _, p := range files {
+		os.Chmod(p, 0o444)
+	}
+	denied("files locked")
+	for _, p := range files {
+		if err := os.Chmod(p, 0o644); err != nil {
+			t.Fatalf("a saved track went: %v", err)
+		}
+	}
+	before := f.ranged.Load()
+	res, err := e.Run(context.Background(), job, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var left int64
+	for _, tr := range cp.Tracks {
+		left += tr.Size - tr.Stored
+	}
+	if got := f.ranged.Load() - before; got > left {
+		t.Errorf("downloaded %d bytes, only %d were left", got, left)
+	}
+	if fileHash(t, res.Path) != fileHash(t, whole.Path) {
+		t.Error("the resumed result differs")
 	}
 }

@@ -67,7 +67,10 @@ func (a *app) view() {
 	a.ctx = c
 	a.setPost(c.Post)
 	// What the queue did before there was a window to tell.
-	c.Post(func() { a.changed(a.queue.Snapshot()) })
+	c.Post(func() {
+		a.changed(a.queue.Snapshot())
+		a.goBack(nil, nil) // of a process Android ended
+	})
 	ui.Effect(a.inputChanged)
 	tint := ui.NewMemo(a.tint)
 	ui.Watch(tint.Get, func(_, _ string) { a.dress() })

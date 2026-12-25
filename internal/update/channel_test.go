@@ -83,9 +83,6 @@ func TestDefaultChannel(t *testing.T) {
 	if c := h.checker(s, t.TempDir(), "nightly", "1.0.0"); c.Channel() != ChannelStable {
 		t.Errorf("an unknown channel gives %q", c.Channel())
 	}
-	if err := h.checker(s, dir, "", "1.0.0").SetChannel("nightly"); !errors.Is(err, ErrNoChannel) {
-		t.Errorf("SetChannel(nightly): %v", err)
-	}
 }
 
 // Each channel reads its own manifest, keeps its own copy and its own
@@ -99,9 +96,7 @@ func TestChannelsKeepTheirOwnFloorAndOffer(t *testing.T) {
 	if a, err := c.Check(context.Background()); err != nil || a == nil || a.Version != "0.6.0" {
 		t.Fatalf("stable: %+v %v", a, err)
 	}
-	if err := c.SetChannel(ChannelBeta); err != nil {
-		t.Fatal(err)
-	}
+	c = h.checker(s, dir, ChannelBeta, "0.5.0")
 	if st := c.State(); st.Available != nil || !st.CheckedAt.IsZero() || st.Channel != ChannelBeta {
 		t.Fatalf("after the switch: %+v", st)
 	}
@@ -110,9 +105,7 @@ func TestChannelsKeepTheirOwnFloorAndOffer(t *testing.T) {
 	}
 	// Back to Stable: its manifest number 3 is far below Beta's 900, and
 	// is still taken.
-	if err := c.SetChannel(ChannelStable); err != nil {
-		t.Fatal(err)
-	}
+	c = h.checker(s, dir, ChannelStable, "0.5.0")
 	if a, err := c.Check(context.Background()); err != nil || a == nil || a.Version != "0.6.0" {
 		t.Fatalf("stable again: %+v %v", a, err)
 	}
@@ -124,16 +117,9 @@ func TestChannelsKeepTheirOwnFloorAndOffer(t *testing.T) {
 	}
 	// A replay of an older Beta manifest is still refused on Beta.
 	h.publish(t, s, ChannelBeta, 899, "0.7.0-beta.1")
-	if err := c.SetChannel(ChannelBeta); err != nil {
-		t.Fatal(err)
-	}
+	c = h.checker(s, dir, ChannelBeta, "0.5.0")
 	if _, err := c.Check(context.Background()); !errors.Is(err, ErrRollback) {
 		t.Errorf("an older beta manifest: %v", err)
-	}
-	// The floors outlive a restart.
-	c2 := h.checker(s, dir, ChannelBeta, "0.5.0")
-	if _, err := c2.Check(context.Background()); !errors.Is(err, ErrRollback) {
-		t.Errorf("after a restart, an older beta manifest: %v", err)
 	}
 	h.mu.Lock()
 	asked := strings.Join(h.asked, " ")
@@ -143,66 +129,60 @@ func TestChannelsKeepTheirOwnFloorAndOffer(t *testing.T) {
 	}
 }
 
-// A Beta download is never put in place once Stable is followed, and goes.
-func TestSwitchDropsTheOtherChannelsDownload(t *testing.T) {
-	h, s, dir := newChannels(t), newSigner(t), t.TempDir()
-	h.publish(t, s, ChannelBeta, 10, "0.7.0-beta.1")
-	h.publish(t, s, ChannelStable, 5, "0.6.0")
-	c := h.checker(s, dir, ChannelBeta, "0.5.0")
-	if _, err := c.Check(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	path, err := c.Download(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, ok := c.ReadyToApply(); !ok {
-		t.Fatal("the beta download is not ready on Beta")
-	}
-	if err := c.SetChannel(ChannelStable); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, ok := c.ReadyToApply(); ok {
-		t.Error("a beta download is ready on Stable")
-	}
-	if _, err := os.Stat(path); err == nil {
-		t.Error("the beta download stayed")
-	}
-	// Started again on Stable, with update.json still from Beta: nothing
-	// of Beta is offered.
-	c.mu.Lock()
-	st := c.st
-	c.mu.Unlock()
-	if st.Available != nil || st.Ready != "" {
-		t.Fatalf("state after the switch: %+v", st)
-	}
-	if c3 := h.checker(s, dir, ChannelStable, "0.5.0"); c3.State().Available != nil {
-		t.Error("offered after a restart on the other channel")
-	}
-}
-
-// update.json written while following another channel offers nothing on
-// this one at start, and its download goes.
+// Beta, as chosen in Keepin 0.5.1, left an offer downloaded there: the next
+// version, on Stable, never puts it in place nor keeps it, checks at once,
+// and offers what Stable has. Going back finds Beta's floor where it was.
 func TestStateOfAnotherChannelAtStart(t *testing.T) {
-	h, s, dir := newChannels(t), newSigner(t), t.TempDir()
-	h.publish(t, s, ChannelBeta, 10, "0.7.0-beta.1")
-	c := h.checker(s, dir, ChannelBeta, "0.5.0")
-	if _, err := c.Check(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	path, err := c.Download(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c2 := h.checker(s, dir, ChannelStable, "0.5.0")
-	if st := c2.State(); st.Available != nil || st.Ready != "" || !st.CheckedAt.IsZero() {
-		t.Fatalf("stable start: %+v", st)
-	}
-	if _, err := os.Stat(path); err == nil {
-		t.Error("the other channel's download stayed")
-	}
-	if !c2.Due() {
-		t.Error("the new channel is not due a check")
+	for _, product := range []string{"", Android} {
+		for _, entered := range []bool{true, false} {
+			h, s, dir := newChannels(t), newSigner(t), t.TempDir()
+			start := func(channel, running string) *Checker {
+				if product == Android {
+					return androidChecker(h, s, dir, channel, running)
+				}
+				return h.checker(s, dir, channel, running)
+			}
+			h.publish(t, s, Served(product, ChannelBeta), 10, "0.6.0")
+			h.publish(t, s, Served(product, ChannelStable), 5, "0.6.0")
+			c := start(ChannelBeta, "0.5.1")
+			if _, err := c.Check(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			path, err := c.Download(t.Context(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, ok := c.ReadyToApply(); !ok {
+				t.Fatal("the download is not ready where it was offered")
+			}
+			if !entered { // while the ledger was held
+				if err := os.Remove(filepath.Join(dir, "owned.json")); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			c = start("", "0.5.2")
+			if _, _, ok := c.ReadyToApply(); ok {
+				t.Error("Beta's download is ready on Stable")
+			}
+			if st := c.State(); c.Channel() != ChannelStable || st.Available != nil || st.Ready != "" || !st.CheckedAt.IsZero() || !c.Due() {
+				t.Errorf("on %s: %+v, due %v", c.Channel(), st, c.Due())
+			}
+			if _, err := os.Stat(path); err == nil {
+				t.Errorf("Beta's download stayed (entered %v)", entered)
+			}
+			if a, err := c.Check(t.Context()); err != nil || a == nil || a.Version != "0.6.0" {
+				t.Errorf("Stable offers %+v, %v", a, err)
+			}
+
+			c = start(ChannelBeta, "0.5.1")
+			if st := c.State(); st.Available != nil || st.Floors[ChannelBeta].Version != 10 || st.Last.Version != 5 {
+				t.Errorf("back on 0.5.1: %+v", st)
+			}
+			if a, err := c.Check(t.Context()); err != nil || a == nil || a.Version != "0.6.0" {
+				t.Errorf("back on 0.5.1, Beta offers %+v, %v", a, err)
+			}
+		}
 	}
 }
 

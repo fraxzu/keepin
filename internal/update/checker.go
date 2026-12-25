@@ -2,6 +2,8 @@ package update
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -25,22 +27,25 @@ const Every = 24 * time.Hour
 // maxManifest bounds a manifest download.
 const maxManifest = 64 << 10
 
-// retryAfter is how soon a failed check is tried again.
-const retryAfter = time.Hour
+// retryAfter is how soon a failed check or download is tried again: at the
+// host's next hourly look, though it was tried a moment after the last one.
+const retryAfter = 55 * time.Minute
+
+// maxRetries is how often a release's failed download is tried again by
+// itself; from then on only the day's check tries it. A slow line, or bytes
+// that never match, would else fetch the whole release every hour for good.
+const maxRetries = 2
 
 // ErrOff marks a Keepin built without an update channel: no address or
 // no keys. Nothing is fetched.
 var ErrOff = errors.New("update: no update channel in this build")
 
-// The release channels. Stable offers releases; Beta offers pre-releases
-// as well, and is where a pre-release build starts.
+// The release channels. Stable offers final versions, and is what a final
+// version follows; Beta offers pre-releases as well, and is what one follows.
 const (
 	ChannelStable = "stable"
 	ChannelBeta   = "beta"
 )
-
-// ErrNoChannel marks a channel this Keepin does not know.
-var ErrNoChannel = errors.New("update: unknown release channel")
 
 // errNoRelease is the answer for a channel nothing was published on.
 var errNoRelease = errors.New("update: no release on this channel")
@@ -64,8 +69,8 @@ func Served(product, ch string) string {
 // channelOf is the channel in a served name.
 func channelOf(served string) string { return strings.TrimPrefix(served, Android+"-") }
 
-// DefaultChannel is the channel a build follows until the user picks one:
-// Beta for a pre-release such as 0.6.0-beta.1, Stable otherwise.
+// DefaultChannel is the channel a version follows: Beta for a pre-release
+// such as 0.6.0-beta.1, Stable otherwise.
 func DefaultChannel(running string) string {
 	if v, err := parseVersion(running); err == nil && len(v.pre) > 0 {
 		return ChannelBeta
@@ -87,8 +92,9 @@ type Config struct {
 	Keys Keys
 	// Product is what the build is: "" for Windows, or Android.
 	Product string
-	// Channel is the channel followed at start; empty or unknown, the
-	// running version's DefaultChannel.
+	// Channel is the channel followed; empty or unknown, the running
+	// version's DefaultChannel. Keepin leaves it empty. Up to 0.5.1 the user
+	// could choose one, which tests of the way from there set here.
 	Channel string
 	Running string
 	// Dir is where the state and downloads are kept (the data folder's
@@ -127,6 +133,12 @@ type State struct {
 	Available *Artifact `json:"available,omitempty"`
 	// Ready names the verified download of Available, in Dir.
 	Ready string `json:"ready,omitempty"`
+	// TriedAt is when a download of Available began that did not finish:
+	// it failed, or Keepin closed or was ended meanwhile.
+	TriedAt time.Time `json:"triedAt,omitempty"`
+	// Tries is how many downloads of Available began since the last that
+	// finished.
+	Tries int `json:"tries,omitempty"`
 }
 
 // Checker checks for and downloads updates. Its methods are safe for
@@ -136,10 +148,13 @@ type Checker struct {
 	file fsutil.StateFile
 	mu   sync.Mutex
 	st   State
-	// channel is the channel followed now.
+	// channel is the channel followed.
 	channel string
 	// busy keeps one check or download at a time.
 	busy sync.Mutex
+	// open is done once Keepin closes (Shutdown).
+	open  context.Context
+	close context.CancelFunc
 }
 
 // New returns a checker of cfg, reading what an earlier run kept. A
@@ -164,6 +179,7 @@ func New(cfg Config) *Checker {
 	}
 	c := &Checker{cfg: cfg, file: fsutil.StateFile{Path: filepath.Join(cfg.Dir, "update.json"), Schema: 1, Replace: cfg.Replace},
 		channel: cfg.Channel}
+	c.open, c.close = context.WithCancel(context.Background())
 	if !ValidChannel(c.channel) {
 		c.channel = DefaultChannel(cfg.Running)
 	}
@@ -172,18 +188,20 @@ func New(cfg Config) *Checker {
 		if c.file.Load(&st) == nil {
 			c.st = st
 		}
-		// What another channel checked, offered or downloaded is not this
-		// one's (its floor stays).
-		switched := stateChannel(c.st) != c.channel
-		if switched {
-			c.st.CheckedAt, c.st.FailedAt, c.st.Failure = time.Time{}, time.Time{}, ""
-			c.st.Available, c.st.Ready = nil, ""
-			c.st.Channel = c.channel
-		}
 		// What was read from disk is checked again: a download offered
 		// must still be well formed.
 		if c.st.Available != nil && c.st.Available.valid() != nil {
 			c.st.Available, c.st.Ready = nil, ""
+		}
+		// What another channel checked, offered or downloaded is not this
+		// one's (its floor stays): the choice of Keepin 0.5.1 and before, or
+		// a final version after a pre-release.
+		switched := stateChannel(c.st) != c.channel
+		if switched {
+			c.adoptReadyLocked(c.st) // so that it goes below
+			c.st.CheckedAt, c.st.FailedAt, c.st.Failure = time.Time{}, time.Time{}, ""
+			c.st.Available, c.st.Ready, c.st.TriedAt, c.st.Tries = nil, "", time.Time{}, 0
+			c.st.Channel = c.channel
 		}
 		// An offer no longer newer (it is the version now running) or
 		// skipped is withdrawn, and its download removed.
@@ -250,37 +268,8 @@ func withFloor(st State, ch string, l Last) State {
 	return st
 }
 
-// Channel is the channel followed now.
-func (c *Checker) Channel() string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.channel
-}
-
-// SetChannel follows ch from now on. What the other channel offered or
-// downloaded is dropped, never applied; ch is checked as never before.
-func (c *Checker) SetChannel(ch string) error {
-	if !ValidChannel(ch) {
-		return fmt.Errorf("%w: %q", ErrNoChannel, ch)
-	}
-	c.busy.Lock() // after a check or download under way
-	defer c.busy.Unlock()
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if ch == c.channel {
-		return nil
-	}
-	c.channel = ch
-	next := c.st
-	next.SchemaVersion = 1
-	next.Channel = ch
-	next.CheckedAt, next.FailedAt, next.Failure = time.Time{}, time.Time{}, ""
-	next.Available, next.Ready = nil, ""
-	err := c.saveLocked(next)
-	c.st = next // followed even if not saved: it is the user's choice
-	c.removeStaleLocked()
-	return err
-}
+// Channel is the channel followed.
+func (c *Checker) Channel() string { return c.channel }
 
 // served is ch's name for this product.
 func (c *Checker) served(ch string) string { return Served(c.cfg.Product, ch) }
@@ -347,6 +336,33 @@ func (c *Checker) ReadyToApply() (string, *Artifact, bool) {
 	return filepath.Join(c.cfg.Dir, st.Ready), st.Available, true
 }
 
+// Shutdown stops the check or download under way because Keepin closes, and
+// starts no other. It waits for it to end, at most until ctx is done: a
+// download cut by the end of the process would leave a file whose last bytes
+// nothing proves are Keepin's, and that nothing would then remove.
+func (c *Checker) Shutdown(ctx context.Context) error {
+	c.close()
+	ended := make(chan struct{})
+	go func() {
+		c.busy.Lock()
+		c.busy.Unlock()
+		close(ended)
+	}()
+	select {
+	case <-ended:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// untilClosed returns ctx, done as well once Keepin closes.
+func (c *Checker) untilClosed(ctx context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(c.open, cancel)
+	return ctx, func() { stop(); cancel() }
+}
+
 // ext is what the product's releases are.
 func (c *Checker) ext() string {
 	if c.cfg.Product == Android {
@@ -357,7 +373,7 @@ func (c *Checker) ext() string {
 
 func (c *Checker) downloadName(a Artifact) string { return "Keepin-" + a.SHA256[:16] + c.ext() }
 
-// verifyOffer binds cached metadata to the selected channel and its
+// verifyOffer binds cached metadata to the channel followed and its
 // latest accepted serial. Call during construction or while holding busy.
 func (c *Checker) verifyOffer(st State) error {
 	ch := c.channel
@@ -379,16 +395,30 @@ func (c *Checker) verifyOffer(st State) error {
 }
 
 // Due reports whether a check is due: none yet, the last a day ago, and
-// no failed one within the hour.
+// no failed one within the hour, nor a failed download, which the host may
+// try again after it.
 func (c *Checker) Due() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.cfg.Now()
-	// A time still to come was written while the clock was wrong.
-	if !c.st.FailedAt.IsZero() && !c.st.FailedAt.After(now) && c.st.FailedAt.After(c.st.CheckedAt) && now.Sub(c.st.FailedAt) < retryAfter {
+	if withinRetry(c.st.TriedAt, now) || c.st.FailedAt.After(c.st.CheckedAt) && withinRetry(c.st.FailedAt, now) {
 		return false
 	}
 	return c.st.CheckedAt.IsZero() || c.st.CheckedAt.After(now) || now.Sub(c.st.CheckedAt) >= Every
+}
+
+// DownloadDue reports whether a download that did not finish is due again,
+// an hour after it began and at most maxRetries times. One never begun is
+// not: the user may have only asked whether there is a newer version.
+func (c *Checker) DownloadDue() bool {
+	st := c.State()
+	return c.On() && st.Available != nil && st.Ready == "" && !st.TriedAt.IsZero() && st.Tries <= maxRetries && !withinRetry(st.TriedAt, c.cfg.Now())
+}
+
+// withinRetry reports whether what failed at t waits before it is tried
+// again. A time still to come was written while the clock was wrong.
+func withinRetry(t, now time.Time) bool {
+	return !t.IsZero() && !t.After(now) && now.Sub(t) < retryAfter
 }
 
 // manifestCopy is ch's last valid manifest kept, in Dir: manifest.json
@@ -427,8 +457,10 @@ func (c *Checker) Check(ctx context.Context) (*Artifact, error) {
 	}
 	c.busy.Lock()
 	defer c.busy.Unlock()
-	c.mu.Lock()
+	ctx, cancel := c.untilClosed(ctx)
+	defer cancel()
 	ch := c.channel
+	c.mu.Lock()
 	last := floorOf(c.st, ch)
 	c.mu.Unlock()
 	raw, err := c.fetch(ctx, ch)
@@ -442,6 +474,9 @@ func (c *Checker) Check(ctx context.Context) (*Artifact, error) {
 	// manifest names it. The signed manifest says nothing newer is there.
 	if errors.Is(err, ErrDowngrade) && m != nil {
 		err, newer = nil, false
+	}
+	if err != nil && c.open.Err() != nil {
+		return nil, err // cut by closing: no failure to keep
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -467,12 +502,12 @@ func (c *Checker) Check(ctx context.Context) (*Artifact, error) {
 	c.adoptReadyLocked(next) // before it may stop being the one ready
 	if newer && c.offered(m.App) {
 		if next.Available == nil || *next.Available != m.App {
-			next.Ready = "" // another release: an earlier download is not it
+			next.Ready, next.TriedAt, next.Tries = "", time.Time{}, 0 // another release: an earlier download is not it
 		}
 		a := m.App
 		next.Available = &a
 	} else {
-		next.Available, next.Ready = nil, ""
+		next.Available, next.Ready, next.TriedAt, next.Tries = nil, "", time.Time{}, 0
 	}
 	// Keep the signed proof before advertising the offer. If saving
 	// update.json fails, the copy still protects the floor on restart.
@@ -581,6 +616,11 @@ func (c *Checker) Download(ctx context.Context, progress func(done, total int64)
 	}
 	c.busy.Lock()
 	defer c.busy.Unlock()
+	ctx, cancel := c.untilClosed(ctx)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	st := c.State() // an older or current app is not offered here
 	if st.Available == nil {
 		return "", errors.New("update: nothing newer to download")
@@ -628,7 +668,18 @@ func (c *Checker) Download(ctx context.Context, progress func(done, total int64)
 			return "", fmt.Errorf("%w: %s", owned.ErrForeign, name)
 		}
 	}
-	err := c.downloadTo(ctx, a, part, progress)
+	// Recorded before the server is asked, so that the end of the process
+	// counts too, and what cannot be recorded is not fetched in vain.
+	c.mu.Lock()
+	next := c.st
+	next.TriedAt, next.Tries = c.cfg.Now().UTC(), next.Tries+1
+	err := c.saveLocked(next)
+	c.st.TriedAt, c.st.Tries = next.TriedAt, next.Tries
+	c.mu.Unlock()
+	if err != nil {
+		return "", err
+	}
+	err = c.downloadTo(ctx, a, part, progress)
 	if err == nil {
 		err = c.cfg.Owned.Rename(c.rel(part), c.rel(final))
 	}
@@ -640,16 +691,45 @@ func (c *Checker) Download(ctx context.Context, progress func(done, total int64)
 		return "", err
 	}
 	c.mu.Lock()
-	next := c.st
+	next = c.st
 	if next.Available != nil && *next.Available == a {
-		next.Ready = name
+		next.Ready, next.TriedAt, next.Tries = name, time.Time{}, 0
 	}
 	err = c.saveLocked(next)
 	c.mu.Unlock()
 	if err != nil {
 		return "", err
 	}
+	c.removeCut(name)
 	return final, nil
+}
+
+// removeCut removes what a Keepin ended by force left of the download name:
+// set aside whole, as its last bytes were not confirmed, it is Keepin's now
+// that the verified release starts with exactly them. Another file stays.
+func (c *Checker) removeCut(name string) {
+	kept := filepath.Join(c.cfg.Owned.Dir(), "staging", "kept")
+	entries, _ := os.ReadDir(kept)
+	for _, e := range entries {
+		if !e.Type().IsRegular() || !strings.HasSuffix(e.Name(), "-"+name+".part") {
+			continue
+		}
+		fi, err := e.Info()
+		if err != nil {
+			continue
+		}
+		f, err := os.Open(filepath.Join(c.cfg.Dir, name))
+		if err != nil {
+			return
+		}
+		h := sha256.New()
+		n, err := io.Copy(h, io.LimitReader(f, fi.Size()))
+		f.Close()
+		rel := c.rel(filepath.Join(kept, e.Name()))
+		if err == nil && n == fi.Size() && c.cfg.Owned.SealIf(rel, hex.EncodeToString(h.Sum(nil)), n) {
+			_, _ = c.cfg.Owned.Remove(rel)
+		}
+	}
 }
 
 func (c *Checker) downloadTo(ctx context.Context, a Artifact, part string, progress func(done, total int64)) error {

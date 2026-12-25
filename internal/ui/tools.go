@@ -527,8 +527,10 @@ func ytBanner(m *Model) {
 				}
 				return kindWarning
 			}
-			ui.Dynamic(func() {
-				banner(kind(), func() string {
+			// Made anew only with its color: a press on Batal must outlast
+			// the progress that comes in meanwhile.
+			ui.DynamicOn(kind, func(kind string) {
+				banner(kind, func() string {
 					l := m.lang.Get()
 					st := get()
 					switch {

@@ -108,13 +108,7 @@ func (m *Model) setNotify(on bool) {
 	if m.d.Settings == nil {
 		return
 	}
-	st, err := m.d.Settings.Update(func(s *settings.Settings) { s.Notify = &on })
-	if err != nil {
-		m.saveErr.Set(m.now("settings.savefailed"))
-		m.notify.Set(st.Notifies()) // what is really saved
-		return
-	}
-	m.saveErr.Set("")
+	_ = m.update(func(s *settings.Settings) { s.Notify = &on })
 }
 
 // ShowQueue opens the queue: a notification was pressed.

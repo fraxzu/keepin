@@ -63,7 +63,7 @@ func openInput(path string) (*inputFile, error) {
 	parsed, err := mp4.DecodeFile(f, mp4.WithDecodeMode(mp4.DecModeLazyMdat))
 	if err != nil {
 		f.Close()
-		return nil, fmt.Errorf("%w: %s: %v", ErrInput, path, err)
+		return nil, fmt.Errorf("%w: %s: %w", ErrInput, path, err)
 	}
 	if parsed.Moov == nil || parsed.Moov.Mvhd == nil {
 		f.Close()

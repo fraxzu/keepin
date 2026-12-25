@@ -47,7 +47,8 @@ var version = "0.5.0-phase5-dev"
 
 // The update channel, set at build time (PRD 9.4, 15): the keys whose
 // public halves verify the signed manifests, and optionally another
-// address for them ({channel} is replaced by stable or beta):
+// address for them ({channel} is replaced by stable, or by beta in a
+// pre-release):
 //
 //	-X main.updateKeys=<base64 Ed25519 public key>[,…]
 //	-X main.updateThreshold=1
@@ -368,9 +369,16 @@ func main() {
 		if manifests == "" {
 			manifests = update.Official
 		}
-		updates = update.New(update.Config{URL: manifests, Keys: keys, Channel: store.Current().UpdateChannel, Running: version,
+		updates = update.New(update.Config{URL: manifests, Keys: keys, Running: version,
 			Dir: updDir, Replace: hostfs.Replace, Skip: func(a update.Artifact) bool { return apply.Refused(a.SHA256) }, Owned: ledger})
 		deps.Updates = updates
+		// An update being downloaded stops with nothing left of it, also as
+		// Windows ends the session, when Run may not return.
+		mygo.App.OnQuit(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_ = updates.Shutdown(ctx)
+		})
 		if updates.On() && apply.Exe() != "" {
 			deps.Restart = func() {
 				restart.Store(true)
@@ -385,15 +393,30 @@ func main() {
 	drawing, stopDrawing := context.WithCancel(context.Background())
 	var drawn sync.WaitGroup
 
+	// The window comes back as it was last closed. Without a data folder
+	// nothing of it is kept.
+	var place *windowStore
+	stateKey := ""
+	if dataDir != "" {
+		place, stateKey = newWindowStore(filepath.Join(dataDir, "window.json"), hostfs.Replace), windowKey
+		mygo.App.SetWindowStateStore(place)
+		// Also as Windows ends the session, when Run may not return.
+		mygo.App.OnQuit(func() { place.wait(time.Second) })
+	}
+
 	mygo.App.WhenReady(func() {
 		win = mygo.NewWindow(mygo.WindowOptions{
 			Title:     "Keepin",
-			Width:     960,
-			Height:    680,
-			MinWidth:  560,
-			MinHeight: 420,
+			Width:     windowWidth,
+			Height:    windowHeight,
+			MinWidth:  windowMinWidth,
+			MinHeight: windowMinHeight,
+			StateKey:  stateKey,
 			Content:   ui.View(kui.View(deps, func(a *kui.App) { app = a }, quit)),
 		})
+		if place != nil {
+			place.watch(win)
+		}
 		if icon := appIcon(); icon != nil {
 			_ = win.SetIcon(icon)
 		}
@@ -409,8 +432,7 @@ func main() {
 			if app != nil && app.Running() {
 				// A restart is only for a close with no job running.
 				restart.Store(false)
-				e.PreventDefault()
-				win.Update(app.AskClose)
+				askClose(win, e, app.AskClose)
 			}
 		})
 		// The day's update check, once the window shows: it never holds

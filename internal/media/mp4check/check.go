@@ -107,7 +107,7 @@ func Reader(r io.ReadSeeker, want Expect) (*Report, error) {
 	}
 	parsed, err := mp4.DecodeFile(r, mp4.WithDecodeMode(mp4.DecModeLazyMdat))
 	if err != nil {
-		return rep, invalid("does not parse: %v", err)
+		return rep, fmt.Errorf("%w: does not parse: %w", ErrInvalid, err)
 	}
 	moov := parsed.Moov
 	if moov == nil || moov.Mvhd == nil {

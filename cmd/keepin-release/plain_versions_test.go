@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -266,6 +267,54 @@ func TestAPlainVersionTakenBack(t *testing.T) {
 	r.clock = r.clock.Add(24 * time.Hour)
 	r.release("0.5.1", "stable", "beta")
 	p.install("0.5.0-beta.4", "0.5.1")
+}
+
+// 0.5.2 no longer offers a channel to choose: whatever was chosen in 0.5.1,
+// it follows Stable and gets 0.5.3 there. Should it not start, 0.5.1 is back,
+// with its choice or without the one 0.5.2 left out of settings.json, is not
+// offered 0.5.2 again, and gets 0.5.3 too.
+func TestTheChannelChoiceEnds(t *testing.T) {
+	all := []string{"stable", "beta", "android-stable", "android-beta"}
+	for _, product := range []string{"", update.Android} {
+		for _, chosen := range []string{"", "stable", "beta"} {
+			t.Run(product+" chose "+chosen, func(t *testing.T) {
+				r := newRepo(t)
+				r.release("0.5.2", all...)
+				p := r.profile(product, chosen, "0.5.1")
+				p.install("0.5.1", "0.5.2")
+				p.chosen = ""
+				p.current("0.5.2", "stable")
+				r.clock = r.clock.Add(24 * time.Hour)
+				r.release("0.5.3", all...)
+				p.install("0.5.2", "0.5.3")
+				p.current("0.5.3", "stable")
+			})
+		}
+	}
+	for _, chosen := range []string{"stable", "beta"} {
+		for _, kept := range []string{chosen, ""} {
+			t.Run("taken back chose "+chosen+" kept "+kept, func(t *testing.T) {
+				r := newRepo(t)
+				r.release("0.5.2", all...)
+				p := r.profile("", chosen, "0.5.1")
+				p.install("0.5.1", "0.5.2")
+				for range selfupdate.MaxStarts + 1 {
+					p.updater("0.5.2").Begin()
+				}
+				if v, _ := answer(context.Background(), p.exe); v != "0.5.1" {
+					t.Fatalf("Keepin.exe is %q", v)
+				}
+				p.chosen = ""
+				p.start("0.5.2") // it had moved to Stable before it failed
+				p.chosen = kept
+				p.updater("0.5.1").Begin()
+				p.current("0.5.1", cmp.Or(kept, "stable"))
+				r.clock = r.clock.Add(24 * time.Hour)
+				r.release("0.5.3", all...)
+				p.install("0.5.1", "0.5.3")
+			})
+		}
+	}
 }
 
 // A version installed by hand from its release page, minutes before the

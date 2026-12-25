@@ -1,5 +1,25 @@
 [
   {
+    "version": "0.5.2",
+    "date": "2026-12-25",
+    "notes": {
+      "en": [
+        "Downloads cope better with trouble: they move forward on a connection that keeps dropping, go on after a drive was away, and a finished file is no longer lost to a virus scanner.",
+        "On Windows, Keepin reopens with the window size and place you left it with, also after an update.",
+        "On Android, TikTok and Facebook videos whose sound and picture differ in length can now be saved.",
+        "On Android, one notification tells you when downloads fail while Keepin is in the background.",
+        "Settings are safe when another program holds their file as Keepin starts, and no longer ask for a Stable or Beta update channel."
+      ],
+      "id": [
+        "Unduhan lebih tahan gangguan: tetap maju di koneksi yang sering putus, lanjut setelah drive sempat terlepas, dan file yang sudah selesai tidak lagi hilang karena antivirus.",
+        "Di Windows, Keepin terbuka lagi dengan ukuran dan letak jendela terakhir, juga setelah pembaruan.",
+        "Di Android, video TikTok dan Facebook yang panjang suara dan gambarnya berbeda kini bisa disimpan.",
+        "Di Android, satu notifikasi memberi tahu saat ada unduhan yang gagal ketika Keepin di latar belakang.",
+        "Pengaturan tetap aman saat file-nya dipakai program lain ketika Keepin dibuka, dan tidak lagi menanyakan kanal pembaruan Stabil atau Beta."
+      ]
+    }
+  },
+  {
     "version": "0.5.1",
     "date": "2026-12-25",
     "notes": {

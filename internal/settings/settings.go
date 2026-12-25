@@ -107,10 +107,6 @@ type Settings struct {
 	// AutoUpdate is whether Keepin checks for updates by itself while open
 	// (PRD 9.4); missing means on.
 	AutoUpdate *bool `json:"autoUpdate,omitempty"`
-	// UpdateChannel is the release channel the user picked, "stable" or
-	// "beta"; empty follows the running version (a pre-release follows
-	// Beta).
-	UpdateChannel string `json:"updateChannel,omitempty"`
 	// UpdateDismissed is the newest version whose update banner the user
 	// closed: the banner comes back only for a newer one. Settings >
 	// Pembaruan offers the update all the same. A newer member of schema 1.
@@ -201,9 +197,6 @@ func (s Settings) Normalize() Settings {
 	if !strings.HasPrefix(s.CopyTo, "content://") {
 		s.CopyTo, s.CopyToName = "", ""
 	}
-	if s.UpdateChannel != "stable" && s.UpdateChannel != "beta" {
-		s.UpdateChannel = ""
-	}
 	var versions []VersionChange
 	for _, v := range s.Versions {
 		if v.To != "" {
@@ -236,6 +229,10 @@ type Store struct {
 	Replace func(src, dst string) error
 	// readOnly is set when the file was written by a newer Keepin.
 	readOnly bool
+	// unread is why the file could not be read; nil once it was.
+	unread error
+	// damaged is what a damaged file held, kept beside it on the first save.
+	damaged []byte
 	// existed is whether the file was there when it was read: a profile
 	// that ran Keepin before.
 	existed bool
@@ -248,26 +245,41 @@ type Store struct {
 // this one understands it, and never overwritten.
 var ErrNewer = errors.New("settings: written by a newer Keepin")
 
+// ErrUnreadable marks a file that is there but could not be read (held by
+// another program, access refused): it is never written over before it is.
+var ErrUnreadable = errors.New("settings: the file could not be read")
+
 // Load reads the settings. A missing file gives the defaults and no
 // error; an unreadable or damaged one gives the defaults and an error to
-// show, and is left untouched until the user saves.
+// show, and is left untouched until the user saves. A damaged one is then
+// kept as settings.json.damaged, and one that can still not be read stays as
+// it is (Update).
 func (st *Store) Load() (Settings, error) {
-	s, err := st.load()
 	st.mu.Lock()
+	defer st.mu.Unlock()
+	s, err := st.load(3)
 	st.cur, st.loaded = s, true
-	st.mu.Unlock()
 	return s, err
 }
 
-func (st *Store) load() (Settings, error) {
+// load reads the file, trying again up to tries times: a scanner or a backup
+// may hold it a moment.
+func (st *Store) load(tries int) (Settings, error) {
+	st.unread, st.damaged = nil, nil
 	raw, err := os.ReadFile(st.Path)
+	for ; err != nil && !errors.Is(err, fs.ErrNotExist) && tries > 1; tries-- {
+		time.Sleep(200 * time.Millisecond)
+		raw, err = os.ReadFile(st.Path)
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return Defaults(), nil
 	}
 	st.existed = true
 	if err != nil {
-		return Defaults(), apperr.Wrap(apperr.StateWriteFailed, err, "reading settings")
+		st.unread = apperr.Wrap(apperr.StateWriteFailed, fmt.Errorf("%w: %w", ErrUnreadable, err), "reading settings")
+		return Defaults(), st.unread
 	}
+	file := raw
 	// Editors such as Notepad may save the file with a UTF-8 byte order
 	// mark, which JSON does not allow: it is not damage.
 	raw = fsutil.TrimBOM(raw)
@@ -283,6 +295,7 @@ func (st *Store) load() (Settings, error) {
 	}
 	var s Settings
 	if err := json.Unmarshal(raw, &s); err != nil {
+		st.damaged = file
 		return Defaults(), apperr.Wrap(apperr.StateWriteFailed, err, "settings.json is damaged; defaults are used")
 	}
 	return s.Normalize(), nil
@@ -329,13 +342,28 @@ func (st *Store) Current() Settings {
 	return clone(st.cur)
 }
 
+// Unread reports whether the file could not be read when the settings were
+// loaded, and has not been since: Current gives the defaults.
+func (st *Store) Unread() bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.unread != nil
+}
+
 // Update changes the settings under one lock and saves them: the one way
 // the interface and the component manager both write settings.json, so
 // neither loses the other's change (PRD 10.2). On failure nothing changes.
+// A file that could not be read before is read now, and fn changes what it
+// holds, so fn must set only what the user changed.
 // A store without a path keeps the change in memory only (tests).
 func (st *Store) Update(fn func(*Settings)) (Settings, error) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	if st.unread != nil {
+		if s, _ := st.load(1); st.unread == nil {
+			st.cur, st.loaded = s, true
+		}
+	}
 	next := Defaults()
 	if st.loaded {
 		next = clone(st.cur)
@@ -377,12 +405,21 @@ func (st *Store) save(s Settings) error {
 	if st.readOnly {
 		return apperr.Wrap(apperr.StateWriteFailed, ErrNewer, "settings.json belongs to a newer Keepin")
 	}
+	if st.unread != nil {
+		return st.unread
+	}
 	s = s.Normalize()
 	data, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return apperr.Wrap(apperr.StateWriteFailed, err, "encoding settings")
 	}
 	data = append(data, '\n')
+	if st.damaged != nil {
+		if err := fsutil.WriteAtomic(st.Path+".damaged", st.damaged, st.Replace); err != nil {
+			return apperr.Wrap(apperr.StateWriteFailed, err, "keeping the damaged settings.json")
+		}
+		st.damaged = nil
+	}
 	// One step, through a copy whose name carries its content's hash: a
 	// copy a stop leaves behind is told from a file of the user's by its
 	// content, never by a name alike (Codex review RC3-02).

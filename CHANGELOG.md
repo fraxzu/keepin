@@ -12,6 +12,70 @@ keeps every version there listed here.
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-25
+
+### Added
+
+- On Windows, Keepin opens with the size and place its window had when it was
+  last closed, maximized if it was, also after *Restart now* for an update. A
+  window that was partly off the screen, or whose screen has changed since, is
+  moved back inside it; one that no longer fits opens at its first size.
+
+### Changed
+
+- The README files give the current sizes of the programs and say which Android
+  versions were tested.
+
+### Removed
+
+- The choice of update channel, *Stable* or *Beta*, in Settings, on Windows and
+  Android. Versions are final ones now, and Keepin offers the next one, whatever
+  was chosen before. A pre-release, should you install one, is offered newer
+  pre-releases as well, up to the final version.
+
+### Fixed
+
+- A download moves forward on a connection that keeps dropping, as what came
+  before each cut or pause is kept. On Windows it could fetch the same part
+  over and over.
+- When the folder or drive of a download is away for a while, what was saved
+  stays, and *Try again* goes on from there.
+- A finished download is no longer lost when another program, such as a virus
+  scanner, holds its file for a moment. If the wait is too long, *Try again* or
+  the next start of Keepin only puts it in place.
+- When the format you chose is no longer offered, Keepin still asks for another
+  after a restart, instead of downloading the highest video by itself.
+- On Android, TikTok and Facebook videos whose sound and picture differ in
+  length are saved, instead of being refused after the whole download. So are,
+  on Windows too, videos from TikTok, Instagram, Facebook and X whose sound
+  starts later than the picture.
+- When the connection drops or a platform's server does not answer while the
+  formats are read, Keepin says so instead of offering no format or only the
+  sound. A download in the queue goes on by itself once the connection is back.
+- When Facebook asks to sign in for a video's file, Keepin says that the video
+  needs access permission.
+- Settings are no longer replaced by the defaults when another program holds
+  their file as Keepin starts. A damaged file is kept as
+  `settings.json.damaged` before a new one is saved.
+- Closing Keepin while it downloads its own update leaves no partial file
+  behind. On Windows, an automatic download of an update that failed is tried
+  again after about an hour, up to twice, not only the next day.
+- On Windows, closing Keepin while it is minimized and downloading brings its
+  window back with the question, instead of seeming to do nothing.
+- On Windows, a folder Keepin cannot write to is told on the Download screen
+  too, not only in Settings.
+- On Windows, *Cancel* works on the first click while yt-dlp is downloaded, the
+  time to the next try counts down while a download waits for the network, and
+  the pictures of a queue of more than 60 videos no longer flicker.
+- On Android, when downloads fail or need you while Keepin is in the background,
+  one notification says so once the queue has finished, and coming back opens the
+  queue.
+- On Android, when finished files cannot be copied to the gallery or your folder
+  while Keepin is in the background, one notification says so, and coming back
+  opens the history and says it again.
+- On Android, the history no longer keeps yesterday's files under *Today* when
+  Keepin stays open past midnight.
+
 ## [0.5.1] - 2026-12-25
 
 ### Fixed
@@ -201,7 +265,8 @@ First public beta for Windows 10 and 11 (x64).
 - This build does not check for updates.
 - See the release's `KNOWN-ISSUES.md` for the full list.
 
-[Unreleased]: https://github.com/fraxzu/keepin/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/fraxzu/keepin/compare/v0.5.2...HEAD
+[0.5.2]: https://github.com/fraxzu/keepin/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/fraxzu/keepin/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/fraxzu/keepin/compare/v0.5.0-beta.4...v0.5.0
 [0.5.0-beta.4]: https://github.com/fraxzu/keepin/compare/v0.5.0-beta.3...v0.5.0-beta.4

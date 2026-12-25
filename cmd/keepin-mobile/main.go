@@ -35,7 +35,7 @@ func main() {
 		}
 		a := newApp(root, newEngineFor(realPhone{}), realPhone{})
 		a.version = mygo.App.Version()
-		a.updates = newUpdates(newUpdater(root, a.version, a.prefs.Peek().UpdateChannel))
+		a.updates = newUpdates(newUpdater(root, a.version))
 		closed := make(chan struct{})
 		go a.watchUpdates(closed)
 		_ = a.diag.Record(diag.Event{Kind: "start", Version: a.version})
@@ -63,6 +63,8 @@ func main() {
 			defer cancel()
 			a.close(ctx)
 		})
+		mygo.Power.OnSuspend(a.left) // out of sight, on a phone
+		mygo.Power.OnResume(a.returned)
 		phone.Listen(a.share, a.pauseAll, a.connectionChanged)
 	})
 	if err := mygo.App.Run(); err != nil {
@@ -91,9 +93,10 @@ func (a *app) fontFile() string {
 	return path
 }
 
-// maxChunk is the most a stopped download can lose: only whole ranges count
-// as saved. Phones lose their network often and may pay for the data, so
-// theirs are smaller than the desktop's 10 MB.
+// maxChunk is the most a download can lose when Android ends the process: a
+// range counts as saved when it ends or is cut off. Phones lose their
+// network often and may pay for the data, so theirs are smaller than the
+// desktop's 10 MB.
 const maxChunk = 2 << 20
 
 func newEngine() nativeEngine { return newEngineFor(nil) }

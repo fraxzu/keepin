@@ -425,30 +425,17 @@ type fakeUpdates struct {
 	err       error
 	checks    int
 	downloads int
-	channel   string
 	// hold, when set, keeps a download at half until it closes.
 	hold chan struct{}
+	// owed is a download that failed, due again.
+	owed bool
 }
 
 func (f *fakeUpdates) On() bool { return f.on }
-func (f *fakeUpdates) Channel() string {
+func (f *fakeUpdates) DownloadDue() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.channel == "" {
-		return update.ChannelStable
-	}
-	return f.channel
-}
-func (f *fakeUpdates) SetChannel(ch string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if !update.ValidChannel(ch) {
-		return update.ErrNoChannel
-	}
-	if ch != f.channel {
-		f.channel, f.st = ch, update.State{Channel: ch}
-	}
-	return nil
+	return f.owed
 }
 func (f *fakeUpdates) State() update.State {
 	f.mu.Lock()
@@ -469,6 +456,7 @@ func (f *fakeUpdates) Check(ctx context.Context) (*update.Artifact, error) {
 func (f *fakeUpdates) Download(ctx context.Context, progress func(done, total int64)) (string, error) {
 	f.mu.Lock()
 	f.downloads++
+	f.owed = false
 	hold := f.hold
 	f.mu.Unlock()
 	if hold != nil {
@@ -482,6 +470,12 @@ func (f *fakeUpdates) Download(ctx context.Context, progress func(done, total in
 	}
 	f.st.Ready = "Keepin-x.exe"
 	return `C:\x\Keepin-x.exe`, nil
+}
+
+func (f *fakeUpdates) count() (checks, downloads int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.checks, f.downloads
 }
 
 func newUpdHarness(t *testing.T, up *fakeUpdates) *harness {
@@ -561,6 +555,28 @@ func TestAutoCheck(t *testing.T) {
 	}
 }
 
+// A download that failed is tried again by itself without another check, once
+// it is due and only while updates are allowed.
+func TestAutoCheckTriesAFailedDownloadAgain(t *testing.T) {
+	offer := &update.Artifact{Version: "0.6.0", Size: 21e6}
+	up := &fakeUpdates{on: true, offer: offer, st: update.State{Available: offer, CheckedAt: p4Now}, owed: true}
+	h := newUpdHarness(t, up)
+	h.app.m.setAutoUpdate(false)
+	h.app.AutoCheck(false)
+	h.tt.Frame()
+	if _, downloads := up.count(); downloads != 0 {
+		t.Fatal("downloaded by itself while turned off")
+	}
+	h.app.m.setAutoUpdate(true)
+	h.app.AutoCheck(false)
+	h.until("ready", func() bool { return h.tt.HasText("Versi 0.6.0 sudah diunduh dan diverifikasi.") })
+	h.app.AutoCheck(false)
+	h.tt.Frame()
+	if checks, downloads := up.count(); checks != 0 || downloads != 1 {
+		t.Errorf("%d checks and %d downloads", checks, downloads)
+	}
+}
+
 // A check that failed or was refused never reads as up to date, also
 // after a restart, and leaves a diagnostic (review of Phase 5 groundwork).
 func TestFailedCheckIsShownAsFailed(t *testing.T) {
@@ -587,5 +603,111 @@ func TestFailedCheckIsShownAsFailed(t *testing.T) {
 	ev, _ := dg.Events()
 	if len(ev) == 0 || ev[len(ev)-1].Kind != "update" || ev[len(ev)-1].Code != "update_failed" || ev[len(ev)-1].Stage != "check" {
 		t.Errorf("diagnostics: %+v", ev)
+	}
+}
+
+// The time left to the next try counts down between two snapshots, and
+// nothing keeps time once no job waits for one, or the window is away.
+func TestRetryCountsDown(t *testing.T) {
+	now := p4Now
+	net := p4Job(1, "Menunggu", jobs.WaitingNetwork)
+	net.Err, net.RetryAt = apperr.Offline, now.Add(2*time.Minute)
+	h := newP4Harness(t, p4Opts{jobs: []jobs.Job{net}, edit: func(d *Deps) { d.Clock = func() time.Time { return now } }})
+	pass := func(d time.Duration) { now = now.Add(d); h.tt.Advance(d) }
+	h.goTo(ui.KeyJ, "coba lagi dalam 02:00")
+	pass(time.Second)
+	h.hasAll("coba lagi dalam 01:59")
+	pass(99 * time.Second)
+	h.hasAll("coba lagi dalam 00:20")
+
+	h.tt.SetWindowHidden(true)
+	if n := h.tt.Timers(); n != 0 {
+		t.Errorf("%d timers run while the window is away", n)
+	}
+	pass(10 * time.Second)
+	h.tt.SetWindowHidden(false)
+	pass(time.Second)
+	h.hasAll("coba lagi dalam 00:09")
+
+	net.State, net.RetryAt = jobs.Paused, time.Time{}
+	h.jobs.set([]jobs.Job{net})
+	h.until("paused", func() bool { return h.tt.HasText("Dijeda") })
+	if n := h.tt.Timers(); n != 0 {
+		t.Errorf("%d timers run with no job waiting", n)
+	}
+}
+
+func (h *harness) goTo(key ui.Key, want string) {
+	h.t.Helper()
+	h.tt.Key(ui.Cmd, key)
+	h.until(want, func() bool { return h.tt.HasText(want) })
+}
+
+// A folder that takes no files says so where it was chosen, on the first
+// screen and under a result, until another choice or Abaikan.
+func TestDeniedFolderIsToldWhereChosen(t *testing.T) {
+	const denied = "Keepin tidak bisa menulis ke folder ini."
+	for _, result := range []bool{false, true} {
+		err := errors.New("read-only")
+		h := newP4Harness(t, p4Opts{edit: func(d *Deps) { d.Writable = func(string) error { return err } }})
+		if result {
+			h.search(bunnyURL)
+			h.until("result", func() bool { return h.tt.HasText("1920 × 1080") })
+		}
+		if err := h.tt.Click("Ubah folder tujuan"); err != nil {
+			t.Fatal(err)
+		}
+		h.until("why", func() bool { return h.tt.HasText(denied) })
+		if got := h.tt.Announcements(); !slices.Contains(got, denied) {
+			t.Errorf("announced %q", got)
+		}
+		if h.app.m.folder.Peek() != "" {
+			t.Error("the folder was taken")
+		}
+		h.shot(fmt.Sprintf("63-folder-ditolak-%v", result))
+		if err := h.tt.Click("Abaikan"); err != nil {
+			t.Fatal(err)
+		}
+		h.until("put away", func() bool { return !h.tt.HasText(denied) })
+		h.tt.Click("Ubah folder tujuan")
+		h.until("why again", func() bool { return h.tt.HasText(denied) })
+		err = nil
+		h.tt.Click("Ubah folder tujuan")
+		h.until("taken", func() bool { return h.app.m.folder.Peek() == `D:\Lain` && !h.tt.HasText(denied) })
+	}
+}
+
+// Under a result the button is in the part that scrolls: the reason shows
+// whole however far that is scrolled, also in the smallest window.
+func TestDeniedFolderIsToldInAScrolledResult(t *testing.T) {
+	const denied = "Keepin tidak bisa menulis ke folder ini."
+	for _, size := range [][2]float32{{960, 680}, {560, 480}, {560, 420}} {
+		clicked := 0
+		for _, by := range []float32{0, 90, 180, 240} {
+			h := newP4Harness(t, p4Opts{w: size[0], h: size[1], edit: func(d *Deps) {
+				d.Writable = func(string) error { return errors.New("read-only") }
+			}})
+			h.search(bunnyURL)
+			h.until("result", func() bool { return h.tt.HasText("1920 × 1080") })
+			h.tt.Scroll(ui.Point{X: size[0] - 200, Y: size[1] - 100}, 0, by)
+			h.tt.Frame()
+			if h.tt.Click("Ubah folder tujuan") != nil {
+				continue // scrolled out of view
+			}
+			clicked++
+			h.until("why", func() bool { return h.tt.HasText(denied) })
+			h.tt.Frame()
+			// Bounds is only what shows of it.
+			whole, _ := h.tt.Find(denied)
+			if a, ok := h.tt.AccessByRole(ui.RoleAlert, denied); !ok || a.Bounds.H < whole.H || whole.H == 0 {
+				t.Errorf("%v scrolled by %v: shows %+v of %+v", size, by, a.Bounds, whole)
+			}
+			if err := h.tt.Click("Abaikan"); err != nil {
+				t.Errorf("%v scrolled by %v: %v", size, by, err)
+			}
+		}
+		if clicked == 0 {
+			t.Errorf("%v: the button was never in view", size)
+		}
 	}
 }
