@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -108,8 +109,10 @@ type app struct {
 	fontOf, fontAt string
 
 	// back leads to what went wrong while Keepin was out of sight, nil
-	// for nothing.
-	back func()
+	// for nothing. A file keeps it for the next start too: Android may end
+	// the process before the user comes back.
+	backMu sync.Mutex
+	back   *wayBack
 
 	// page is the one shown; prefs are the settings as last saved.
 	page  *ui.Signal[int]
@@ -181,6 +184,7 @@ func newApp(root string, eng jobs.Engine, ph device) *app {
 	a.loadSettings()
 	a.updates = newUpdates(update.New(update.Config{Product: update.Android}))
 	a.loadHistory()
+	a.loadBack()
 	a.service = newService(ph, a.tellMissed)
 	a.queue = jobs.New(eng, a.prefs.Peek().MaxActive)
 	a.queue.OnDone = a.finished
@@ -299,35 +303,111 @@ func (a *app) settle(js []jobs.Job) {
 // a process that lived on.
 func (a *app) returned() {
 	a.newDay()
-	a.service.sight(true)
-	if show := a.back; show != nil {
-		a.back = nil
-		show()
+	untold := a.service.sight(true)
+	a.goBack()
+	if len(untold) > 0 {
+		_, said := copiesText(untold)
+		a.toast(said, "", nil)
 	}
 }
 
 // left is called as Keepin goes out of sight.
-func (a *app) left() {
-	a.back = nil
-	a.service.sight(false)
+func (a *app) left() { a.service.sight(false) }
+
+// wayBack is what coming back to Keepin shows: the queue, or else the history,
+// and what no page says.
+type wayBack struct {
+	Queue bool   `json:"queue"`
+	Said  string `json:"said"`
+}
+
+func (a *app) backFile() string { return filepath.Join(a.root, "missed.json") }
+
+func (a *app) loadBack() {
+	data, err := os.ReadFile(a.backFile())
+	if err != nil {
+		return
+	}
+	var b wayBack
+	if json.Unmarshal(data, &b) != nil {
+		_ = os.Remove(a.backFile())
+		return
+	}
+	a.back = &b
+}
+
+// takeBack is the way back, once.
+func (a *app) takeBack() *wayBack {
+	a.backMu.Lock()
+	defer a.backMu.Unlock()
+	b := a.back
+	if b != nil {
+		a.back = nil
+		_ = os.Remove(a.backFile())
+	}
+	return b
+}
+
+func (a *app) goBack() {
+	b := a.takeBack()
+	if b == nil {
+		return
+	}
+	a.sheet.close()
+	if b.Queue {
+		a.page.Set(pageQueue)
+	} else {
+		a.page.Set(pageHistory)
+	}
+	if b.Said != "" {
+		a.toast(b.Said, "", nil)
+	}
 }
 
 // notice tells of what went wrong in a notification, which the phone shows
 // only while Keepin is not in front and may notify, and has coming back show
-// it. Call it off the window's thread.
-func (a *app) notice(title, text string, show func()) {
-	_ = a.phone.Finished(title, text)
-	a.onUI(func() {
-		a.back = func() {
-			a.sheet.close()
-			show()
+// it.
+func (a *app) notice(title, text string, b wayBack) {
+	a.backMu.Lock()
+	hidden := a.service.outOfSight()
+	if hidden {
+		if was := a.back; was != nil {
+			b.Queue = b.Queue || was.Queue
+			if b.Said == "" {
+				b.Said = was.Said
+			}
 		}
-	})
+		a.back = &b
+		if data, err := json.Marshal(b); err == nil {
+			_ = os.WriteFile(a.backFile(), data, 0o600)
+		}
+	}
+	a.backMu.Unlock()
+	if !hidden && b.Said != "" { // back in this very moment
+		a.onUI(func() { a.toast(b.Said, "", nil) })
+	}
+	_ = a.phone.Finished(title, text)
+}
+
+// copiesText words the copies that failed: the video's own message for one,
+// their number for several.
+func copiesText(failed []copyFailure) (title, said string) {
+	if len(failed) == 1 {
+		return failed[0].title, failed[0].said
+	}
+	return "Keepin", trf("%d file gagal disalin. Semuanya tetap ada di Keepin.", "%d files could not be copied. They are still in Keepin.", len(failed))
 }
 
 // tellMissed tells of the downloads that ended without a file, as many as
-// they are in one notification.
-func (a *app) tellMissed(js []jobs.Job) {
+// they are in one notification, and so of the copies that failed.
+func (a *app) tellMissed(js []jobs.Job, copies []copyFailure) {
+	if len(copies) > 0 {
+		title, said := copiesText(copies)
+		a.notice(title, said, wayBack{Said: said})
+	}
+	if len(js) == 0 {
+		return
+	}
 	var failed, ask int
 	for _, j := range js {
 		if j.State == jobs.Failed {
@@ -350,7 +430,7 @@ func (a *app) tellMissed(js []jobs.Job) {
 	case ask > 0:
 		title = "notify.ask"
 	}
-	a.notice(i18n.T(lang(), title), text, func() { a.page.Set(pageQueue) })
+	a.notice(i18n.T(lang(), title), text, wayBack{Queue: true})
 }
 
 func (a *app) newDay() { a.day.Set(a.now().Format(time.DateOnly)) }
@@ -469,7 +549,7 @@ func (a *app) paste(text string) {
 // share checks a shared link once. A previous verification needs a manual retry.
 func (a *app) share(text string) {
 	// The link shows where it is looked up, whatever was open or missed.
-	a.back = nil
+	a.takeBack()
 	a.sheet.close()
 	a.page.Set(pageDownload)
 	if a.toTop != nil {
@@ -933,17 +1013,22 @@ type service struct {
 	// hidden tells that Keepin is not in front, stuck are the jobs that ended
 	// without a file, and missed those that did meanwhile. tellMissed
 	// hears of these once the queue rests: twenty that fail are one
-	// notification.
-	hidden     bool
-	stuck      map[int]bool
-	missed     []jobs.Job
-	tellMissed func([]jobs.Job)
+	// notification. So are the missedCopies, once the last copy ended.
+	hidden       bool
+	stuck        map[int]bool
+	missed       []jobs.Job
+	missedCopies []copyFailure
+	tellMissed   func([]jobs.Job, []copyFailure)
 }
+
+// copyFailure is a finished file that could not be copied out of Keepin's
+// folder, and what is said of it.
+type copyFailure struct{ title, said string }
 
 // serviceEvery keeps under Android's limit of notification updates.
 const serviceEvery = time.Second
 
-func newService(d device, tellMissed func([]jobs.Job)) *service {
+func newService(d device, tellMissed func([]jobs.Job, []copyFailure)) *service {
 	s := &service{phone: d, tellMissed: tellMissed, wake: make(chan struct{}, 1), done: make(chan struct{})}
 	go s.run()
 	return s
@@ -966,14 +1051,31 @@ func (s *service) follow(js []jobs.Job) {
 	s.tell()
 }
 
-// sight tells whether Keepin is in front, where the user sees what fails.
-func (s *service) sight(front bool) {
+// sight tells whether Keepin is in front, where the user sees what fails. It
+// returns the failed copies nobody was told of yet, which no page shows.
+func (s *service) sight(front bool) (untold []copyFailure) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.hidden = !front
 	if front {
-		s.missed = nil
+		untold, s.missed, s.missedCopies = s.missedCopies, nil, nil
 	}
-	s.mu.Unlock()
+	return untold
+}
+
+func (s *service) outOfSight() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.hidden
+}
+
+// copyFailed notes a copy that failed, before copying(-1).
+func (s *service) copyFailed(f copyFailure) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.hidden {
+		s.missedCopies = append(s.missedCopies, f)
+	}
 }
 
 func (s *service) tell() {
@@ -1007,16 +1109,20 @@ func (s *service) run() {
 		s.mu.Lock()
 		w := s.want
 		var missed []jobs.Job
+		var copies []copyFailure
 		if w == nil {
 			missed, s.missed = s.missed, nil
+			if s.copies == 0 {
+				copies, s.missedCopies = s.missedCopies, nil
+			}
 		}
 		if w == nil && s.copies > 0 {
 			w = &phone.Work{Title: "Keepin", Text: tr("Menyalin file yang selesai…", "Copying the finished file…"), Percent: -1}
 		}
 		s.mu.Unlock()
-		if len(missed) > 0 {
+		if len(missed) > 0 || len(copies) > 0 {
 			// Before Idle, after which Android may stop the process.
-			s.tellMissed(missed)
+			s.tellMissed(missed, copies)
 		}
 		switch {
 		case w == nil && shown == nil, w != nil && shown != nil && *w == *shown:

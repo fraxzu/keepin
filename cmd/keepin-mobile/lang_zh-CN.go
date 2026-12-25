@@ -3,9 +3,10 @@ package main
 // chinese are the app's texts in Simplified Chinese, by the English text. One left out
 // shows in English.
 var chinese = map[string]string{
-	"%d active downloads":                    "%d 个下载进行中",
-	"%d entries. No file is deleted.":        "%d 条记录。不会删除任何文件。",
-	"%d files":                               "%d 个文件",
+	"%d active downloads":             "%d 个下载进行中",
+	"%d entries. No file is deleted.": "%d 条记录。不会删除任何文件。",
+	"%d files":                        "%d 个文件",
+	"%d files could not be copied. They are still in Keepin.": "%d 个文件无法复制。它们仍在 Keepin 中。",
 	"%d more":                                "另有 %d 个",
 	"%d pictures":                            "%d 张图片",
 	"%s asks for authentication (HTTP 401).": "%s 要求身份验证（HTTP 401）。",

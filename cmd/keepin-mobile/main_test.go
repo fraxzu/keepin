@@ -462,7 +462,7 @@ func TestFailuresInTheBackground(t *testing.T) {
 	if got := p.notices(); !slices.Equal(got, []string{"Unduhan gagal|Satu"}) {
 		t.Fatalf("one failure: %q", got)
 	}
-	until(t, tt, "the way back", func() bool { return a.back != nil })
+	until(t, tt, "the way back", a.waits)
 	a.returned()
 	if tt.Frame(); a.page.Peek() != pageQueue {
 		t.Fatal("coming back does not lead to the queue")
@@ -489,12 +489,19 @@ func TestFailuresInTheBackground(t *testing.T) {
 		t.Fatalf("three failures: %q", got)
 	}
 	// A link shared to Keepin brings it back for that link.
-	until(t, tt, "the way back", func() bool { return a.back != nil })
+	until(t, tt, "the way back", a.waits)
 	a.share("bukan tautan")
 	a.returned()
 	if a.page.Peek() != pageDownload {
 		t.Fatal("the shared link is out of sight")
 	}
+}
+
+// waits tells that coming back leads to something.
+func (a *app) waits() bool {
+	a.backMu.Lock()
+	defer a.backMu.Unlock()
+	return a.back != nil
 }
 
 // A finished file that could not be copied out of Keepin says so once, and
@@ -547,6 +554,138 @@ func TestCopyFailsInTheBackground(t *testing.T) {
 				t.Fatalf("on the way back: page %d, %q", a.page.Peek(), tt.Texts())
 			}
 		})
+	}
+}
+
+// Copies that fail while Keepin is out of sight are one notification once the
+// last of them ended, and coming back before that still says it.
+func TestCopiesFailTogether(t *testing.T) {
+	e := &fakeEngine{run: func(_ context.Context, job engine.Job, _ func(engine.Progress)) (*engine.Result, error) {
+		path := filepath.Join(job.Dir, job.Media.ID+".mp4")
+		_ = os.MkdirAll(job.Dir, 0o700)
+		return &engine.Result{Path: path, Size: 5}, os.WriteFile(path, []byte("video"), 0o600)
+	}}
+	gate := make(chan error)
+	p := &fakePhone{gallery: func(string, string) (string, error) { return "", <-gate }}
+	a, tt := start(t, t.TempDir(), e, p)
+	a.set(func(s *settings.Settings) { s.Gallery = true })
+	n := 0
+	add := func(count int) {
+		t.Helper()
+		for range count {
+			m := *video().Media
+			n++
+			m.ID, m.Title = "aaaaaaaaaa"+number(n), "Video "+number(n)
+			if _, err := a.queue.AddChosen(&m, video().Options[0], a.dir); err != nil {
+				t.Fatal(err)
+			}
+		}
+		until(t, tt, "the downloads", func() bool { return len(p.notices()) >= n && workOf(a.jobs.Peek()) == nil })
+	}
+	bad := func() []string {
+		return slices.DeleteFunc(p.notices(), func(s string) bool { return strings.HasPrefix(s, "Unduhan selesai|") })
+	}
+	full := errors.New("full")
+
+	a.left()
+	add(5)
+	for range 4 {
+		gate <- full
+	}
+	time.Sleep(50 * time.Millisecond)
+	if got := bad(); len(got) != 0 {
+		t.Fatalf("told while a copy goes on: %q", got)
+	}
+	gate <- full
+	const all = "5 file gagal disalin. Semuanya tetap ada di Keepin."
+	until(t, tt, "the notification", func() bool { return len(bad()) > 0 })
+	time.Sleep(50 * time.Millisecond)
+	if got := bad(); !slices.Equal(got, []string{"Keepin|" + all}) {
+		t.Fatalf("five failures: %q", got)
+	}
+	tt.Advance(time.Minute) // the messages of the background are over
+	a.returned()
+	if tt.Frame(); a.page.Peek() != pageHistory || !tt.HasText(all) {
+		t.Fatalf("on the way back: page %d, %q", a.page.Peek(), tt.Texts())
+	}
+	tt.Advance(time.Minute)
+
+	// Back before the last copy ended, by no notification: the page stays.
+	a.page.Set(pageSettings)
+	a.left()
+	add(3)
+	gate <- full
+	gate <- full
+	until(t, tt, "two failures", func() bool { a.service.mu.Lock(); defer a.service.mu.Unlock(); return len(a.service.missedCopies) == 2 })
+	tt.Advance(time.Minute)
+	a.returned()
+	if tt.Frame(); a.page.Peek() != pageSettings || !tt.HasText("2 file gagal disalin") {
+		t.Fatalf("back early: page %d, %q", a.page.Peek(), tt.Texts())
+	}
+	gate <- nil
+	time.Sleep(50 * time.Millisecond)
+	if got := bad(); len(got) != 1 {
+		t.Fatalf("told of what was seen: %q", got)
+	}
+}
+
+// Android may end the process before the user comes back: the next start
+// leads to what went wrong, once, and a shared link goes before it.
+func TestWayBackAfterRestart(t *testing.T) {
+	const said = "Gagal menyimpan ke galeri. File tetap ada di Keepin."
+	root := t.TempDir()
+	again := func() (*app, *ui.Tester) {
+		return start(t, root, &fakeEngine{}, &fakePhone{})
+	}
+	failed := []jobs.Job{{ID: 1, Title: "Satu", State: jobs.Failed}}
+	copies := []copyFailure{{"Dua", said}}
+
+	a, tt := again()
+	a.left()
+	a.tellMissed(nil, copies)
+	a, tt = again()
+	if tt.Frame(); a.page.Peek() != pageHistory || !tt.HasText(said) {
+		t.Fatalf("after a failed copy: page %d, %q", a.page.Peek(), tt.Texts())
+	}
+	a, tt = again()
+	if tt.Frame(); a.page.Peek() != pageDownload || tt.HasText(said) {
+		t.Fatalf("twice: page %d, %q", a.page.Peek(), tt.Texts())
+	}
+
+	a.left()
+	a.tellMissed(failed, nil)
+	a.tellMissed(nil, copies)
+	a, tt = again()
+	if tt.Frame(); a.page.Peek() != pageQueue || !tt.HasText(said) {
+		t.Fatalf("after both: page %d, %q", a.page.Peek(), tt.Texts())
+	}
+
+	a.left()
+	a.tellMissed(failed, nil)
+	a.returned()
+	if a, tt = again(); a.page.Peek() != pageDownload {
+		t.Fatal("led to the queue again after coming back")
+	}
+
+	a.left()
+	a.tellMissed(failed, nil)
+	a = newApp(root, &fakeEngine{}, &fakePhone{}) // no window yet
+	a.share("bukan tautan")
+	a.close(context.Background())
+	if a, tt = again(); a.page.Peek() != pageDownload {
+		t.Fatal("led to the queue after a shared link")
+	}
+	tt.Frame()
+
+	if err := os.WriteFile(a.backFile(), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if a, tt = again(); a.page.Peek() != pageDownload {
+		t.Fatal("an unreadable file leads somewhere")
+	}
+	tt.Frame()
+	if _, err := os.Stat(a.backFile()); err == nil {
+		t.Fatal("the unreadable file stays")
 	}
 }
 

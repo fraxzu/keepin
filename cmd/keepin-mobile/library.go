@@ -282,11 +282,7 @@ func (a *app) finished(j jobs.Job) {
 			}
 		}
 		if len(failed) > 0 {
-			said := strings.Join(failed, " ")
-			a.notice(j.Title, said, func() {
-				a.page.Set(pageHistory)
-				a.toast(said, "", nil) // no page says it
-			})
+			a.service.copyFailed(copyFailure{j.Title, strings.Join(failed, " ")})
 		}
 	}()
 }

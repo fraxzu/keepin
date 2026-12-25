@@ -3,9 +3,10 @@ package main
 // spanish are the app's texts in Spanish, by the English text. One left out
 // shows in English.
 var spanish = map[string]string{
-	"%d active downloads":                    "Descargas activas: %d",
-	"%d entries. No file is deleted.":        "Entradas: %d. No se elimina ningún archivo.",
-	"%d files":                               "Archivos: %d",
+	"%d active downloads":             "Descargas activas: %d",
+	"%d entries. No file is deleted.": "Entradas: %d. No se elimina ningún archivo.",
+	"%d files":                        "Archivos: %d",
+	"%d files could not be copied. They are still in Keepin.": "No se pudieron copiar %d archivos. Siguen en Keepin.",
 	"%d more":                                "%d más",
 	"%d pictures":                            "Imágenes: %d",
 	"%s asks for authentication (HTTP 401).": "%s pide autenticación (HTTP 401).",

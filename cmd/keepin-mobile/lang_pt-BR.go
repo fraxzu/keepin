@@ -3,9 +3,10 @@ package main
 // portuguese are the app's texts in Brazilian Portuguese, by the English text. One left out
 // shows in English.
 var portuguese = map[string]string{
-	"%d active downloads":                    "Downloads ativos: %d",
-	"%d entries. No file is deleted.":        "Registros: %d. Nenhum arquivo é excluído.",
-	"%d files":                               "Arquivos: %d",
+	"%d active downloads":             "Downloads ativos: %d",
+	"%d entries. No file is deleted.": "Registros: %d. Nenhum arquivo é excluído.",
+	"%d files":                        "Arquivos: %d",
+	"%d files could not be copied. They are still in Keepin.": "Não foi possível copiar %d arquivos. Eles continuam no Keepin.",
 	"%d more":                                "Mais %d",
 	"%d pictures":                            "Imagens: %d",
 	"%s asks for authentication (HTTP 401).": "%s pede autenticação (HTTP 401).",
