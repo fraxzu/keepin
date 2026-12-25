@@ -32,7 +32,7 @@ func write(t *testing.T, dir, rel, body string) {
 func TestRemoveOnlyWhatKeepinManages(t *testing.T) {
 	dir := t.TempDir()
 	state := []string{
-		"settings.json", "history.json", "queue.json",
+		"settings.json", "history.json", "queue.json", "window.json", "window.json.damaged",
 		ownTemp("settings.json"), "history.json.damaged", ownTemp("queue.json.damaged"), "updates/" + ownTemp("manifest.json"), "logs/" + ownTemp("keepin.log"),
 		"logs/keepin.log", "logs/keepin.1.log",
 		"updates/update.json", "updates/manifest.json", "updates/manifest-beta.json", "updates/apply.json",

@@ -385,15 +385,30 @@ func main() {
 	drawing, stopDrawing := context.WithCancel(context.Background())
 	var drawn sync.WaitGroup
 
+	// The window comes back as it was last closed. Without a data folder
+	// nothing of it is kept.
+	var place *windowStore
+	stateKey := ""
+	if dataDir != "" {
+		place, stateKey = newWindowStore(filepath.Join(dataDir, "window.json"), hostfs.Replace), windowKey
+		mygo.App.SetWindowStateStore(place)
+		// Also as Windows ends the session, when Run may not return.
+		mygo.App.OnQuit(func() { place.wait(time.Second) })
+	}
+
 	mygo.App.WhenReady(func() {
 		win = mygo.NewWindow(mygo.WindowOptions{
 			Title:     "Keepin",
-			Width:     960,
-			Height:    680,
-			MinWidth:  560,
-			MinHeight: 420,
+			Width:     windowWidth,
+			Height:    windowHeight,
+			MinWidth:  windowMinWidth,
+			MinHeight: windowMinHeight,
+			StateKey:  stateKey,
 			Content:   ui.View(kui.View(deps, func(a *kui.App) { app = a }, quit)),
 		})
+		if place != nil {
+			place.watch(win)
+		}
 		if icon := appIcon(); icon != nil {
 			_ = win.SetIcon(icon)
 		}

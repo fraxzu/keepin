@@ -35,7 +35,7 @@ import (
 // stateFiles are the JSON files Keepin writes atomically, by folder
 // relative to the data folder.
 var stateFiles = map[string][]string{
-	".":       {"settings.json", "history.json", "queue.json", "components.json", owned.File},
+	".":       {"settings.json", "history.json", "queue.json", "components.json", "window.json", owned.File},
 	"updates": {"update.json", "manifest.json", "manifest-beta.json", "apply.json"},
 	"logs":    {"keepin.log", "keepin.1.log"},
 }
