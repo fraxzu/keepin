@@ -351,6 +351,44 @@ func TestDaysMoveOn(t *testing.T) {
 	}
 }
 
+// The list stays where it was when midnight renames its headings, one of them
+// the first row in view.
+func TestPlaceStaysPastMidnight(t *testing.T) {
+	now := time.Date(2026, 12, 24, 23, 0, 0, 0, time.Local)
+	a := newApp(t.TempDir(), &fakeEngine{}, &fakePhone{})
+	a.now = func() time.Time { return now }
+	for i := range 60 {
+		if err := a.history.Add(history.Entry{Key: "v" + number(i), Title: "V" + number(100+i), Ext: ".mp4", Format: "MP4",
+			Path: filepath.Join(a.dir, number(i)+".mp4"), At: now.AddDate(0, 0, i/20-2).Add(time.Duration(i-60) * time.Minute)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.refresh()
+	tt := ui.NewTester(a.view, 360, 700)
+	t.Cleanup(func() { a.close(context.Background()); tt.Close(); a.pictures.reads.Wait() })
+	shows(tt, pageHistory, a)
+	list, _ := tt.Find("Unduhan")
+	heading := func() bool { r, ok := tt.Find("Kemarin"); return ok && r.Y <= list.Y }
+	for range 500 {
+		if heading() {
+			break
+		}
+		tt.Scroll(ui.Point{X: 180, Y: 500}, 0, 10)
+		tt.Frame()
+	}
+	was, ok := tt.Find("V139")
+	if !heading() || !ok {
+		t.Fatalf("no heading at the top: %q", tt.Texts())
+	}
+	now = now.Add(2 * time.Hour)
+	a.left()
+	a.returned()
+	tt.Advance(time.Second)
+	if got, _ := tt.Find("V139"); got != was || !tt.HasExactText("23 Desember 2026") {
+		t.Errorf("the list moved from %v to %v: %q", was, got, tt.Texts())
+	}
+}
+
 // A picture fetched for the preview is kept for the queue and the history,
 // and is there offline after a restart.
 func TestPictureStays(t *testing.T) {
@@ -412,7 +450,11 @@ func TestSearchAndFilter(t *testing.T) {
 	text := func(ls []line) string {
 		var out []string
 		for _, l := range ls {
-			out = append(out, l.day+l.row.Key)
+			if l.day != "" {
+				out = append(out, l.day)
+			} else {
+				out = append(out, l.row.Key)
+			}
 		}
 		return strings.Join(out, "|")
 	}

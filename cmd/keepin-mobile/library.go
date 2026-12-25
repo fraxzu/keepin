@@ -263,9 +263,9 @@ func (a *app) finished(j jobs.Job) {
 	go func() {
 		defer a.service.copying(-1)
 		ctx := context.Background()
-		var failed []string
 		wrong := func(said string) {
-			failed = append(failed, said)
+			// At once: the user may come back during the other copy.
+			a.service.copyFailed(copyFailure{j.ID, j.Title, said})
 			a.onUI(func() { a.toast(said, "", nil) })
 		}
 		if prefs.Gallery {
@@ -280,9 +280,6 @@ func (a *app) finished(j jobs.Job) {
 				log.Printf("keepin: copy: %v", err)
 				wrong(tr("Gagal menyalin ke folder pilihan. File tetap ada di Keepin.", "Could not copy to your folder. The file is still in Keepin."))
 			}
-		}
-		if len(failed) > 0 {
-			a.service.copyFailed(copyFailure{j.Title, strings.Join(failed, " ")})
 		}
 	}()
 }

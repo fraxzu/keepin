@@ -36,6 +36,7 @@ type fakePhone struct {
 	finished   []string
 	told       []string // "title|text"
 	copyErr    error
+	copyWait   chan struct{} // CopyTo ends once it closes, if set
 	gallery    func(name, mime string) (string, error)
 	copies     int
 	opened     []string
@@ -61,6 +62,9 @@ func (p *fakePhone) Draw(_ context.Context, from, to string, _ int) (phone.Pictu
 }
 func (p *fakePhone) PickFolder(context.Context) (phone.Folder, error) { return p.folder, nil }
 func (p *fakePhone) CopyTo(_ context.Context, folder, _, name, _ string) error {
+	if p.copyWait != nil {
+		<-p.copyWait
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.copied = append(p.copied, folder+" "+name)
@@ -492,8 +496,88 @@ func TestFailuresInTheBackground(t *testing.T) {
 	until(t, tt, "the way back", a.waits)
 	a.share("bukan tautan")
 	a.returned()
-	if a.page.Peek() != pageDownload {
-		t.Fatal("the shared link is out of sight")
+	if tt.Frame(); a.page.Peek() != pageDownload || !tt.HasText("2 gagal · 1 perlu tindakan") {
+		t.Fatalf("the shared link: page %d, %q", a.page.Peek(), tt.Texts())
+	}
+	click(t, tt, "Lihat")
+	if a.page.Peek() != pageQueue {
+		t.Fatal("the message does not lead to the queue")
+	}
+
+	// Back while another still runs, as by the notification of its progress.
+	// Nothing told of the failure yet.
+	early := func(title string) {
+		t.Helper()
+		a.page.Set(pageSettings)
+		told := len(p.notices())
+		a.left()
+		add(title, "Berjalan")
+		gate <- bad
+		until(t, tt, "the failure", func() bool { a.service.mu.Lock(); defer a.service.mu.Unlock(); return len(a.service.missed) == 1 })
+		if len(p.notices()) != told {
+			t.Fatal("told while the queue goes on")
+		}
+	}
+	early("Lima")
+	a.returned()
+	if tt.Frame(); a.page.Peek() != pageQueue {
+		t.Fatal("back early does not lead to the queue")
+	}
+	gate <- bad
+	until(t, tt, "the end", rests)
+	early("Enam")
+	a.share("bukan tautan")
+	a.returned()
+	if tt.Frame(); a.page.Peek() != pageDownload || !tt.HasText("Unduhan gagal: Enam") {
+		t.Fatalf("back early by a link: page %d, %q", a.page.Peek(), tt.Texts())
+	}
+	gate <- bad
+	until(t, tt, "the end", rests)
+
+	// Back in the moment between the service and its notification.
+	a.left()
+	a.returned()
+	a.tellMissed([]jobs.Job{{ID: 99, Title: "Tujuh", State: jobs.Failed}}, nil)
+	until(t, tt, "the queue", func() bool { return a.page.Peek() == pageQueue })
+}
+
+// The first copy of a file fails, and the user comes back during the second.
+func TestCopyFailsBeforeTheOther(t *testing.T) {
+	e := &fakeEngine{run: func(_ context.Context, job engine.Job, _ func(engine.Progress)) (*engine.Result, error) {
+		path := filepath.Join(job.Dir, "Video uji.mp4")
+		_ = os.MkdirAll(job.Dir, 0o700)
+		return &engine.Result{Path: path, Size: 5}, os.WriteFile(path, []byte("video"), 0o600)
+	}}
+	const said = "Gagal menyimpan ke galeri. File tetap ada di Keepin."
+	p := &fakePhone{gallery: func(string, string) (string, error) { return "", errors.New("full") }}
+	a, tt := start(t, t.TempDir(), e, p)
+	a.set(func(s *settings.Settings) { s.Gallery, s.CopyTo = true, "content://folder" })
+	a.left()
+	copying := make(chan struct{})
+	p.copyWait = copying
+	if _, err := a.queue.AddChosen(video().Media, video().Options[0], a.dir); err != nil {
+		t.Fatal(err)
+	}
+	until(t, tt, "the failure", func() bool { a.service.mu.Lock(); defer a.service.mu.Unlock(); return len(a.service.missedCopies) == 1 })
+	tt.Advance(time.Minute) // the message of the background is over
+	a.returned()
+	if tt.Frame(); !tt.HasText(said) {
+		t.Errorf("back during the other copy: %q", tt.Texts())
+	}
+	close(copying)
+	until(t, tt, "the end of the copies", func() bool { p.mu.Lock(); defer p.mu.Unlock(); return p.idles == 1 })
+	if got := p.notices(); !slices.Equal(got, []string{"Unduhan selesai|Video uji"}) {
+		t.Errorf("told of what was said: %q", got)
+	}
+
+	// Without the permission to notify, only this says it.
+	a.left()
+	a.tellMissed(nil, []copyFailure{{1, "Video uji", said}})
+	tt.Advance(time.Minute)
+	a.share("bukan tautan")
+	a.returned()
+	if tt.Frame(); a.page.Peek() != pageDownload || !tt.HasText(said) {
+		t.Errorf("back by a link: page %d, %q", a.page.Peek(), tt.Texts())
 	}
 }
 
@@ -501,7 +585,7 @@ func TestFailuresInTheBackground(t *testing.T) {
 func (a *app) waits() bool {
 	a.backMu.Lock()
 	defer a.backMu.Unlock()
-	return a.back != nil
+	return a.back != wayBack{}
 }
 
 // A finished file that could not be copied out of Keepin says so once, and
@@ -638,7 +722,7 @@ func TestWayBackAfterRestart(t *testing.T) {
 		return start(t, root, &fakeEngine{}, &fakePhone{})
 	}
 	failed := []jobs.Job{{ID: 1, Title: "Satu", State: jobs.Failed}}
-	copies := []copyFailure{{"Dua", said}}
+	copies := []copyFailure{{2, "Dua", said}}
 
 	a, tt := again()
 	a.left()
@@ -669,11 +753,16 @@ func TestWayBackAfterRestart(t *testing.T) {
 
 	a.left()
 	a.tellMissed(failed, nil)
-	a = newApp(root, &fakeEngine{}, &fakePhone{}) // no window yet
-	a.share("bukan tautan")
+	a = newApp(root, &fakeEngine{}, &fakePhone{})
+	a.share("bukan tautan") // before there is a window
+	tt = ui.NewTester(a.view, 360, 2400)
+	if tt.Frame(); a.page.Peek() != pageDownload || !tt.HasText("Unduhan gagal: Satu") {
+		t.Fatalf("after a shared link: page %d, %q", a.page.Peek(), tt.Texts())
+	}
 	a.close(context.Background())
+	tt.Close()
 	if a, tt = again(); a.page.Peek() != pageDownload {
-		t.Fatal("led to the queue after a shared link")
+		t.Fatal("led to the queue after a shared link told of it")
 	}
 	tt.Frame()
 

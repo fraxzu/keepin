@@ -69,7 +69,7 @@ func (a *app) view() {
 	// What the queue did before there was a window to tell.
 	c.Post(func() {
 		a.changed(a.queue.Snapshot())
-		a.goBack() // of a process Android ended
+		a.goBack(nil, nil) // of a process Android ended
 	})
 	ui.Effect(a.inputChanged)
 	tint := ui.NewMemo(a.tint)

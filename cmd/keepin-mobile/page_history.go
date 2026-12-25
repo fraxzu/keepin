@@ -12,10 +12,20 @@ import (
 	kui "keepin.my.id/desktop/internal/ui"
 )
 
-// line is a line of the history's list: a day's heading, or a download.
+// line is a line of the history's list: a download, or the heading of its day
+// above it.
 type line struct {
 	day string
 	row row
+}
+
+// key keeps the line's place in the list. A heading goes by its date: at
+// midnight "Today" becomes the name of another.
+func (l line) key() string {
+	if l.day != "" {
+		return "\n" + l.row.At.Local().Format(time.DateOnly)
+	}
+	return l.row.Key
 }
 
 // lines are the rows that match, under their days.
@@ -28,7 +38,7 @@ func lines(rows []row, query, platform string, now time.Time) []line {
 		}
 		if d := dayName(r.At, now); d != day {
 			day = d
-			out = append(out, line{day: d})
+			out = append(out, line{day: d, row: r})
 		}
 		out = append(out, line{row: r})
 	}
@@ -67,7 +77,7 @@ func (a *app) historyPage() {
 		})
 		shown := func() []line { return lines(rows(), query.Get(), platform.Get(), a.today()) }
 		ui.Show(func() bool { return len(shown()) > 0 }, func() {
-			ui.List(shown, func(l line) string { return l.day + "\n" + l.row.Key }, func(l line, _ ui.ListRow) {
+			ui.List(shown, line.key, func(l line, _ ui.ListRow) {
 				if l.day != "" {
 					ui.Text(l.day).Style(font(sizeMeta), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted), s.Padding(12, 0, 4, 0)).Role(ui.RoleHeading).Level(2)
 					return
