@@ -65,6 +65,14 @@ keeps every version there listed here.
 - On Windows, *Cancel* works on the first click while yt-dlp is downloaded, the
   time to the next try counts down while a download waits for the network, and
   the pictures of a queue of more than 60 videos no longer flicker.
+- On Android, when downloads fail or need you while Keepin is in the background,
+  one notification says so once the queue has finished, and coming back opens the
+  queue.
+- On Android, when finished files cannot be copied to the gallery or your folder
+  while Keepin is in the background, one notification says so, and coming back
+  opens the history and says it again.
+- On Android, the history no longer keeps yesterday's files under *Today* when
+  Keepin stays open past midnight.
 
 ## [0.5.1] - 2026-12-25
 
