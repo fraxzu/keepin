@@ -12,6 +12,16 @@ keeps every version there listed here.
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-25
+
+### Fixed
+
+- YouTube videos of which only 360p was offered are now offered in every
+  H.264 quality YouTube gives. To some connections YouTube serves the higher
+  qualities as HLS playlists instead of files, and Keepin left those out. It
+  now joins their segments into the MP4 itself, without re-encoding, and
+  pausing or a dropped connection keeps the segments already saved.
+
 ## [0.5.2] - 2026-12-25
 
 ### Added
@@ -265,7 +275,8 @@ First public beta for Windows 10 and 11 (x64).
 - This build does not check for updates.
 - See the release's `KNOWN-ISSUES.md` for the full list.
 
-[Unreleased]: https://github.com/fraxzu/keepin/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/fraxzu/keepin/compare/v0.5.3...HEAD
+[0.5.3]: https://github.com/fraxzu/keepin/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/fraxzu/keepin/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/fraxzu/keepin/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/fraxzu/keepin/compare/v0.5.0-beta.4...v0.5.0
