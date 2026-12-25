@@ -2,6 +2,8 @@ package main
 
 import (
 	"log"
+	"math"
+	"slices"
 	"sync"
 	"time"
 
@@ -36,15 +38,22 @@ type windowFile struct {
 type windowStore struct {
 	file     fsutil.StateFile
 	displays func() []mygo.Display
-	// minimized reports whether the window is minimized now, and maximized
-	// holds whether it was maximized before. Main thread only.
-	minimized func() bool
-	maximized bool
+	// maximized gives where the window is maximized (maximizedAt), false
+	// while it is not. Main thread only.
+	maximized func() (maximizedPlace, bool)
 
-	mu      sync.Mutex // guards state, the one to write
+	mu      sync.Mutex // guards state, the last loaded or the one to write
 	state   mygo.WindowState
 	write   sync.Mutex // one write at a time, so that the last state stays
 	writing sync.WaitGroup
+}
+
+// maximizedPlace is where a maximized window is, or a minimized one that
+// comes back maximized, in the screens' pixels.
+type maximizedPlace struct {
+	x, y  int       // where Windows would put the window back to normal
+	work  pixelRect // the work area of the display it is maximized on
+	scale float64   // and that display's scale
 }
 
 func newWindowStore(path string, replace func(src, dst string) error) *windowStore {
@@ -52,13 +61,48 @@ func newWindowStore(path string, replace func(src, dst string) error) *windowSto
 		displays: mygo.Screen.Displays}
 }
 
-// watch follows whether win is maximized. Windows does not call a minimized
-// window maximized, though it comes back so.
-func (s *windowStore) watch(win *mygo.Window) {
-	s.minimized = win.IsMinimized
-	win.OnMaximize(func() { s.maximized = true })
-	win.OnUnmaximize(func() { s.maximized = false })
-	win.OnRestore(func() { s.maximized = win.IsMaximized() })
+// watch keeps up with win. MyGo keeps a maximized window's place from before,
+// saves nothing when it was maximized all along, and does not call a
+// minimized window maximized, though it comes back so: as win closes, Windows
+// is asked.
+func (s *windowStore) watch(win interface {
+	NativeHandle() uintptr
+	IsFullScreen() bool
+	OnClose(func(*mygo.CloseEvent)) func()
+}) {
+	s.maximized = func() (maximizedPlace, bool) {
+		if win.IsFullScreen() {
+			return maximizedPlace{}, false
+		}
+		return maximizedAt(win.NativeHandle())
+	}
+	win.OnClose(func(*mygo.CloseEvent) {
+		s.mu.Lock()
+		last := s.state
+		s.mu.Unlock()
+		if last.Width == 0 {
+			return // none was loaded, so MyGo saves this one
+		}
+		if st := s.settle(last); st != last {
+			s.keep(st)
+		}
+	})
+}
+
+// settle returns st with what Windows knows of a maximized window: that it is,
+// and its normal place, on the display it is maximized on.
+func (s *windowStore) settle(st mygo.WindowState) mygo.WindowState {
+	st.FullScreen = false
+	if s.maximized == nil {
+		return st
+	}
+	at, ok := s.maximized()
+	if !ok {
+		return st
+	}
+	st.Maximized = true
+	r := pixelRect{float64(at.x), float64(at.y), float64(st.Width) * at.scale, float64(st.Height) * at.scale}
+	return placedAt(st, r.inside(at.work, at.scale), at.scale)
 }
 
 // LoadWindowStates gives MyGo the saved state, if it still suits the screens.
@@ -71,20 +115,24 @@ func (s *windowStore) LoadWindowStates() (map[string]mygo.WindowState, error) {
 	if f.Window == nil {
 		return nil, nil
 	}
-	return map[string]mygo.WindowState{windowKey: placeWindow(*f.Window, s.displays())}, nil
+	st := placeWindow(*f.Window, s.displays())
+	s.mu.Lock()
+	s.state = st
+	s.mu.Unlock()
+	return map[string]mygo.WindowState{windowKey: st}, nil
 }
 
-// SaveWindowStates writes the state beside the window's thread: MyGo calls it
-// as the window closes, which a slow disk must not hold up.
+// SaveWindowStates keeps the state MyGo has of the window as it closes.
 func (s *windowStore) SaveWindowStates(states map[string]mygo.WindowState) error {
-	st, ok := states[windowKey]
-	if !ok {
-		return nil
+	if st, ok := states[windowKey]; ok {
+		s.keep(s.settle(st))
 	}
-	st.FullScreen = false
-	if s.minimized != nil && s.minimized() {
-		st.Maximized = s.maximized
-	}
+	return nil
+}
+
+// keep writes st beside the window's thread, which is closing the window: a
+// slow disk must not hold that up.
+func (s *windowStore) keep(st mygo.WindowState) {
 	s.mu.Lock()
 	s.state = st
 	s.mu.Unlock()
@@ -98,7 +146,6 @@ func (s *windowStore) SaveWindowStates(states map[string]mygo.WindowState) error
 			log.Printf("keepin: window: %v", err)
 		}
 	})
-	return nil
 }
 
 // wait gives a write under way until limit to end.
@@ -114,73 +161,89 @@ func (s *windowStore) wait(limit time.Duration) {
 	}
 }
 
-// placeWindow returns the state st gives the window on these displays: st
-// itself while it fits, else the default size in the middle of the primary
-// display, maximized if st is. Without a display it returns no state.
+// windowBorder is, in DIPs, a little more than the invisible border Windows
+// counts around a window, which reaches past the screen's edge beside it.
+const windowBorder = 8
+
+// placeWindow returns the state st gives the window on these displays: its
+// size, and its place moved inside the display most of it is on. One that is
+// on none, or no longer fits, gets the default size in the middle, of the
+// primary display in the first case, and stays maximized. Without a display
+// it returns no state.
 func placeWindow(st mygo.WindowState, displays []mygo.Display) mygo.WindowState {
 	st.FullScreen = false
-	if windowFits(st, displays) {
-		return st
-	}
-	for _, d := range displays {
-		if d.Primary {
-			a := d.WorkArea
-			w, h := min(windowWidth, a.Width), min(windowHeight, a.Height)
-			return mygo.WindowState{X: a.X + (a.Width-w)/2, Y: a.Y + (a.Height-h)/2, Width: w, Height: h, Maximized: st.Maximized}
+	i := windowDisplay(st, displays)
+	if i >= 0 {
+		d := displays[i]
+		_, work := displayPixels(displays, i)
+		if st.Width <= d.WorkArea.Width+2*windowBorder && st.Height <= d.WorkArea.Height+2*windowBorder {
+			// MyGo gives the window its size in the display's scale now,
+			// at the pixels it had.
+			r := pixelRect{float64(st.PixelX), float64(st.PixelY), float64(st.Width) * d.ScaleFactor, float64(st.Height) * d.ScaleFactor}
+			return placedAt(st, r.inside(work, d.ScaleFactor), d.ScaleFactor)
 		}
+	} else if i = slices.IndexFunc(displays, func(d mygo.Display) bool { return d.Primary }); i < 0 {
+		return mygo.WindowState{}
 	}
-	return mygo.WindowState{}
+	d := displays[i]
+	_, work := displayPixels(displays, i)
+	st.Width, st.Height = min(windowWidth, d.WorkArea.Width), min(windowHeight, d.WorkArea.Height)
+	r := pixelRect{w: float64(st.Width) * d.ScaleFactor, h: float64(st.Height) * d.ScaleFactor}
+	r.x, r.y = work.x+(work.w-r.w)/2, work.y+(work.h-r.h)/2
+	return placedAt(st, r, d.ScaleFactor)
 }
 
-// windowFits reports whether a window at st is no larger than its display and
-// has its title bar in reach on one. MyGo places it at its pixels, with its
-// size in the scale of the display most of it is on, and checks only that a
-// corner shows.
-func windowFits(st mygo.WindowState, displays []mygo.Display) bool {
-	const (
-		far = 1 << 16 // beyond any desktop
-		// Windows counts a border of about 7 DIPs around the visible
-		// window, which reaches past the screen's edge beside it.
-		border = 8
-		grabX  = 200 // enough of the title bar left of its buttons
-		grabY  = 60
-	)
+// windowDisplay returns the display with the most of a window at st, as MyGo
+// chooses it, or -1 when it is on none or st is not a window's.
+func windowDisplay(st mygo.WindowState, displays []mygo.Display) int {
+	const far = 1 << 16 // beyond any desktop
 	for _, v := range []int{st.PixelX, st.PixelY, st.PixelWidth, st.PixelHeight, st.Width, st.Height} {
 		if v < -far || v > far {
-			return false
+			return -1
 		}
 	}
-	if st.Width < windowMinWidth || st.Height < windowMinHeight || st.PixelWidth <= 0 || st.PixelHeight <= 0 {
-		return false
+	if st.Width < windowMinWidth || st.Height < windowMinHeight {
+		return -1
 	}
 	saved := pixelRect{float64(st.PixelX), float64(st.PixelY), float64(st.PixelWidth), float64(st.PixelHeight)}
-	var on *mygo.Display
-	most := 0.0
+	on, most := -1, 0.0
 	for i := range displays {
 		bounds, _ := displayPixels(displays, i)
-		if w, h := saved.overlap(bounds); w*h > most {
-			on, most = &displays[i], w*h
+		if area := saved.overlap(bounds); area > most {
+			on, most = i, area
 		}
 	}
-	if on == nil || st.Width > on.WorkArea.Width+2*border || st.Height > on.WorkArea.Height+2*border {
-		return false
-	}
-	saved.w, saved.h = float64(st.Width)*on.ScaleFactor, float64(st.Height)*on.ScaleFactor
-	for i, d := range displays {
-		_, work := displayPixels(displays, i)
-		w, _ := saved.overlap(work)
-		if w >= grabX*d.ScaleFactor && saved.y >= work.y-border*d.ScaleFactor && saved.y+grabY*d.ScaleFactor <= work.y+work.h {
-			return true
-		}
-	}
-	return false
+	return on
+}
+
+// placedAt returns st at r on a display of that scale. MyGo goes by the
+// pixels on Windows, and by X and Y only without them.
+func placedAt(st mygo.WindowState, r pixelRect, scale float64) mygo.WindowState {
+	round := func(v float64) int { return int(math.Round(v)) }
+	st.X, st.Y = round(r.x/scale), round(r.y/scale)
+	st.PixelX, st.PixelY, st.PixelWidth, st.PixelHeight = round(r.x), round(r.y), round(r.w), round(r.h)
+	return st
 }
 
 // pixelRect is an area of the desktop in the screens' pixels.
 type pixelRect struct{ x, y, w, h float64 }
 
-func (r pixelRect) overlap(o pixelRect) (w, h float64) {
-	return max(0, min(r.x+r.w, o.x+o.w)-max(r.x, o.x)), max(0, min(r.y+r.h, o.y+o.h)-max(r.y, o.y))
+// overlap returns the area r and o share.
+func (r pixelRect) overlap(o pixelRect) float64 {
+	return max(0, min(r.x+r.w, o.x+o.w)-max(r.x, o.x)) * max(0, min(r.y+r.h, o.y+o.h)-max(r.y, o.y))
+}
+
+// inside returns the window r moved into the work area of a display of that
+// scale, all but its invisible border, and no larger than it.
+func (r pixelRect) inside(work pixelRect, scale float64) pixelRect {
+	b := windowBorder * scale
+	r.w, r.h = min(r.w, work.w+2*b), min(r.h, work.h+2*b)
+	r.x = max(work.x-b, min(r.x, work.x+work.w+b-r.w))
+	// There is no such border above the title bar: only a window taller than
+	// the work area begins above it, as one that MyGo centers.
+	top := min(work.y, work.y+(work.h-r.h)/2)
+	r.y = max(top, min(r.y, work.y+work.h+b-r.h))
+	return r
 }
 
 // displayPixels returns the bounds and the work area of display i in pixels,

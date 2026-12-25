@@ -19,8 +19,8 @@ func screenAt(x, y, w, h int, scale float64, primary bool) mygo.Display {
 
 // stateAt is a window at x, y in pixels, w×h DIPs in size, in scale.
 func stateAt(x, y, w, h int, scale float64) mygo.WindowState {
-	return mygo.WindowState{X: int(float64(x) / scale), Y: int(float64(y) / scale), Width: w, Height: h,
-		PixelX: x, PixelY: y, PixelWidth: int(float64(w) * scale), PixelHeight: int(float64(h) * scale)}
+	return placedAt(mygo.WindowState{Width: w, Height: h},
+		pixelRect{float64(x), float64(y), float64(w) * scale, float64(h) * scale}, scale)
 }
 
 func TestPlaceWindow(t *testing.T) {
@@ -31,44 +31,48 @@ func TestPlaceWindow(t *testing.T) {
 	right := []mygo.Display{screenAt(0, 0, 1280, 720, 1.5, true), screenAt(1920, 0, 1920, 1080, 1, false)}
 	left := []mygo.Display{screenAt(0, 0, 1920, 1080, 2, true), screenAt(-1463, 370, 1463, 914, 1.75, false)}
 
+	small := []mygo.Display{screenAt(0, 0, 1920, 1080, 1, true), screenAt(1920, 0, 1280, 720, 1, false)}
+	first := stateAt(480, 176, 960, 680, 1) // the default, in the middle of full
+	first150 := stateAt(240, -6, 960, 672, 1.5)
+	first150.Y, first150.PixelY = 0, 0 // no taller than the work area
+
 	for _, tt := range []struct {
-		name  string
-		st    mygo.WindowState
-		on    []mygo.Display
-		keeps bool
+		name     string
+		st, want mygo.WindowState
+		on       []mygo.Display
 	}{
-		{"in the middle", stateAt(300, 200, 1000, 700, 1), full, true},
-		{"snapped, its borders past the edge", stateAt(-7, 0, 974, 1039, 1), full, true},
-		{"the first start's own place at 150%", stateAt(240, -6, 960, 680, 1.5), laptop, true},
-		{"150%", stateAt(150, 90, 900, 600, 1.5), laptop, true},
-		{"smallest", stateAt(0, 0, windowMinWidth, windowMinHeight, 1), full, true},
-		{"partly past the right edge", stateAt(1600, 200, 960, 680, 1), full, true},
-		{"on the second screen", stateAt(2200, 100, 1500, 900, 1), right, true},
-		{"on the second screen at 175%", stateAt(-2400, 700, 1000, 700, 1.75), left, true},
-		{"second screen unplugged", stateAt(2200, 100, 1200, 700, 1), laptop, false},
-		{"second screen left unplugged", stateAt(-2400, 700, 1000, 700, 1.75), left[:1], false},
-		{"larger than the screen, its scale raised", stateAt(100, 50, 1800, 1000, 1), laptop, false},
-		{"too tall for the taskbar", stateAt(0, 0, 1000, 1070, 1), full, false},
-		{"fits the big screen, is on the small one", stateAt(100, 0, 1800, 900, 1.5), right, false},
-		{"title bar above the screen", stateAt(300, -400, 1000, 700, 1), full, false},
-		{"title bar under the taskbar", stateAt(300, 1000, 1000, 700, 1), full, false},
-		{"only its buttons in reach", stateAt(-900, 200, 1000, 700, 1), full, false},
-		{"no pixels", mygo.WindowState{X: 100, Y: 100, Width: 900, Height: 600}, full, false},
-		{"empty", mygo.WindowState{}, full, false},
-		{"negative size", stateAt(100, 100, -900, -600, 1), full, false},
-		{"tiny", stateAt(100, 100, 5, 5, 1), full, false},
+		{"in the middle", stateAt(300, 200, 1000, 700, 1), stateAt(300, 200, 1000, 700, 1), full},
+		{"snapped, its borders past the edge", stateAt(-7, 0, 974, 1039, 1), stateAt(-7, 0, 974, 1039, 1), full},
+		{"the first start's own place at 150%", stateAt(240, -6, 960, 680, 1.5), stateAt(240, -6, 960, 680, 1.5), laptop},
+		{"150%", stateAt(150, 90, 900, 600, 1.5), stateAt(150, 90, 900, 600, 1.5), laptop},
+		{"smallest", stateAt(0, 0, windowMinWidth, windowMinHeight, 1), stateAt(0, 0, windowMinWidth, windowMinHeight, 1), full},
+		{"on the second screen", stateAt(2200, 100, 1500, 900, 1), stateAt(2200, 100, 1500, 900, 1), right},
+		{"on the second screen at 175%", stateAt(-2401, 700, 1001, 700, 1.75), stateAt(-2401, 700, 1001, 700, 1.75), left},
+
+		// Its size stays where only its place does not suit.
+		{"partly past the right edge", stateAt(1600, 200, 960, 680, 1), stateAt(968, 200, 960, 680, 1), full},
+		{"only its buttons in reach", stateAt(-900, 200, 1000, 700, 1), stateAt(-8, 200, 1000, 700, 1), full},
+		{"title bar above the screen", stateAt(300, -400, 1000, 700, 1), stateAt(300, 0, 1000, 700, 1), full},
+		{"seen while dragged to the top edge", stateAt(200, -13, 734, 440, 1.5), stateAt(200, 0, 734, 440, 1.5), laptop},
+		{"title bar under the taskbar", stateAt(300, 1000, 1000, 700, 1), stateAt(300, 340, 1000, 700, 1), full},
+		{"scaling raised to 150%", stateAt(900, 330, 960, 680, 1), stateAt(492, 0, 960, 680, 1.5), laptop},
+		{"resolution lowered", stateAt(1500, 650, 1000, 700, 1), stateAt(928, 340, 1000, 700, 1), full},
+
+		{"second screen unplugged", stateAt(2200, 100, 1200, 700, 1), first150, laptop},
+		{"larger than the screen, its scale raised", stateAt(100, 50, 1800, 1000, 1), first150, laptop},
+		{"too tall for the taskbar", stateAt(0, 0, 1000, 1070, 1), first, full},
+		{"too large for the second screen", stateAt(1920, 0, 1500, 1000, 1), stateAt(2080, 0, 960, 672, 1), small},
+		{"fits the big screen, is on the small one", stateAt(100, 0, 1800, 900, 1.5), first150, right},
+		{"no pixels", mygo.WindowState{X: 100, Y: 100, Width: 900, Height: 600}, first, full},
+		{"empty", mygo.WindowState{}, first, full},
+		{"negative size", stateAt(100, 100, -900, -600, 1), first, full},
+		{"tiny", stateAt(100, 100, 5, 5, 1), first, full},
 		{"beyond any desktop", mygo.WindowState{X: 1, Y: 1, Width: 900, Height: 600,
-			PixelX: 1 << 62, PixelY: 1 << 62, PixelWidth: 1 << 62, PixelHeight: 1 << 62}, full, false},
+			PixelX: 1 << 62, PixelY: 1 << 62, PixelWidth: 1 << 62, PixelHeight: 1 << 62}, first, full},
 	} {
 		for _, maximized := range []bool{false, true} {
-			st := tt.st
-			st.Maximized = maximized
-			want := st
-			if !tt.keeps {
-				a := tt.on[0].WorkArea
-				w, h := min(windowWidth, a.Width), min(windowHeight, a.Height)
-				want = mygo.WindowState{X: (a.Width - w) / 2, Y: (a.Height - h) / 2, Width: w, Height: h, Maximized: maximized}
-			}
+			st, want := tt.st, tt.want
+			st.Maximized, want.Maximized = maximized, maximized
 			st.FullScreen = true // never opened so
 			if got := placeWindow(st, tt.on); got != want {
 				t.Errorf("%s (maximized %v):\n got %+v\nwant %+v", tt.name, maximized, got, want)
@@ -111,29 +115,126 @@ func TestWindowStoreKeepsTheWindow(t *testing.T) {
 	if _, err := os.Stat(path); err == nil {
 		t.Fatal("reading made the file")
 	}
+	s := testWindowStore(path, nil)
 	st := stateAt(300, 200, 1000, 700, 1)
+	st.FullScreen = true
+	save(t, s, st)
+	s.wait(10 * time.Second)
+	if got, ok := load(); !ok || got != stateAt(300, 200, 1000, 700, 1) {
+		t.Errorf("got %+v", got)
+	}
+}
+
+// fakeWindow closes as MyGo's does: it tells its listeners, then saves the
+// state MyGo has of it, if that changed.
+type fakeWindow struct {
+	full    bool
+	onClose []func(*mygo.CloseEvent)
+}
+
+func (w *fakeWindow) NativeHandle() uintptr { return 0 }
+func (w *fakeWindow) IsFullScreen() bool    { return w.full }
+func (w *fakeWindow) OnClose(fn func(*mygo.CloseEvent)) func() {
+	w.onClose = append(w.onClose, fn)
+	return func() {}
+}
+
+func (w *fakeWindow) close(s *windowStore, changed *mygo.WindowState) {
+	for _, fn := range w.onClose {
+		fn(&mygo.CloseEvent{})
+	}
+	if changed != nil {
+		_ = s.SaveWindowStates(map[string]mygo.WindowState{windowKey: *changed})
+	}
+}
+
+// MyGo has the state of a maximized window from before: the display it is on
+// and where it goes back to are Windows'.
+func TestWindowStoreAsksForAMaximizedWindow(t *testing.T) {
+	// 1920×1080 at 150%, and right of it a screen at 100%.
+	screens := []mygo.Display{screenAt(0, 0, 1280, 720, 1.5, true), screenAt(1920, 0, 1920, 1080, 1, false)}
+	one := pixelRect{0, 0, 1920, 1008}
+	two := pixelRect{1920, 0, 1920, 1032}
+	maximized := func(st mygo.WindowState) *mygo.WindowState {
+		st.Maximized = true
+		return &st
+	}
+	before := stateAt(150, 90, 900, 600, 1.5)
+	dragged := stateAt(150, -40, 900, 600, 1.5)
+	other := stateAt(400, 200, 700, 500, 1.5)
+	large := stateAt(0, 0, 1280, 672, 1.5)
 	for _, tt := range []struct {
-		name                      string
-		maximized, full           bool // as MyGo saw the window at the close
-		minimized, before, expect bool // maximized before it was minimized
+		name    string
+		loaded  mygo.WindowState
+		at      *maximizedPlace // nil while Windows does not call it maximized
+		changed *mygo.WindowState
+		full    bool
+		want    mygo.WindowState
 	}{
-		{name: "normal"},
-		{name: "maximized", maximized: true, before: true, expect: true},
-		{name: "full screen", full: true},
-		{name: "minimized", minimized: true},
-		{name: "minimized from maximized", minimized: true, before: true, expect: true},
+		{name: "nothing changed", loaded: before, want: before},
+		{name: "still maximized", loaded: *maximized(before), at: &maximizedPlace{150, 90, one, 1.5}, want: *maximized(before)},
+		{name: "maximized by a drag to the top", loaded: other, at: &maximizedPlace{150, 90, one, 1.5}, changed: maximized(dragged),
+			want: *maximized(before)},
+		{name: "minimized from maximized", loaded: before, at: &maximizedPlace{150, 90, one, 1.5}, changed: &before, want: *maximized(before)},
+		{name: "no longer maximized", loaded: *maximized(before), changed: &other, want: other},
+		{name: "maximized, then moved to the second screen", loaded: before, at: &maximizedPlace{2070, 90, two, 1}, changed: maximized(before),
+			want: *maximized(stateAt(2070, 90, 900, 600, 1))},
+		{name: "the same, and MyGo saw no change", loaded: *maximized(before), at: &maximizedPlace{2070, 90, two, 1},
+			want: *maximized(stateAt(2070, 90, 900, 600, 1))},
+		{name: "the same, its normal place still on the first", loaded: *maximized(before), at: &maximizedPlace{150, 90, two, 1},
+			want: *maximized(stateAt(1912, 90, 900, 600, 1))},
+		{name: "larger than the screen it is maximized on", loaded: large, at: &maximizedPlace{0, 0, pixelRect{1920, 0, 640, 480}, 1}, changed: maximized(large),
+			want: mygo.WindowState{X: 1912, Y: -8, Width: 1280, Height: 672, PixelX: 1912, PixelY: -8, PixelWidth: 656, PixelHeight: 496, Maximized: true}},
+		{name: "full screen", loaded: before, at: &maximizedPlace{2070, 90, two, 1}, full: true, changed: &other, want: other},
 	} {
-		s := testWindowStore(path, nil)
-		s.maximized, s.minimized = tt.before, func() bool { return tt.minimized }
-		at := st
-		at.Maximized, at.FullScreen = tt.maximized, tt.full
-		save(t, s, at)
-		s.wait(10 * time.Second)
-		want := st
-		want.Maximized = tt.expect
-		if got, ok := load(); !ok || got != want {
-			t.Errorf("%s: got %+v, want %+v", tt.name, got, want)
+		path := filepath.Join(t.TempDir(), "window.json")
+		open := func() (*windowStore, mygo.WindowState) {
+			s := testWindowStore(path, nil)
+			s.displays = func() []mygo.Display { return screens }
+			states, err := s.LoadWindowStates()
+			if err != nil {
+				t.Fatal(err)
+			}
+			return s, states[windowKey]
 		}
+		s := testWindowStore(path, nil)
+		save(t, s, tt.loaded)
+		s.wait(10 * time.Second)
+
+		s, loaded := open()
+		if loaded != tt.loaded {
+			t.Fatalf("%s: loaded %+v", tt.name, loaded)
+		}
+		win := &fakeWindow{full: tt.full}
+		s.watch(win)
+		if !tt.full {
+			s.maximized = func() (maximizedPlace, bool) {
+				if tt.at == nil {
+					return maximizedPlace{}, false
+				}
+				return *tt.at, true
+			}
+		}
+		win.close(s, tt.changed)
+		s.wait(10 * time.Second)
+		var f windowFile
+		if err := s.file.Load(&f); err != nil || f.Window == nil || *f.Window != tt.want {
+			t.Errorf("%s: %v\n got %+v\nwant %+v", tt.name, err, f.Window, tt.want)
+		}
+		if _, got := open(); got.Maximized != tt.want.Maximized || (tt.name != "larger than the screen it is maximized on" && got != tt.want) {
+			t.Errorf("%s: the next start gets %+v", tt.name, got)
+		}
+	}
+
+	// At a first start there is nothing to correct before MyGo saves.
+	path := filepath.Join(t.TempDir(), "window.json")
+	s, win := testWindowStore(path, nil), &fakeWindow{}
+	s.watch(win)
+	s.maximized = func() (maximizedPlace, bool) { return maximizedPlace{150, 90, one, 1.5}, true }
+	win.close(s, nil)
+	s.wait(10 * time.Second)
+	if _, err := os.Stat(path); err == nil {
+		t.Error("wrote a window without a size")
 	}
 }
 
