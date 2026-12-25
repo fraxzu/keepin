@@ -65,7 +65,7 @@ func (a *app) historyPage() {
 			ui.Text(tr("File di sini ikut terhapus jika Keepin dicopot. Simpan ke galeri untuk menyimpannya di luar Keepin.",
 				"These files go when Keepin is uninstalled. Save them to the gallery to keep them outside Keepin.")).Style(mutedText())
 		})
-		shown := func() []line { return lines(rows(), query.Get(), platform.Get(), time.Now()) }
+		shown := func() []line { return lines(rows(), query.Get(), platform.Get(), a.today()) }
 		ui.Show(func() bool { return len(shown()) > 0 }, func() {
 			ui.List(shown, func(l line) string { return l.day + "\n" + l.row.Key }, func(l line, _ ui.ListRow) {
 				if l.day != "" {
@@ -175,7 +175,7 @@ func gone() string { return tr("File sudah dihapus", "File deleted") }
 func (a *app) fileRow(r row, dated bool) {
 	when := clock(r.At)
 	if dated {
-		if day := dayName(r.At, time.Now()); day != tr("Hari ini", "Today") {
+		if day := dayName(r.At, a.today()); day != tr("Hari ini", "Today") {
 			when = day
 		}
 	}
@@ -222,7 +222,7 @@ func (a *app) actions(r row) {
 	a.sheet.show(r.Title, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(4, 10, 8, 10), s.Gap(4)).Children(func() {
 			ui.Text(r.Title).Style(font(16), s.FontWeight(s.Semibold), s.LineHeight(1.3), s.MaxLines(3), s.Ellipsis("…"))
-			facts := []string{r.Format, r.length(), size(r.Size), dayName(r.At, time.Now()) + " " + clock(r.At)}
+			facts := []string{r.Format, r.length(), size(r.Size), dayName(r.At, a.now()) + " " + clock(r.At)}
 			if o := r.origin(); o != "" {
 				facts = append([]string{o}, facts...)
 			}

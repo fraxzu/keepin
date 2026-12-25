@@ -63,6 +63,7 @@ func main() {
 			defer cancel()
 			a.close(ctx)
 		})
+		mygo.Power.OnResume(a.returned)
 		phone.Listen(a.share, a.pauseAll, a.connectionChanged)
 	})
 	if err := mygo.App.Run(); err != nil {

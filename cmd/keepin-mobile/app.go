@@ -134,8 +134,11 @@ type app struct {
 	jobs          *ui.Signal[[]jobs.Job]
 	// listed is the history, files what Keepin's folder holds.
 	listed, files *ui.Signal[[]row]
-	ended         map[int]bool // the finished jobs the user was told of
-	states        map[int]jobs.State
+	// day is the date by now the lists were last made at.
+	day    *ui.Signal[string]
+	now    func() time.Time
+	ended  map[int]bool // the finished jobs the user was told of
+	states map[int]jobs.State
 
 	// cancel ends the lookup under way, whose number is turn: an answer of
 	// an earlier one is not shown.
@@ -169,6 +172,7 @@ func newApp(root string, eng jobs.Engine, ph device) *app {
 		thumb: ui.NewSignal[*ui.Bitmap](nil), thumbErr: ui.NewSignal(false), thumbTint: ui.NewSignal(""),
 		jobs:   ui.NewSignalFunc[[]jobs.Job](nil, nil),
 		listed: ui.NewSignalFunc[[]row](nil, nil), files: ui.NewSignalFunc[[]row](nil, nil),
+		day: ui.NewSignal(""), now: time.Now,
 	}
 	a.loadSettings()
 	a.updates = newUpdates(update.New(update.Config{Product: update.Android}))
@@ -285,6 +289,18 @@ func (a *app) settle(js []jobs.Job) {
 			a.queue.Remove(j.ID)
 		}
 	}
+}
+
+// returned is called as Keepin comes back to the front, maybe days later in
+// a process that lived on.
+func (a *app) returned() { a.newDay() }
+
+func (a *app) newDay() { a.day.Set(a.now().Format(time.DateOnly)) }
+
+// today is now, for the lists that name days: they are made anew on another.
+func (a *app) today() time.Time {
+	a.day.Get()
+	return a.now()
 }
 
 const toastID = "keepin"

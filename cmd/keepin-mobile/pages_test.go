@@ -312,6 +312,45 @@ func TestEarlierFilesJoinHistory(t *testing.T) {
 	}
 }
 
+// A process lives past midnight: coming back the next day, or a download that
+// ends then, moves the earlier ones from today to yesterday.
+func TestDaysMoveOn(t *testing.T) {
+	root := t.TempDir()
+	files(t, root, "Satu.mp4")
+	noon := time.Date(2026, 12, 24, 12, 0, 0, 0, time.Local)
+	if err := os.Chtimes(filepath.Join(root, "media", "Satu.mp4"), noon, noon); err != nil {
+		t.Fatal(err)
+	}
+	a, tt := start(t, root, &fakeEngine{}, &fakePhone{})
+	now := noon.Add(time.Hour)
+	a.now = func() time.Time { return now }
+	a.refresh()
+	shows(tt, pageHistory, a)
+	if !tt.HasExactText("Hari ini") {
+		t.Fatalf("on the day: %q", tt.Texts())
+	}
+	shows(tt, pageDownload, a)
+	if tt.HasText("Kemarin") {
+		t.Fatalf("latest downloads on the day: %q", tt.Texts())
+	}
+	now = now.Add(20 * time.Hour)
+	a.returned()
+	tt.Frame()
+	if !tt.HasText("Kemarin") {
+		t.Errorf("latest downloads the next day: %q", tt.Texts())
+	}
+	shows(tt, pageHistory, a)
+	if tt.HasExactText("Hari ini") || !tt.HasExactText("Kemarin") {
+		t.Errorf("history the next day: %q", tt.Texts())
+	}
+	now = now.Add(24 * time.Hour)
+	a.refresh()
+	tt.Frame()
+	if tt.HasExactText("Kemarin") || !tt.HasExactText("24 Desember 2026") {
+		t.Errorf("after a download two days later: %q", tt.Texts())
+	}
+}
+
 // A picture fetched for the preview is kept for the queue and the history,
 // and is there offline after a restart.
 func TestPictureStays(t *testing.T) {

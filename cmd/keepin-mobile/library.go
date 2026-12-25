@@ -222,6 +222,7 @@ func (a *app) refresh() {
 		}
 		saved = append(saved, r)
 	}
+	a.newDay()
 	a.listed.Set(listed)
 	a.files.Set(saved)
 }
