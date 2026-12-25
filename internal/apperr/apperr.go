@@ -28,8 +28,9 @@ const (
 	Restricted  Code = "restricted"
 	// SourceRefused: the platform's server explicitly refused to serve
 	// the media or the request to this client (such as a 403 on its media
-	// or a bot verification). Keepin stops; only YouTube's bot check is
-	// first taken to the yt-dlp fallback, by the engine.
+	// or a bot verification). Keepin stops; only YouTube's bot check and
+	// a refusal of its media server are first taken to the yt-dlp
+	// fallback, once, by the engine.
 	SourceRefused Code = "source_refused"
 	Unavailable   Code = "unavailable"
 	RateLimited   Code = "rate_limited"

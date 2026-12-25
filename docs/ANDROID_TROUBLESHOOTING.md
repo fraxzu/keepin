@@ -33,7 +33,8 @@ and YouTube publishes none. What Keepin controls is how often it asks: since
 0.2.5 one check serves every format of a video until its addresses expire,
 and a network Android merely reports again no longer discards it.
 
-On that bot check Keepin reads the video through the bundled yt-dlp
+On that bot check, and when YouTube's media server still refuses a download
+after its addresses were renewed (once per download), Keepin reads the video through the bundled yt-dlp
 instead, with yt-dlp-ejs, QuickJS-NG and a PO token made by an offline
 WebView, without an account or cookies. It tries the default route, then
 IPv4, then IPv6, and the connection details list these steps. If that is

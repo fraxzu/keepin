@@ -194,7 +194,8 @@ A build without them leaves out MP3, Instagram and X, and the YouTube
 fallback. An x86_64 emulator has MP3 but no Python, which leaves out
 Instagram, X and the fallback: the app only shows platforms that have a
 reader. YouTube goes through yt-dlp on Android only after the native route
-is answered with the bot check or has a technical mismatch. Windows sets no
+is answered with the bot check, is refused by the media server, or has a
+technical mismatch. Windows sets no
 readers and keeps using the yt-dlp component. To move to another yt-dlp,
 change its URL and SHA-256 in `cmd/keepin-mobile/fetch/main.go`, and
 `bgWebVersion` in `cmd/keepin-mobile/botguard.go` to the version of its "web"

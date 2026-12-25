@@ -18,11 +18,26 @@ import (
 	"keepin.my.id/desktop/internal/transfer"
 )
 
-// The video was read, and as its download starts the media server refuses
-// the URLs and YouTube asks the native route to verify a human. The
-// fallback renews them: a stream that is the same goes on in place, and
-// others end the run with what the job needs to go on.
-func TestBotCheckAtARenewalFallsBack(t *testing.T) {
+// goOn runs job again with what the fallback read, as the queue does.
+func goOn(t *testing.T, e *Engine, job Job, err error) error {
+	t.Helper()
+	var other *Rerouted
+	if !errors.As(err, &other) || !apperr.Is(err, apperr.RestartNeeded) {
+		t.Fatalf("err = %v, want the fallback's media", err)
+	}
+	opt, ok := planner.FindAgain(planner.Options(other.Media), job.Option.ID)
+	if !ok {
+		t.Fatal("the quality is gone")
+	}
+	job.Media, job.Option = other.Media, opt
+	_, err = e.Run(context.Background(), job, nil)
+	return err
+}
+
+// The video was read, and as it downloads the media server refuses the URLs
+// or YouTube asks the native route to verify a human: the fallback is asked
+// once.
+func TestRefusedDownloadFallsBackOnce(t *testing.T) {
 	const page = "https://www.youtube.com/watch?v=" + videoID
 	setup := func(t *testing.T, formats string) (*Engine, *fakeYouTube, *fakeTools, Job) {
 		f := newFake(t)
@@ -42,6 +57,7 @@ func TestBotCheckAtARenewalFallsBack(t *testing.T) {
 			client: client}
 		e := newEngine(f)
 		e.Downloader = transfer.New(client)
+		e.MaxChunk = 4096 // several ranges per track
 		e.Runner, e.Tools = ft, tools{components.YtDlp: true}
 		e.YtDlp = &ytdlp.Client{Runner: ft, Tools: e.Tools.(tools), HTTP: client}
 		lk, err := e.Lookup(context.Background(), page)
@@ -59,35 +75,21 @@ func TestBotCheckAtARenewalFallsBack(t *testing.T) {
 	const video = `{"format_id":"137","url":"https://rr1.googlevideo.com/videoplayback/137?lmt=1700000000137","protocol":"https","ext":"mp4","vcodec":"avc1.640028","acodec":"none","width":1920,"height":1080,"filesize":SIZE137},`
 	const sound = `{"format_id":"140","url":"https://rr1.googlevideo.com/videoplayback/140?lmt=%s","protocol":"https","ext":"m4a","vcodec":"none","acodec":"mp4a.40.2","audio_channels":2,"filesize":SIZE140}`
 
-	t.Run("same streams", func(t *testing.T) {
-		e, f, ft, job := setup(t, video+fmt.Sprintf(sound, "1700000000140"))
+	formats := video + fmt.Sprintf(sound, "1700000000140")
+
+	t.Run("bot check", func(t *testing.T) {
+		e, f, ft, job := setup(t, formats)
 		before := f.players.Load()
-		if _, err := e.Run(context.Background(), job, nil); err != nil {
+		_, err := e.Run(context.Background(), job, nil)
+		if err := goOn(t, e, job, err); err != nil {
 			t.Fatal(err)
 		}
 		if ft.ytRuns != 1 || f.players.Load()-before != 1 {
 			t.Errorf("%d yt-dlp runs, %d player requests, want 1 and 1", ft.ytRuns, f.players.Load()-before)
 		}
 	})
-	t.Run("other streams", func(t *testing.T) {
-		e, _, ft, job := setup(t, video+fmt.Sprintf(sound, "1800000000140"))
-		_, err := e.Run(context.Background(), job, nil)
-		var other *Rerouted
-		if !errors.As(err, &other) || !apperr.Is(err, apperr.RestartNeeded) || ft.ytRuns != 1 {
-			t.Fatalf("err = %v after %d yt-dlp runs", err, ft.ytRuns)
-		}
-		// The job goes on with what was read, and asks nothing more.
-		opt, ok := planner.FindAgain(planner.Options(other.Media), job.Option.ID)
-		if !ok {
-			t.Fatal("the quality is gone")
-		}
-		job.Media, job.Option = other.Media, opt
-		if _, err := e.Run(context.Background(), job, nil); err != nil || ft.ytRuns != 1 {
-			t.Fatalf("going on: %v, %d yt-dlp runs", err, ft.ytRuns)
-		}
-	})
 	t.Run("fallback refused too", func(t *testing.T) {
-		e, f, _, job := setup(t, video+fmt.Sprintf(sound, "1700000000140"))
+		e, f, _, job := setup(t, formats)
 		e.YtDlp.Runner = &botRunner{stderr: "ERROR: [youtube] x: Sign in to confirm you're not a bot\n", code: 1}
 		before := f.players.Load()
 		if _, err := e.Run(context.Background(), job, nil); apperr.RefusalOf(err) != apperr.VerifyHuman {
@@ -97,13 +99,60 @@ func TestBotCheckAtARenewalFallsBack(t *testing.T) {
 			t.Errorf("%d player requests, want 1", n)
 		}
 	})
-	// The media server's own refusal is not the bot check: it stops.
-	t.Run("only the media refused", func(t *testing.T) {
-		e, f, ft, job := setup(t, video+fmt.Sprintf(sound, "1700000000140"))
+	t.Run("media server", func(t *testing.T) {
+		e, f, ft, job := setup(t, formats)
+		f.status, f.reason = "OK", ""
+		f.refuse403.Store(2) // the URL and its renewal
+		_, err := e.Run(context.Background(), job, nil)
+		if err := goOn(t, e, job, err); err != nil || ft.ytRuns != 1 {
+			t.Fatalf("going on: %v, %d yt-dlp runs", err, ft.ytRuns)
+		}
+	})
+	// What the native route saved counts where the streams are the same;
+	// another version of one is the user's to decide on.
+	for name, want := range map[string]apperr.Code{"1700000000140": "", "1800000000140": apperr.RestartNeeded} {
+		t.Run("part way "+name, func(t *testing.T) {
+			e, f, _, job := setup(t, video+fmt.Sprintf(sound, name))
+			f.status, f.reason = "OK", ""
+			f.refuse403.Store(0)
+			cp := stopAfter(t, e, job)
+			job.Resume = &cp
+			if cp.Tracks[1].Stored == int64(len(f.files["140"])) {
+				t.Fatal("the sound was complete already")
+			}
+			f.refuse403.Store(2)
+			_, err := e.Run(context.Background(), job, nil)
+			got := f.ranged.Load()
+			if err := goOn(t, e, job, err); apperr.CodeOf(err) != want {
+				t.Fatalf("going on: %v, want %q", err, want)
+			}
+			left := int64(len(f.files["137"])+len(f.files["140"])) - cp.Tracks[0].Stored - cp.Tracks[1].Stored
+			if want == "" && f.ranged.Load()-got > left {
+				t.Errorf("%d bytes got again, %d were left", f.ranged.Load()-got, left)
+			}
+		})
+	}
+	// The fallback's own streams refused: that is final.
+	t.Run("only once", func(t *testing.T) {
+		e, f, ft, job := setup(t, formats)
 		f.status, f.reason = "OK", ""
 		f.refuse403.Store(100)
-		if _, err := e.Run(context.Background(), job, nil); !apperr.Is(err, apperr.SourceRefused) || ft.ytRuns != 0 {
-			t.Fatalf("err = %v, %d yt-dlp runs", err, ft.ytRuns)
+		_, err := e.Run(context.Background(), job, nil)
+		if ft.ytRuns != 1 {
+			t.Fatalf("%d yt-dlp runs, want 1", ft.ytRuns)
+		}
+		var other *Rerouted
+		if err := goOn(t, e, job, err); !apperr.Is(err, apperr.SourceRefused) || errors.As(err, &other) {
+			t.Fatalf("err = %v, want the refusal", err)
+		}
+	})
+	t.Run("fallback fails", func(t *testing.T) {
+		e, f, _, job := setup(t, formats)
+		f.status, f.reason = "OK", ""
+		f.refuse403.Store(100)
+		e.YtDlp.Runner = &botRunner{stderr: "ERROR: [youtube] x: timed out\n", code: 1}
+		if _, err := e.Run(context.Background(), job, nil); !apperr.Is(err, apperr.SourceRefused) || apperr.RefusalOf(err) != 0 {
+			t.Fatalf("err = %v, want the media server's refusal", err)
 		}
 	})
 }
