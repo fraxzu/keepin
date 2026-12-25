@@ -180,10 +180,7 @@ func (m *Manager) Restore(q Saved) {
 					break
 				}
 				if apperr.Is(err, apperr.FolderDenied) {
-					// Still there, its name released: Retry moves it.
-					cp := *r.Resume
-					cp.Final = ""
-					e.cp = &cp
+					// Held, or its drive is away: Retry goes on with it.
 					e.job.State, e.job.Err = Failed, apperr.FolderDenied
 					break
 				}

@@ -34,7 +34,9 @@ func (e *Engine) toMP3(ctx context.Context, ffmpeg *components.Lease, opt planne
 	switch opt.Streams[0].Container {
 	case "mp4":
 		in = filepath.Join(work, "audio.m4a")
-		os.Remove(in) // what an earlier run left unfinished starts over
+		if err := fresh(ctx, in); err != nil { // what an earlier run left unfinished starts over
+			return "", nil, err
+		}
 		rep.stage(StageMuxing, 0, 0)
 		if _, err := mp4mux.Mux(ctx, []string{src}, in, mp4mux.Options{Audio: true, AudioOnly: true,
 			Progress: func(done, total int64) { rep.update(StageMuxing, done, total) }}); err != nil {
@@ -67,7 +69,9 @@ func (e *Engine) toMP3(ctx context.Context, ffmpeg *components.Lease, opt planne
 	defer func() { <-e.converting }()
 
 	out := filepath.Join(work, "out.mp3")
-	os.Remove(out) // an earlier run's output goes first
+	if err := fresh(ctx, out); err != nil { // an earlier run's output goes first
+		return "", nil, err
+	}
 	total := ref.Microseconds()
 	rep.stage(StageConverting, 0, total)
 	progress := func(us int64) { rep.update(StageConverting, min(us, total), total) }
@@ -86,16 +90,21 @@ func (e *Engine) toMP3(ctx context.Context, ffmpeg *components.Lease, opt planne
 	if err != nil {
 		return "", nil, apperr.Wrap(apperr.MediaInvalid, err, "result check")
 	}
-	if err := syncFile(out); err != nil {
+	if err := syncFile(ctx, out); err != nil {
 		return "", nil, muxError(ctx, err)
 	}
 	return out, chk, nil
 }
 
 // syncFile puts a file another writer closed on the disk, so that a power
-// loss after the job is done does not leave it empty.
-func syncFile(path string) error {
-	f, err := os.OpenFile(path, os.O_RDWR, 0)
+// loss after the job is done does not leave it empty. Only the opening is
+// tried again: a second sync after a failed one proves nothing.
+func syncFile(ctx context.Context, path string) error {
+	var f *os.File
+	err := whileHeld(ctx, func() (err error) {
+		f, err = os.OpenFile(path, os.O_RDWR, 0)
+		return err
+	})
 	if err != nil {
 		return err
 	}

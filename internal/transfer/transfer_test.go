@@ -545,3 +545,28 @@ func TestCutWholeAnswerIsNotSaved(t *testing.T) {
 		t.Fatal("a cut answer was taken for the file")
 	}
 }
+
+// Bytes that could not be synced are never gone on from: a later sync may
+// succeed without them.
+func TestFailedSyncOfACutRangeEnds(t *testing.T) {
+	data := testData(10_000)
+	var asked atomic.Int32
+	cut := cutServer(t, data, 300)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		cut.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	f := tempFile(t)
+	d := newDL(srv)
+	var got int64
+	_, err := d.Fetch(context.Background(), Source{URL: srv.URL, Size: int64(len(data)),
+		Saved: func(stored, _ int64, _ Validators) { t.Errorf("saved %d bytes", stored) }}, f, 0, func(n int64) {
+		if got += n; got == 300 {
+			f.Close() // the next thing done with it is the sync
+		}
+	}, nil)
+	if !apperr.Is(err, apperr.FolderDenied) || asked.Load() != 1 {
+		t.Errorf("err = %v after %d requests, want folder_denied after one", err, asked.Load())
+	}
+}

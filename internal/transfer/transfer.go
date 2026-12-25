@@ -237,7 +237,9 @@ func (d *Downloader) Fetch(ctx context.Context, src Source, dst *os.File, start 
 			if src.Saved != nil && n > 0 && (err == nil || !src.whole) {
 				if serr := dst.Sync(); serr == nil {
 					src.Saved(off, src.Size, src.Validators)
-				} else if err == nil {
+				} else if err == nil || ctx.Err() == nil {
+					// Never gone on from: a later sync that succeeds would
+					// not tell that these bytes are lost.
 					return off, writeError(serr)
 				}
 			}

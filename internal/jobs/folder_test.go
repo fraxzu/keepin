@@ -74,8 +74,9 @@ func TestFinishedFileGivenUpReadsTheLink(t *testing.T) {
 	waitFor(t, m, "done", func(js []Job) bool { return js[0].State == Done })
 }
 
-// Cut off while finalizing, and the file held at the next start: the job
-// keeps it, and Retry moves it.
+// Cut off while finalizing, and the file held, or its drive away, at the
+// next start: the job keeps it and its claimed name, which may still be
+// there, and Retry goes on with both.
 func TestSettleOfAHeldFileKeepsIt(t *testing.T) {
 	c := newCP()
 	c.settle = func(string, string, engine.Checkpoint) (*engine.Result, error) {
@@ -91,9 +92,25 @@ func TestSettleOfAHeldFileKeepsIt(t *testing.T) {
 	}
 	m.Retry(1)
 	c.inRun(t, 1)
-	if r := c.lastResume(); r == nil || r.Out != "out.mp4" || r.Final != "" {
+	if r := c.lastResume(); r == nil || r.Out != "out.mp4" || r.Final != rec.Resume.Final {
 		t.Errorf("resume = %+v", r)
 	}
 	c.release <- struct{}{}
 	waitFor(t, m, "done", func(js []Job) bool { return js[0].State == Done })
+}
+
+// A name claimed instead of an earlier one is saved before the move, as the
+// first is (PRD 10.2).
+func TestAnotherClaimedNameIsSavedAtOnce(t *testing.T) {
+	st := new(memStore)
+	m := New(newCP(), 1)
+	m.Store = st
+	e := &entry{job: Job{ID: 1, Key: "ae1234", State: Finalizing}}
+	m.entries = append(m.entries, e)
+	for _, name := range []string{"Judul.mp4", "Judul (2).mp4"} {
+		m.checkpoint(e, e.gen, engine.Checkpoint{Out: "out.mp4", Final: name})
+		if q := st.saved(t); len(q.Jobs) != 1 || q.Jobs[0].Resume.Final != name {
+			t.Fatalf("queue without %q: %+v", name, q)
+		}
+	}
 }

@@ -1101,16 +1101,16 @@ func (m *Manager) checkpoint(e *entry, gen int, cp engine.Checkpoint) {
 		m.mu.Unlock()
 		return
 	}
-	finalizing := (cp.Final != "") != (e.cp != nil && e.cp.Final != "")
+	named := cp.Final != "" && (e.cp == nil || e.cp.Final != cp.Final)
 	if stored(&cp) > stored(e.cp) {
 		e.netTries = 0 // bytes moved: the connection is back
 	}
 	e.cp = &cp
 	m.mu.Unlock()
-	if finalizing {
+	if named {
 		// The name claimed for the result is on disk before the result
-		// moves into it, and a failed move's release is saved too: a stop
-		// in between is settled without a second copy (PRD 10.2, U16).
+		// moves into it: a stop in between is settled without a second copy
+		// (PRD 10.2, U16).
 		m.saveNow()
 		return
 	}
