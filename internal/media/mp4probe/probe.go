@@ -30,7 +30,9 @@ type Track struct {
 	Width, Height int
 	SampleRate    int
 	Channels      int
-	Duration      time.Duration
+	// Duration is when the track ends on the movie's timeline, as its
+	// header and edit list state it; 0 when they do not.
+	Duration time.Duration
 }
 
 // Info is what a probe read.
@@ -135,6 +137,9 @@ func describe(raw []byte) (*Info, error) {
 		t := &Track{Codec: stsd.Children[0].Type()}
 		if md := trak.Mdia.Mdhd; md != nil && md.Timescale > 0 {
 			t.Duration = ticks(md.Duration, md.Timescale)
+			if moov.Mvhd != nil && moov.Mvhd.Timescale > 0 {
+				t.Duration = edited(trak, t.Duration, moov.Mvhd.Timescale)
+			}
 		}
 		switch trak.Mdia.Hdlr.HandlerType {
 		case "vide":
@@ -168,6 +173,29 @@ func describe(raw []byte) (*Info, error) {
 		return nil, fmt.Errorf("%w: no audio or video track", ErrNotMP4)
 	}
 	return info, nil
+}
+
+// edited applies a track's edit list to the length of its media, as mp4mux
+// carries it over: a track may start late, or play only part of its media.
+// The edits of a fragmented file refer to its fragments, which are not read.
+func edited(trak *mp4.TrakBox, media time.Duration, movieTS uint32) time.Duration {
+	stsz := trak.Mdia.Minf.Stbl.Stsz
+	if stsz == nil || stsz.SampleNumber == 0 || trak.Edts == nil || len(trak.Edts.Elst) == 0 {
+		return media
+	}
+	var delay time.Duration
+	for _, e := range trak.Edts.Elst[0].Entries {
+		if e.MediaTime < 0 {
+			delay += ticks(e.SegmentDuration, movieTS)
+			continue
+		}
+		media = max(0, media-ticks(uint64(e.MediaTime), trak.Mdia.Mdhd.Timescale))
+		if e.SegmentDuration > 0 {
+			media = min(media, ticks(e.SegmentDuration, movieTS))
+		}
+		break
+	}
+	return delay + media
 }
 
 // audioCodec names an mp4a entry by its object and audio object type

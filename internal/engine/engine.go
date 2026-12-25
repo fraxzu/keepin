@@ -576,10 +576,14 @@ func (e *Engine) Run(ctx context.Context, job Job, progress func(Progress)) (res
 		}
 		rep.stage(StageVerifying, 0, 0)
 		want := expectFor(opt, job.Media.Duration)
-		if job.Media.Route == ytdlp.Route {
-			// yt-dlp's lengths are often rounded: the sources' own files
-			// are the reference.
-			want = expectFromSources(opt, paths)
+		if job.Media.Platform != string(link.YouTube) || job.Media.Route == ytdlp.Route {
+			// Only YouTube's own answer states each stream's length. Any
+			// other is rounded, or that of the longer track of a file: the
+			// sources' own files are the reference, for each track.
+			own := expectFromSources(opt, paths)
+			if job.Media.Route == ytdlp.Route || own.VideoDuration > 0 || own.AudioDuration > 0 {
+				want = own
+			}
 		}
 		res.MP4, err = mp4check.File(out, want)
 		if err != nil {
