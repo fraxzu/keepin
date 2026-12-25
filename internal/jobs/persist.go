@@ -39,6 +39,9 @@ type Record struct {
 	MediaID  string `json:"mediaId,omitempty"`
 	// Pref is the quality preference a pasted link was queued with.
 	Pref string `json:"pref,omitempty"`
+	// Ask leaves the format to the user: the one chosen before is no longer
+	// offered.
+	Ask bool `json:"ask,omitempty"`
 	// Option is the chosen format, its streams without URLs or headers.
 	Option    *planner.Option `json:"option,omitempty"`
 	Dir       string          `json:"dir"`
@@ -101,7 +104,7 @@ func (m *Manager) recordLocked(e *entry) (Record, bool) {
 	}
 	r := Record{ID: j.ID, Key: j.Key, Group: j.Group, Line: j.Line, Title: j.Title, Author: j.Author,
 		Seconds: int(j.Duration.Seconds()), Platform: j.Platform,
-		PageURL: j.PageURL, MediaID: j.MediaID, Pref: string(e.pref), Dir: j.Dir, State: j.State,
+		PageURL: j.PageURL, MediaID: j.MediaID, Pref: string(e.pref), Ask: e.ask, Dir: j.Dir, State: j.State,
 		Attempt: j.Attempt, Err: j.Err, Refusal: j.Refusal, Duplicate: j.Duplicate, QuietOK: e.quietOK, Done: j.Done, Total: j.Total,
 		Interrupted: j.State != Paused || j.Interrupted}
 	if j.HasOption {
@@ -153,6 +156,9 @@ func (m *Manager) Restore(q Saved) {
 		}
 		m.nextID = max(m.nextID, r.ID)
 		e := &entry{pref: planner.Preference(r.Pref), quietOK: r.QuietOK, text: r.PageURL, cp: r.Resume}
+		// A single link is queued with its format: without one, or a
+		// preference, an older Keepin was asking for another.
+		e.ask = r.Ask || r.Option == nil && r.Pref == ""
 		e.job = Job{ID: r.ID, Key: r.Key, Group: r.Group, Line: r.Line, Title: r.Title, Author: r.Author,
 			Duration: time.Duration(r.Seconds) * time.Second, Platform: r.Platform,
 			PageURL: r.PageURL, MediaID: r.MediaID, Dir: r.Dir, Attempt: max(r.Attempt, 1), ETA: -1,

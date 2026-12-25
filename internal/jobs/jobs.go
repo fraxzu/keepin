@@ -173,9 +173,12 @@ func (j *Job) describe(m *platform.Media) {
 }
 
 type entry struct {
-	job    Job
-	text   string // the link, for a lookup
-	pref   planner.Preference
+	job  Job
+	text string // the link, for a lookup
+	pref planner.Preference
+	// ask leaves the format to the user whatever pref says: the one chosen
+	// before is no longer offered.
+	ask    bool
 	media  *platform.Media
 	cancel context.CancelCauseFunc
 	// cp is where the job's last run stopped; nil starts anew.
@@ -820,7 +823,7 @@ func (m *Manager) Choose(id int, optionID string) error {
 		m.mu.Unlock()
 		return apperr.New(apperr.NoFormat, "option %q is not offered", optionID)
 	}
-	e.job.Option, e.job.HasOption, e.job.OptionID = opt, true, opt.ID
+	e.job.Option, e.job.HasOption, e.job.OptionID, e.ask = opt, true, opt.ID, false
 	e.job.Options = nil
 	e.job.Err = ""
 	if e.cp != nil && e.cp.OptionID != opt.ID {
@@ -997,7 +1000,9 @@ func (m *Manager) lookup(ctx context.Context, e *entry, gen int) {
 			m.resumeLocked(e)
 			return
 		}
-		e.job.HasOption = false
+		e.job.HasOption, e.ask = false, true
+	}
+	if e.ask {
 		e.job.State, e.job.Err, e.job.Options = NeedsAction, apperr.NoFormat, lk.Options
 		return
 	}
