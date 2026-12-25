@@ -457,3 +457,29 @@ func TestDenoReadyDoesNotBypassTheGate(t *testing.T) {
 		t.Error("the link does not wait for yt-dlp")
 	}
 }
+
+// A click on the banner's Batal that the transfer's progress comes into
+// still cancels: the button stays the same one.
+func TestBannerCancelSurvivesProgress(t *testing.T) {
+	h, comps := newToolHarness(t, 960, 680, false, settings.Defaults())
+	fetch := func(done int64) {
+		comps.set(components.YtDlp, func(s *components.Status) {
+			s.Decision, s.Phase, s.Done, s.Total = components.Granted, components.Fetching, done, s.Release.Size
+		})
+	}
+	fetch(1e6)
+	h.until("transfer", func() bool { return h.tt.HasText("Mengunduh 1,0 MB") })
+	r, ok := h.tt.Find("Batal")
+	if !ok {
+		t.Fatal("no Batal in the banner")
+	}
+	h.tt.PressButton(r.Center(), 0, 1)
+	fetch(2e6)
+	h.until("progress", func() bool { return h.tt.HasText("Mengunduh 2,0 MB") })
+	h.tt.ReleaseButton(r.Center(), 0)
+	h.tt.Frame()
+	if n := comps.count(&comps.cancels); n != 1 {
+		t.Fatalf("canceled %d times, want 1", n)
+	}
+	h.until("the ask", func() bool { return h.tt.HasText("Pencarian dan unduhan menunggu yt-dlp") })
+}
