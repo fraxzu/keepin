@@ -198,6 +198,9 @@ func newApp(root string, eng jobs.Engine, ph device) *app {
 	}
 	a.queue.Store = store
 	a.queue.Restore(saved)
+	for _, j := range a.queue.Snapshot() {
+		a.states[j.ID] = j.State // how they ended is no news
+	}
 	a.jobs.Set(a.queue.Snapshot())
 	a.queue.OnChange(a.changed)
 	a.importFiles()
@@ -282,6 +285,11 @@ func (a *app) settle(js []jobs.Job) {
 			a.states[j.ID] = j.State
 			if j.State == jobs.Failed || j.State == jobs.NeedsAction || j.State == jobs.WaitingNetwork {
 				a.record(j.Err, j.Platform, string(was))
+			}
+			// Only the queue shows a download that stopped for good. Out of
+			// sight, the service tells of it.
+			if stopped(j) && a.page.Peek() != pageQueue && !a.service.outOfSight() {
+				a.toast(missedLine([]jobs.Job{j}), tr("Lihat", "Show"), func() { a.page.Set(pageQueue) })
 			}
 		}
 		switch j.State {
@@ -1067,11 +1075,16 @@ func newService(d device, tellMissed func([]jobs.Job, []copyFailure)) *service {
 	return s
 }
 
+// stopped reports a job that ended without a file, or waits for the user.
+func stopped(j jobs.Job) bool {
+	return j.State == jobs.Failed || j.State == jobs.NeedsAction || j.State == jobs.WaitingTool
+}
+
 func (s *service) follow(js []jobs.Job) {
 	w, stuck := workOf(js), map[int]bool{}
 	s.mu.Lock()
 	for _, j := range js {
-		if j.State != jobs.Failed && j.State != jobs.NeedsAction && j.State != jobs.WaitingTool {
+		if !stopped(j) {
 			continue
 		}
 		stuck[j.ID] = true

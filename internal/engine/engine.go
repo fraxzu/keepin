@@ -265,12 +265,7 @@ func (e *Engine) Lookup(ctx context.Context, text string) (*Lookup, error) {
 			}
 		}
 		if nativeErr != nil && ctx.Err() == nil {
-			// Deno is asked for: with it the fallback may answer. yt-dlp
-			// itself missing, or any other failure, leaves the reason told.
-			asksDeno := apperr.CodeOf(err) == apperr.ToolRequired && apperr.ToolOf(err) != string(components.YtDlp)
-			if !asksDeno && !isRefusalErr(err) {
-				return nil, nativeErr
-			}
+			return nil, afterBotCheck(nativeErr, err)
 		}
 		return nil, err
 	}
@@ -373,6 +368,18 @@ func (e *Engine) viaYtDlp(ctx context.Context, l link.Link) (*platform.Media, er
 		return nil, apperr.NeedTool(string(components.YtDlp), "%s is read through yt-dlp", l.Platform.Name())
 	}
 	return e.YtDlp.Fetch(ctx, l)
+}
+
+// afterBotCheck is the failure to tell when YouTube asked the native route
+// to verify a human (native) and the fallback failed too. Deno is asked
+// for: with it the fallback may answer. yt-dlp itself missing, or any
+// other failure, leaves the reason told.
+func afterBotCheck(native, fallback error) error {
+	asksDeno := apperr.CodeOf(fallback) == apperr.ToolRequired && apperr.ToolOf(fallback) != string(components.YtDlp)
+	if !asksDeno && !isRefusalErr(fallback) {
+		return native
+	}
+	return fallback
 }
 
 // Job is one download.
@@ -1219,6 +1226,10 @@ func (e *Engine) renewer(m *platform.Media, renewedTo func(*platform.Media)) fun
 		}
 		fresh, at, network = got, time.Now().Round(0), now // a phone's sleep counts
 		src, ok := sourceOf(fresh, s)
+		if got.Route != m.Route && (!ok || src.Size != s.Size || src.Identity != s.Identity) {
+			failed = &Rerouted{Media: got}
+			return transfer.Source{}, failed
+		}
 		if !ok {
 			failed = apperr.New(apperr.RestartNeeded, "the stream is no longer offered")
 			return transfer.Source{}, failed
@@ -1230,12 +1241,37 @@ func (e *Engine) renewer(m *platform.Media, renewedTo func(*platform.Media)) fun
 	}
 }
 
+// Rerouted ends a run whose URLs were refused while YouTube asks the native
+// route to verify a human: the fallback read the video, but serves it as
+// other streams than those of the run. The job goes on with Media, in the
+// quality chosen; for any other caller it is a source that changed.
+type Rerouted struct{ Media *platform.Media }
+
+func (r *Rerouted) Error() string {
+	return "engine: the video is served another way: " + r.Unwrap().Error()
+}
+
+func (r *Rerouted) Unwrap() error {
+	return apperr.New(apperr.RestartNeeded, "the fallback offers other streams")
+}
+
 // reader reads m again the way Keepin itself read it, nil when it did not.
+// YouTube's bot check goes on to the fallback, as in Lookup.
 func (e *Engine) reader(m *platform.Media) func(context.Context) (*platform.Media, error) {
-	if m.Platform == string(link.YouTube) && m.Route != ytdlp.Route {
-		return func(ctx context.Context) (*platform.Media, error) { return e.YouTube.Fetch(ctx, m.ID) }
-	}
 	l, err := link.Parse(m.PageURL)
+	if m.Platform == string(link.YouTube) && m.Route != ytdlp.Route {
+		return func(ctx context.Context) (*platform.Media, error) {
+			got, refused := e.YouTube.Fetch(ctx, m.ID)
+			if e.YtDlp == nil || err != nil || apperr.RefusalOf(refused) != apperr.VerifyHuman {
+				return got, refused
+			}
+			got, failed := e.viaYtDlp(ctx, l)
+			if failed != nil && ctx.Err() == nil {
+				failed = afterBotCheck(refused, failed)
+			}
+			return got, failed
+		}
+	}
 	if err != nil {
 		return nil
 	}

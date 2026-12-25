@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1313,5 +1314,46 @@ func TestTexts(t *testing.T) {
 		if got := mimeOf(name); got != want {
 			t.Errorf("%s: %s", name, got)
 		}
+	}
+}
+
+// A download that fails while another page is open says so there; the queue
+// itself shows it, and one that failed before Keepin started is no news.
+func TestFailureIsToldOnOtherPages(t *testing.T) {
+	e := &fakeEngine{run: func(context.Context, engine.Job, func(engine.Progress)) (*engine.Result, error) {
+		return nil, apperr.New(apperr.SourceRefused, "403")
+	}}
+	const told = "Unduhan gagal: Video uji"
+	root := t.TempDir()
+	a, tt := start(t, root, e, &fakePhone{})
+	add := func(i int) {
+		t.Helper()
+		m := *video().Media
+		m.ID += strconv.Itoa(i)
+		if _, err := a.queue.AddChosen(&m, video().Options[0], a.dir); err != nil {
+			t.Fatal(err)
+		}
+		until(t, tt, "the failure", func() bool {
+			js := a.jobs.Peek()
+			return len(js) == i && js[i-1].State == jobs.Failed
+		})
+		tt.Frame()
+	}
+	add(1)
+	if !tt.HasText(told) {
+		t.Fatalf("nothing told: %q", tt.Texts())
+	}
+	tt.Advance(time.Minute)
+	a.page.Set(pageQueue)
+	tt.Frame()
+	add(2)
+	if tt.HasText(told) {
+		t.Fatalf("told beside the queue: %q", tt.Texts())
+	}
+	a.queue.Shutdown(context.Background())
+	_, tt = start(t, root, e, &fakePhone{})
+	tt.Frame()
+	if tt.HasText(told) {
+		t.Fatalf("told again at the start: %q", tt.Texts())
 	}
 }

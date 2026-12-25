@@ -970,7 +970,7 @@ func (m *Manager) startLocked(e *entry, lookup bool) {
 
 func (m *Manager) lookup(ctx context.Context, e *entry, gen int) {
 	m.mu.Lock()
-	text, pref := e.text, e.pref
+	text := e.text
 	if text == "" {
 		text = e.job.PageURL
 	}
@@ -1001,14 +1001,20 @@ func (m *Manager) lookup(ctx context.Context, e *entry, gen int) {
 		m.stoppedLocked(e)
 		return
 	}
-	e.media = lk.Media
 	e.job.describe(lk.Media)
 	m.foundLocked(e, lk.Media)
+	m.offeredLocked(e, lk.Media, lk.Options)
+}
+
+// offeredLocked goes on with a job whose media was read, in the format
+// chosen or preferred.
+func (m *Manager) offeredLocked(e *entry, media *platform.Media, options []planner.Option) {
+	e.media = media
 	if e.job.HasOption {
 		// Read again to go on: the format chosen before, if still offered.
 		// Bytes saved from another kind of stream do not carry over; the
 		// engine asks before it lets go of them.
-		if opt, ok := planner.FindAgain(lk.Options, e.job.OptionID); ok {
+		if opt, ok := planner.FindAgain(options, e.job.OptionID); ok {
 			e.job.Option, e.job.OptionID = opt, opt.ID
 			m.resumeLocked(e)
 			return
@@ -1016,15 +1022,15 @@ func (m *Manager) lookup(ctx context.Context, e *entry, gen int) {
 		e.job.HasOption, e.ask = false, true
 	}
 	if e.ask {
-		e.job.State, e.job.Err, e.job.Options = NeedsAction, apperr.NoFormat, lk.Options
+		e.job.State, e.job.Err, e.job.Options = NeedsAction, apperr.NoFormat, options
 		return
 	}
-	opt, cerr := planner.Choose(lk.Options, pref)
+	opt, cerr := planner.Choose(options, e.pref)
 	if cerr != nil {
 		// The preferred quality is not offered: the user picks (PRD 6.2).
 		e.job.State = NeedsAction
 		e.job.Err = apperr.NoFormat
-		e.job.Options = lk.Options
+		e.job.Options = options
 		return
 	}
 	e.job.Option, e.job.HasOption, e.job.OptionID = opt, true, opt.ID
@@ -1058,6 +1064,11 @@ func (m *Manager) run(ctx context.Context, e *entry, gen int) {
 	}
 	e.busy, e.cancel = false, nil
 	e.job.Speed, e.job.ETA = 0, -1
+	var other *engine.Rerouted
+	if errors.As(err, &other) && !e.canceling && !e.pausing && !e.stopping {
+		m.offeredLocked(e, other.Media, planner.Options(other.Media))
+		return
+	}
 	if err != nil {
 		m.failLocked(e, err, true)
 		return

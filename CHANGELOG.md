@@ -26,6 +26,13 @@ keeps every version there listed here.
   videos. On Windows this needs Deno, which Keepin offers to install then. On
   Android that client was asked with data that made it fail, and tokens whose
   length needed padding were not used.
+- A download whose links YouTube refused, and which was then asked to verify
+  that you are not a bot, stopped there. It now takes the second way through
+  yt-dlp too, as a search does, and goes on in the quality chosen.
+- Going on with a paused download kept asking for another quality when YouTube
+  served the same one in another form.
+- Android: a download that failed left the Download page without a word. A
+  message now says so, and leads to the queue.
 
 ## [0.5.2] - 2026-12-25
 

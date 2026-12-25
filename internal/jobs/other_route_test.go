@@ -1,11 +1,52 @@
 package jobs
 
 import (
+	"context"
+	"sync/atomic"
 	"testing"
 
 	"keepin.my.id/desktop/internal/engine"
 	"keepin.my.id/desktop/internal/planner"
+	"keepin.my.id/desktop/internal/platform"
 )
+
+// rerouted is an engine whose first run ends with the video served another
+// way.
+type rerouted struct {
+	*fakeEngine
+	media *platform.Media
+	runs  atomic.Int32
+	last  engine.Job
+}
+
+func (r *rerouted) Run(ctx context.Context, job engine.Job, progress func(engine.Progress)) (*engine.Result, error) {
+	if r.runs.Add(1) == 1 {
+		return nil, &engine.Rerouted{Media: r.media}
+	}
+	r.last = job
+	return r.fakeEngine.Run(ctx, job, progress)
+}
+
+// The fallback renewed a job's URLs with other streams: the job goes on
+// with them in the same quality, without reading the link again.
+func TestReroutedRunGoesOn(t *testing.T) {
+	const id = "reroutedaaa"
+	hls := platform.Stream{ID: "300", Container: "mp4", VideoCodec: "avc1.4d4020", AudioCodec: "mp4a.40.2", Width: 1280, Height: 720,
+		Playlist: &platform.Playlist{Size: 1000}}
+	r := &rerouted{fakeEngine: newFake(), media: media(id)}
+	r.media.Route, r.media.Streams = "yt-dlp", []platform.Stream{hls}
+	m := New(r, 1)
+	defer m.Shutdown(context.Background())
+	m.AddChosen(media(id), planner.Option{ID: "v720-h264", Kind: planner.Video, Container: planner.MP4, Class: 720}, "D:/out")
+	r.inRun(t, 1)
+	if r.last.Media != r.media || r.last.Option.ID != "v720-h264-muxed" || len(r.lookedUp()) != 0 {
+		t.Errorf("goes on with %s of %q after %d lookups", r.last.Option.ID, r.last.Media.Route, len(r.lookedUp()))
+	}
+	r.release <- struct{}{}
+	if j := waitFor(t, m, "done", func(js []Job) bool { return js[0].State == Done })[0]; j.OptionID != "v720-h264-muxed" {
+		t.Errorf("saved %s", j.OptionID)
+	}
+}
 
 // YouTube serves one quality as files at one moment and as a playlist the
 // next. A job going on keeps the quality chosen either way, and the engine
