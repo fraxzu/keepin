@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -268,6 +269,54 @@ func TestDownloadDue(t *testing.T) {
 	c.cfg.Replace, c.file.Replace = nil, func(string, string) error { return os.ErrPermission }
 	if _, err := c.Download(context.Background(), nil); err == nil || h.served != served {
 		t.Errorf("downloaded what could not be recorded: %v, served %d", err, h.served-served)
+	}
+}
+
+// A download that never finishes is tried again by itself maxRetries times,
+// across starts and later days too, and from then on only with the day's
+// check. Another release, and one that finished, start over.
+func TestADownloadThatNeverFinishesIsLeftToTheDaysCheck(t *testing.T) {
+	h, s, data := newHost(t), newSigner(t), t.TempDir()
+	h.publish(t, s, 7, "0.5.0", bigApp)
+	serve := func(app []byte) {
+		h.mu.Lock()
+		h.app = app
+		h.mu.Unlock()
+	}
+	serve([]byte("something else"))
+	// Keepin starts every hour for three days, as cmd/keepin runs it.
+	hours := func(from, to int) (at []int) {
+		for i := from; i < to; i++ {
+			c := inData(h, s, data, now.Add(time.Duration(i)*time.Hour))
+			before := h.served
+			if c.Due() {
+				if _, err := c.Check(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				_, _ = c.Download(context.Background(), nil)
+			} else if c.DownloadDue() {
+				_, _ = c.Download(context.Background(), nil)
+			}
+			if h.served != before {
+				at = append(at, i)
+			}
+		}
+		return at
+	}
+	if got, want := hours(0, 72), []int{0, 1, 2, 24, 48}; !slices.Equal(got, want) {
+		t.Errorf("downloaded at the hours %v, want %v", got, want)
+	}
+	h.publish(t, s, 8, "0.6.0", bigApp)
+	serve([]byte("something else"))
+	if got, want := hours(72, 96), []int{72, 73, 74}; !slices.Equal(got, want) {
+		t.Errorf("another release at the hours %v, want %v", got, want)
+	}
+	serve(bigApp)
+	if got, want := hours(96, 120), []int{96}; !slices.Equal(got, want) {
+		t.Errorf("once it is whole at the hours %v, want %v", got, want)
+	}
+	if st := inData(h, s, data, now.Add(120*time.Hour)).State(); st.Ready == "" || st.Tries != 0 {
+		t.Errorf("after it finished: %+v", st)
 	}
 }
 

@@ -30,6 +30,11 @@ const maxManifest = 64 << 10
 // retryAfter is how soon a failed check or download is tried again.
 const retryAfter = time.Hour
 
+// maxRetries is how often a release's failed download is tried again by
+// itself; from then on only the day's check tries it. A slow line, or bytes
+// that never match, would else fetch the whole release every hour for good.
+const maxRetries = 2
+
 // ErrOff marks a Keepin built without an update channel: no address or
 // no keys. Nothing is fetched.
 var ErrOff = errors.New("update: no update channel in this build")
@@ -130,6 +135,9 @@ type State struct {
 	// TriedAt is when a download of Available began that did not finish:
 	// it failed, or Keepin closed or was ended meanwhile.
 	TriedAt time.Time `json:"triedAt,omitempty"`
+	// Tries is how many downloads of Available began since the last that
+	// finished.
+	Tries int `json:"tries,omitempty"`
 }
 
 // Checker checks for and downloads updates. Its methods are safe for
@@ -191,7 +199,7 @@ func New(cfg Config) *Checker {
 		if switched {
 			c.adoptReadyLocked(c.st) // so that it goes below
 			c.st.CheckedAt, c.st.FailedAt, c.st.Failure = time.Time{}, time.Time{}, ""
-			c.st.Available, c.st.Ready, c.st.TriedAt = nil, "", time.Time{}
+			c.st.Available, c.st.Ready, c.st.TriedAt, c.st.Tries = nil, "", time.Time{}, 0
 			c.st.Channel = c.channel
 		}
 		// An offer no longer newer (it is the version now running) or
@@ -399,11 +407,11 @@ func (c *Checker) Due() bool {
 }
 
 // DownloadDue reports whether a download that did not finish is due again,
-// an hour after it began. One never begun is not: the user may have only
-// asked whether there is a newer version.
+// an hour after it began and at most maxRetries times. One never begun is
+// not: the user may have only asked whether there is a newer version.
 func (c *Checker) DownloadDue() bool {
 	st := c.State()
-	return c.On() && st.Available != nil && st.Ready == "" && !st.TriedAt.IsZero() && !withinRetry(st.TriedAt, c.cfg.Now())
+	return c.On() && st.Available != nil && st.Ready == "" && !st.TriedAt.IsZero() && st.Tries <= maxRetries && !withinRetry(st.TriedAt, c.cfg.Now())
 }
 
 // withinRetry reports whether what failed at t waits before it is tried
@@ -493,12 +501,12 @@ func (c *Checker) Check(ctx context.Context) (*Artifact, error) {
 	c.adoptReadyLocked(next) // before it may stop being the one ready
 	if newer && c.offered(m.App) {
 		if next.Available == nil || *next.Available != m.App {
-			next.Ready, next.TriedAt = "", time.Time{} // another release: an earlier download is not it
+			next.Ready, next.TriedAt, next.Tries = "", time.Time{}, 0 // another release: an earlier download is not it
 		}
 		a := m.App
 		next.Available = &a
 	} else {
-		next.Available, next.Ready, next.TriedAt = nil, "", time.Time{}
+		next.Available, next.Ready, next.TriedAt, next.Tries = nil, "", time.Time{}, 0
 	}
 	// Keep the signed proof before advertising the offer. If saving
 	// update.json fails, the copy still protects the floor on restart.
@@ -663,9 +671,9 @@ func (c *Checker) Download(ctx context.Context, progress func(done, total int64)
 	// counts too, and what cannot be recorded is not fetched in vain.
 	c.mu.Lock()
 	next := c.st
-	next.TriedAt = c.cfg.Now().UTC()
+	next.TriedAt, next.Tries = c.cfg.Now().UTC(), next.Tries+1
 	err := c.saveLocked(next)
-	c.st.TriedAt = next.TriedAt
+	c.st.TriedAt, c.st.Tries = next.TriedAt, next.Tries
 	c.mu.Unlock()
 	if err != nil {
 		return "", err
@@ -684,7 +692,7 @@ func (c *Checker) Download(ctx context.Context, progress func(done, total int64)
 	c.mu.Lock()
 	next = c.st
 	if next.Available != nil && *next.Available == a {
-		next.Ready, next.TriedAt = name, time.Time{}
+		next.Ready, next.TriedAt, next.Tries = name, time.Time{}, 0
 	}
 	err = c.saveLocked(next)
 	c.mu.Unlock()
