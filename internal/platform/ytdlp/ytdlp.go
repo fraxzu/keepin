@@ -50,14 +50,6 @@ type Tools interface {
 	Acquire(name components.Name) (*components.Lease, error)
 }
 
-// POTResult holds YouTube BotGuard Proof-of-Origin tokens and the
-// visitorData session they belong to.
-type POTResult struct {
-	VisitorData  string
-	StreamingPOT string
-	PlayerPOT    string
-}
-
 // Client reads media through yt-dlp.
 type Client struct {
 	Runner tool.Runner
@@ -74,9 +66,12 @@ type Client struct {
 	// JSRuntimes overrides Deno auto-acquire with explicit --js-runtimes
 	// specs (for example, "quickjs:/path/to/libqjs.so").
 	JSRuntimes []string
-	// POTProvider mints YouTube BotGuard PO tokens per video when set.
-	POTProvider func(ctx context.Context, videoID string) (POTResult, error)
-	// YouTubeClients overrides YouTube player_client when non-empty.
+	// POTProvider mints a YouTube BotGuard PO token bound to a video when set.
+	POTProvider func(ctx context.Context, videoID string) (string, error)
+	// YouTubeClients overrides YouTube player_client when non-empty. By
+	// default yt-dlp's own choice is used, and with a JavaScript runtime
+	// web_embedded too: where YouTube asks the others to verify, that one
+	// often still answers (25 December 2026).
 	YouTubeClients string
 	// CookiesFile optionally passes --cookies <path> to yt-dlp.
 	CookiesFile string
@@ -116,7 +111,7 @@ func (c *Client) Fetch(ctx context.Context, l link.Link) (*platform.Media, error
 		}
 	}
 	var deno *components.Lease
-	var pot POTResult
+	pot := ""
 	if l.Platform == link.YouTube {
 		if len(c.JSRuntimes) == 0 {
 			// Deno is used when installed, never asked for ahead of need.
@@ -172,8 +167,12 @@ var familySteps = map[string]youtube.Step{
 }
 
 // attempt runs yt-dlp once over dialNet and reads its answer.
-func (c *Client) attempt(ctx context.Context, exe string, deno *components.Lease, l link.Link, pot POTResult, dialNet string, deadline time.Time) (*platform.Media, error) {
+func (c *Client) attempt(ctx context.Context, exe string, deno *components.Lease, l link.Link, pot string, dialNet string, deadline time.Time) (*platform.Media, error) {
 	out, warn, err := c.run(ctx, exe, deno, l, pot, dialNet, deadline)
+	noJS := l.Platform == link.YouTube && deno == nil && len(c.JSRuntimes) == 0 && needsJS(warn)
+	if noJS && apperr.RefusalOf(err) == apperr.VerifyHuman {
+		return nil, apperr.NeedTool(string(components.Deno), "the client YouTube may still answer needs a JavaScript runtime")
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -181,7 +180,7 @@ func (c *Client) attempt(ctx context.Context, exe string, deno *components.Lease
 	if err != nil {
 		return nil, err
 	}
-	if l.Platform == link.YouTube && deno == nil && len(c.JSRuntimes) == 0 && needsJS(warn) && offeredClass(m) <= maxWithoutJS {
+	if noJS && offeredClass(m) <= maxWithoutJS {
 		return nil, apperr.NeedTool(string(components.Deno), "the YouTube fallback needs a JavaScript runtime")
 	}
 	return m, nil
@@ -267,7 +266,7 @@ var extractors = map[link.Platform]string{
 	link.YouTube: `youtube.*`, link.TikTok: `(vm\.)?tiktok.*`, link.Instagram: `instagram.*`, link.Facebook: `facebook.*`, link.X: `twitter.*`,
 }
 
-func (c *Client) run(ctx context.Context, exe string, deno *components.Lease, l link.Link, pot POTResult, dialNet string, deadline time.Time) ([]byte, []byte, error) {
+func (c *Client) run(ctx context.Context, exe string, deno *components.Lease, l link.Link, pot string, dialNet string, deadline time.Time) ([]byte, []byte, error) {
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	args := []string{"--ignore-config", "--no-plugin-dirs", "--no-js-runtimes"}
@@ -290,7 +289,11 @@ func (c *Client) run(ctx context.Context, exe string, deno *components.Lease, l 
 		args = append(args, "--cookies", c.CookiesFile)
 	}
 	if l.Platform == link.YouTube {
-		if ea := youtubeExtractorArgs(c.YouTubeClients, pot); ea != "" {
+		clients := c.YouTubeClients
+		if clients == "" && (deno != nil || len(c.JSRuntimes) > 0) {
+			clients = "default,web_embedded"
+		}
+		if ea := youtubeExtractorArgs(clients, pot); ea != "" {
 			args = append(args, "--extractor-args", ea)
 		}
 	}
@@ -319,7 +322,7 @@ func (c *Client) run(ctx context.Context, exe string, deno *components.Lease, l 
 		}
 		var exit *tool.ExitError
 		if errors.As(err, &exit) {
-			return nil, nil, classify(stderr.Bytes())
+			return nil, stderr.Bytes(), classify(stderr.Bytes())
 		}
 		return nil, nil, apperr.Wrap(apperr.Internal, err, "starting yt-dlp")
 	}
@@ -349,29 +352,30 @@ var rules = []struct {
 
 var verifyHumanRe = regexp.MustCompile(`(?i)not a bot|confirm you.re not`)
 
-var webpoClients = []string{"mweb", "web", "web_safari", "web_embedded", "tv_simply"}
+// webpoClients take the PO token of a video, for its player and its media.
+// tv_simply is not among them: its media servers refuse such a token.
+var webpoClients = []string{"mweb", "web", "web_safari", "web_embedded"}
 
-func youtubeExtractorArgs(clients string, pot POTResult) string {
+// youtubeExtractorArgs names the clients to ask and their PO token. No
+// visitor goes along: YouTube binds the web clients' tokens to the video,
+// and answers web_embedded with an error when it gets a visitor of another
+// client (error 152, 26 December 2026).
+func youtubeExtractorArgs(clients, pot string) string {
 	var parts []string
 	if clients != "" {
 		parts = append(parts, "player_client="+clients)
 	}
-	var pots []string
-	if pot.StreamingPOT != "" {
-		for _, cl := range webpoClients {
-			pots = append(pots, cl+".gvs+"+pot.StreamingPOT)
+	if pot != "" {
+		// yt-dlp takes base64 only with its padding.
+		pot = strings.TrimRight(pot, "=")
+		pot += strings.Repeat("=", (4-len(pot)%4)%4)
+		var pots []string
+		for _, use := range []string{"gvs", "player"} {
+			for _, cl := range webpoClients {
+				pots = append(pots, cl+"."+use+"+"+pot)
+			}
 		}
-	}
-	if pot.PlayerPOT != "" {
-		for _, cl := range webpoClients {
-			pots = append(pots, cl+".player+"+pot.PlayerPOT)
-		}
-	}
-	if len(pots) > 0 {
 		parts = append(parts, "po_token="+strings.Join(pots, ","))
-	}
-	if pot.VisitorData != "" {
-		parts = append(parts, "visitor_data="+strings.ReplaceAll(pot.VisitorData, ",", `\,`))
 	}
 	if len(parts) == 0 {
 		return ""

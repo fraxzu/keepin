@@ -21,6 +21,11 @@ keeps every version there listed here.
   qualities as HLS playlists instead of files, and Keepin left those out. It
   now joins their segments into the MP4 itself, without re-encoding, and
   pausing or a dropped connection keeps the segments already saved.
+- When YouTube asks to verify that you are not a bot, the second way through
+  yt-dlp answers far more often: it now also asks YouTube's client for embedded
+  videos. On Windows this needs Deno, which Keepin offers to install then. On
+  Android that client was asked with data that made it fail, and tokens whose
+  length needed padding were not used.
 
 ## [0.5.2] - 2026-12-25
 

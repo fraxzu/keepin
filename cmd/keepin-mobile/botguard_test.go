@@ -57,21 +57,8 @@ func TestCreateBlobAlphabets(t *testing.T) {
 	}
 }
 
-func TestExtractVisitorID(t *testing.T) {
-	// Protobuf field 1 (0x0a, len 11 = 0x0b) + 11-char visitor ID.
-	raw := append([]byte{0x0a, 0x0b}, []byte("AbCdEfGhIjK")...)
-	vd := base64.RawURLEncoding.EncodeToString(raw) + "%3D%3D"
-	if got := extractVisitorID(vd); got != "AbCdEfGhIjK" {
-		t.Fatalf("extractVisitorID(%q) = %q, want AbCdEfGhIjK", vd, got)
-	}
-	if got := extractVisitorID("short"); got != "short" {
-		t.Fatalf("extractVisitorID fallback = %q", got)
-	}
-}
-
 func TestBotGuardMintsAndCachesIntegrityToken(t *testing.T) {
-	var visitors, creates, genITs, snapshots, mints atomic.Int32
-	rawVD := base64.RawURLEncoding.EncodeToString(append([]byte{0x0a, 0x0b}, []byte("Vis12345678")...))
+	var creates, genITs, snapshots, mints atomic.Int32
 	blob := encodeCreateBlob([]any{
 		"msg-1",
 		[]any{[]any{nil, "var W=function(){};"}},
@@ -87,23 +74,6 @@ func TestBotGuardMintsAndCachesIntegrityToken(t *testing.T) {
 			return
 		}
 		switch r.URL.Path {
-		case "/youtubei/v1/visitor_id":
-			visitors.Add(1)
-			var body struct {
-				Context struct {
-					Client struct{ ClientName, ClientVersion string }
-				}
-			}
-			_ = json.NewDecoder(r.Body).Decode(&body)
-			if c := body.Context.Client; c.ClientName != "WEB" || c.ClientVersion != bgWebVersion {
-				t.Errorf("visitor asked as %+v", c)
-			}
-			h := r.Header
-			if r.Method != http.MethodPost || r.URL.RawQuery != "prettyPrint=false" || h.Get("X-YouTube-Client-Name") != "1" ||
-				h.Get("X-YouTube-Client-Version") != bgWebVersion || h.Get("Origin") != bgBaseURL || h.Get("x-goog-api-key") != "" {
-				t.Errorf("visitor asked with %s %s %v", r.Method, r.URL, h)
-			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"responseContext": map[string]any{"visitorData": rawVD}})
 		case "/api/jnn/v1/Create":
 			creates.Add(1)
 			_ = json.NewEncoder(w).Encode([]any{nil, blob})
@@ -144,20 +114,17 @@ func TestBotGuardMintsAndCachesIntegrityToken(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res1.VisitorData != rawVD || res1.StreamingPOT != "pot-Vis12345678" || res1.PlayerPOT != "pot-aaaaaaaaaaa" {
-		t.Fatalf("res1 = %+v", res1)
+	if res1 != "pot-aaaaaaaaaaa" {
+		t.Fatalf("res1 = %q", res1)
 	}
 	res2, err := bg.pot(context.Background(), "bbbbbbbbbbb")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res2.StreamingPOT != "pot-Vis12345678" || res2.PlayerPOT != "pot-bbbbbbbbbbb" {
-		t.Fatalf("res2 = %+v", res2)
+	if res2 != "pot-bbbbbbbbbbb" {
+		t.Fatalf("res2 = %q", res2)
 	}
-	if visitors.Load() != 1 || res2.VisitorData != rawVD {
-		t.Fatalf("%d visitors, second %+v", visitors.Load(), res2)
-	}
-	if creates.Load() != 1 || genITs.Load() != 1 || snapshots.Load() != 1 || mints.Load() != 4 {
+	if creates.Load() != 1 || genITs.Load() != 1 || snapshots.Load() != 1 || mints.Load() != 2 {
 		t.Fatalf("counts creates=%d genITs=%d snapshots=%d mints=%d", creates.Load(), genITs.Load(), snapshots.Load(), mints.Load())
 	}
 }
@@ -166,8 +133,6 @@ func TestBotGuardRefreshesOnMintError(t *testing.T) {
 	var snapshots, mintCalls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/youtubei/v1/visitor_id":
-			io.WriteString(w, `{"responseContext":{"visitorData":"raw-vd"}}`)
 		case "/api/jnn/v1/Create":
 			_ = json.NewEncoder(w).Encode([]any{[]any{"m", []any{"js"}, nil, "h", "p", "g"}})
 		case "/api/jnn/v1/GenerateIT":
@@ -189,7 +154,7 @@ func TestBotGuardRefreshesOnMintError(t *testing.T) {
 			}
 			return it + ":" + binding, nil
 		},
-		cached: bgSession{token: "it-stale", visitor: "stale-vd", until: time.Now().Add(time.Hour)},
+		cached: bgSession{token: "it-stale", until: time.Now().Add(time.Hour)},
 		now:    time.Now,
 	}
 
@@ -197,19 +162,17 @@ func TestBotGuardRefreshesOnMintError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if snapshots.Load() != 1 || res.StreamingPOT != "it-fresh:raw-vd" || res.PlayerPOT != "it-fresh:ccccccccccc" {
+	if snapshots.Load() != 1 || res != "it-fresh:ccccccccccc" {
 		t.Fatalf("unexpected refresh result: %+v snapshots=%d", res, snapshots.Load())
 	}
 }
 
-// numberedGuard numbers each visitor and integrity token it is served.
+// numberedGuard numbers each integrity token it is served.
 func numberedGuard(t *testing.T) (*botGuard, *atomic.Int32) {
 	t.Helper()
-	var visitors, tokens atomic.Int32
+	var tokens atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/youtubei/v1/visitor_id":
-			fmt.Fprintf(w, `{"responseContext":{"visitorData":"vd-%d"}}`, visitors.Add(1))
 		case "/api/jnn/v1/Create":
 			_ = json.NewEncoder(w).Encode([]any{[]any{"m", []any{"js"}, nil, "h", "p", "g"}})
 		case "/api/jnn/v1/GenerateIT":
@@ -222,42 +185,28 @@ func numberedGuard(t *testing.T) (*botGuard, *atomic.Int32) {
 		baseURL:  srv.URL,
 		snapshot: func(context.Context, string, string, string) (string, error) { return "snap", nil },
 		mint:     func(_ context.Context, it, binding string) (string, error) { return it + ":" + binding, nil },
-	}, &visitors
+	}, &tokens
 }
 
-func TestBotGuardVisitorLastsAsLongAsTheToken(t *testing.T) {
+func TestBotGuardTokenIsRenewedInTime(t *testing.T) {
 	bg, _ := numberedGuard(t)
 	now := time.Now()
 	bg.now = func() time.Time { return now }
 	for _, step := range []struct {
 		later time.Duration
 		want  string
-	}{{0, "it-1:vd-1"}, {49 * time.Minute, "it-1:vd-1"}, {2 * time.Minute, "it-2:vd-2"}} {
+	}{{0, "it-1:v"}, {49 * time.Minute, "it-1:v"}, {2 * time.Minute, "it-2:v"}} {
 		now = now.Add(step.later)
-		res, err := bg.pot(context.Background(), "")
-		if err != nil || res.StreamingPOT != step.want {
-			t.Fatalf("%q, %v; want %q", res.StreamingPOT, err, step.want)
+		res, err := bg.pot(context.Background(), "v")
+		if err != nil || res != step.want {
+			t.Fatalf("%q, %v; want %q", res, err, step.want)
 		}
-	}
-}
-
-func TestBotGuardRefusesBadVisitorAnswers(t *testing.T) {
-	for name, answer := range map[string]string{
-		"empty":     `{"responseContext":{}}`,
-		"too large": `{"responseContext":{"visitorData":"` + strings.Repeat("v", bgMaxVisitor) + `"}}`,
-	} {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, answer) }))
-		bg := &botGuard{http: srv.Client(), baseURL: srv.URL}
-		if v, err := bg.newVisitor(context.Background()); err == nil || v != "" {
-			t.Errorf("%s: %d bytes taken", name, len(v))
-		}
-		srv.Close()
 	}
 }
 
 // The network changes on the UI thread, while a token is being made.
 func TestNetworkChangedDropsBotGuardSession(t *testing.T) {
-	bg, visitors := numberedGuard(t)
+	bg, tokens := numberedGuard(t)
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	bg.snapshot = func(context.Context, string, string, string) (string, error) {
@@ -275,8 +224,8 @@ func TestNetworkChangedDropsBotGuardSession(t *testing.T) {
 	}
 	first := make(chan result, 1)
 	go func() {
-		res, err := bg.pot(context.Background(), "")
-		first <- result{res.StreamingPOT, err}
+		res, err := bg.pot(context.Background(), "v")
+		first <- result{res, err}
 	}()
 	<-entered
 	done := make(chan struct{})
@@ -287,18 +236,18 @@ func TestNetworkChangedDropsBotGuardSession(t *testing.T) {
 		t.Fatal("waited for the snapshot")
 	}
 	free()
-	if r := <-first; r.err != nil || r.pot != "it-1:vd-1" {
+	if r := <-first; r.err != nil || r.pot != "it-1:v" {
 		t.Fatalf("call under way: %+v", r)
 	}
 	// The late session was not kept, the next one is, until the next change.
-	for _, want := range []string{"it-2:vd-2", "it-2:vd-2"} {
-		if res, err := bg.pot(context.Background(), ""); err != nil || res.StreamingPOT != want {
-			t.Fatalf("%q, %v; want %q", res.StreamingPOT, err, want)
+	for _, want := range []string{"it-2:v", "it-2:v"} {
+		if res, err := bg.pot(context.Background(), "v"); err != nil || res != want {
+			t.Fatalf("%q, %v; want %q", res, err, want)
 		}
 	}
 	moved()
-	if res, err := bg.pot(context.Background(), ""); err != nil || res.StreamingPOT != "it-3:vd-3" || visitors.Load() != 3 {
-		t.Fatalf("after a change: %q, %v", res.StreamingPOT, err)
+	if res, err := bg.pot(context.Background(), "v"); err != nil || res != "it-3:v" || tokens.Load() != 3 {
+		t.Fatalf("after a change: %q, %v", res, err)
 	}
 	nativeEngine{Engine: engine.New(hostfs.Local{})}.NetworkChanged() // no BotGuard
 }
@@ -377,9 +326,9 @@ func TestMobileEngineFallsBackToYtDlpOnVerifyHuman(t *testing.T) {
 		Tools:          stubTools{exe: filepath.Join(dir, "libkeepinpy.so")},
 		HTTP:           mediaSrv.Client(),
 		JSRuntimes:     []string{"quickjs:" + filepath.Join(dir, "libqjs.so")},
-		YouTubeClients: "mweb,web_safari,web_embedded,tv_simply,android_vr,visionos",
-		POTProvider: func(context.Context, string) (ytdlp.POTResult, error) {
-			return ytdlp.POTResult{VisitorData: "vd-1", StreamingPOT: "spot", PlayerPOT: "ppot"}, nil
+		YouTubeClients: "mweb,web_safari,web_embedded,visionos",
+		POTProvider: func(context.Context, string) (string, error) {
+			return "spot", nil
 		},
 		Runner: stubRunner{fn: func(c tool.Command) error {
 			gotArgs = append([]string(nil), c.Args...)
@@ -431,11 +380,11 @@ func TestBotGuardWaitEndsWithTheCaller(t *testing.T) {
 		return "snap", nil
 	}
 	first := make(chan error, 1)
-	go func() { _, err := bg.pot(context.Background(), ""); first <- err }()
+	go func() { _, err := bg.pot(context.Background(), "v"); first <- err }()
 	<-entered
 	ctx, cancel := context.WithCancel(context.Background())
 	second := make(chan error, 1)
-	go func() { _, err := bg.pot(ctx, ""); second <- err }()
+	go func() { _, err := bg.pot(ctx, "v"); second <- err }()
 	cancel()
 	select {
 	case err := <-second:

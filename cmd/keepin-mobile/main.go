@@ -120,7 +120,7 @@ func newEngineFor(ph device) nativeEngine {
 			Tools:           t,
 			HTTP:            e.HTTP,
 			JSRuntimes:      t.jsRuntimes(),
-			YouTubeClients:  "mweb,web_safari,web_embedded,tv_simply,android_vr,visionos",
+			YouTubeClients:  "mweb,web_safari,web_embedded,visionos",
 			RetryIPFamilies: true,
 		}
 		if ph != nil {

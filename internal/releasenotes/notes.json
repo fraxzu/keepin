@@ -4,10 +4,12 @@
     "date": "2026-12-25",
     "notes": {
       "en": [
-        "YouTube videos that were only offered in 360p can now be saved in 720p and 1080p too, when YouTube has them."
+        "YouTube videos that were only offered in 360p can now be saved in 720p and 1080p too, when YouTube has them.",
+        "When YouTube asks to verify that you are not a bot, Keepin's second way now works far more often. On Windows it needs Deno, which Keepin offers to install."
       ],
       "id": [
-        "Video YouTube yang tadinya hanya ditawarkan 360p kini bisa disimpan juga dalam 720p dan 1080p, bila YouTube memilikinya."
+        "Video YouTube yang tadinya hanya ditawarkan 360p kini bisa disimpan juga dalam 720p dan 1080p, bila YouTube memilikinya.",
+        "Saat YouTube meminta verifikasi bahwa Anda bukan bot, cara kedua Keepin kini jauh lebih sering berhasil. Di Windows cara ini perlu Deno, yang ditawarkan Keepin untuk dipasang."
       ]
     }
   },

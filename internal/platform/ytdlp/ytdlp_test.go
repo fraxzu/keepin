@@ -763,13 +763,13 @@ func TestJSRuntimesPOTCookiesAndIPFamilies(t *testing.T) {
 	}
 	cl := client(r, nil, components.YtDlp)
 	cl.JSRuntimes = []string{"quickjs:/data/libqjs.so"}
-	cl.YouTubeClients = "mweb,web_safari,web_embedded,tv_simply,android_vr,visionos"
+	cl.YouTubeClients = "mweb,web_safari,web_embedded,visionos"
 	cl.CookiesFile = "/data/cookies.txt"
-	cl.POTProvider = func(ctx context.Context, videoID string) (POTResult, error) {
+	cl.POTProvider = func(ctx context.Context, videoID string) (string, error) {
 		if videoID != "dQw4w9WgXcQ" {
 			t.Errorf("videoID = %q", videoID)
 		}
-		return POTResult{VisitorData: "vd123", StreamingPOT: "spot", PlayerPOT: "ppot"}, nil
+		return "video_token-12", nil // as the WebView gives it, without padding
 	}
 	if _, err := cl.Fetch(context.Background(), parse(t, page)); err != nil {
 		t.Fatalf("Fetch with JSRuntimes/POT/Cookies: %v", err)
@@ -786,24 +786,24 @@ func TestJSRuntimesPOTCookiesAndIPFamilies(t *testing.T) {
 	if eaIdx < 0 || eaIdx+1 >= len(args) {
 		t.Fatalf("missing --extractor-args in %v", args)
 	}
-	wantEA := "youtube:player_client=mweb,web_safari,web_embedded,tv_simply,android_vr,visionos;" +
-		"po_token=mweb.gvs+spot,web.gvs+spot,web_safari.gvs+spot,web_embedded.gvs+spot,tv_simply.gvs+spot," +
-		"mweb.player+ppot,web.player+ppot,web_safari.player+ppot,web_embedded.player+ppot,tv_simply.player+ppot;" +
-		"visitor_data=vd123"
+	wantEA := "youtube:player_client=mweb,web_safari,web_embedded,visionos;" +
+		"po_token=mweb.gvs+T,web.gvs+T,web_safari.gvs+T,web_embedded.gvs+T," +
+		"mweb.player+T,web.player+T,web_safari.player+T,web_embedded.player+T"
+	wantEA = strings.ReplaceAll(wantEA, "+T", "+video_token-12==")
 	if args[eaIdx+1] != wantEA {
 		t.Errorf("--extractor-args = %q, want %q", args[eaIdx+1], wantEA)
 	}
 
 	// POTProvider errors degrade gracefully (yt-dlp still runs without po_token).
 	r.calls = nil
-	cl.POTProvider = func(context.Context, string) (POTResult, error) {
-		return POTResult{}, errors.New("dns blocked")
+	cl.POTProvider = func(context.Context, string) (string, error) {
+		return "", errors.New("dns blocked")
 	}
 	if _, err := cl.Fetch(context.Background(), parse(t, page)); err != nil {
 		t.Fatalf("POTProvider failure should degrade gracefully: %v", err)
 	}
 	eaIdx = slices.Index(r.calls[0].Args, "--extractor-args")
-	if eaIdx < 0 || r.calls[0].Args[eaIdx+1] != "youtube:player_client=mweb,web_safari,web_embedded,tv_simply,android_vr,visionos" {
+	if eaIdx < 0 || r.calls[0].Args[eaIdx+1] != "youtube:player_client=mweb,web_safari,web_embedded,visionos" {
 		t.Errorf("unexpected --extractor-args on POT error: %v", r.calls[0].Args)
 	}
 
@@ -842,6 +842,38 @@ func TestJSRuntimesPOTCookiesAndIPFamilies(t *testing.T) {
 	botErr := classify([]byte("ERROR: [youtube] x: Sign in to confirm you're not a bot\n"))
 	if apperr.RefusalOf(botErr) != apperr.VerifyHuman {
 		t.Fatalf("classify bot error Refusal = %v, want VerifyHuman", apperr.RefusalOf(botErr))
+	}
+}
+
+// Without a JavaScript runtime only a client that YouTube asks to verify is
+// left: Deno, with which another may answer, is asked for then.
+func TestVerificationAsksForDeno(t *testing.T) {
+	page := "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+	refused := "ERROR: [youtube] dQw4w9WgXcQ: Sign in to confirm you're not a bot\n"
+	noJS := "WARNING: [youtube] No supported JavaScript runtime could be found. Only deno is enabled by default\n"
+	r := &fakeRunner{err: map[string]string{page: noJS + refused}, exit: map[string]int{page: 1}}
+	clients := func() string {
+		args := r.calls[len(r.calls)-1].Args
+		if i := slices.Index(args, "--extractor-args"); i >= 0 {
+			return args[i+1]
+		}
+		return ""
+	}
+	cl := client(r, nil, components.YtDlp)
+	cl.RetryIPFamilies = true
+	if _, err := cl.Fetch(context.Background(), parse(t, page)); apperr.ToolOf(err) != string(components.Deno) {
+		t.Errorf("without Deno: %v", err)
+	}
+	if len(r.calls) != 1 || clients() != "" {
+		t.Errorf("without Deno: %d runs, clients %q", len(r.calls), clients())
+	}
+	cl = client(r, nil, components.YtDlp, components.Deno)
+	r.err[page] = refused
+	if _, err := cl.Fetch(context.Background(), parse(t, page)); apperr.RefusalOf(err) != apperr.VerifyHuman {
+		t.Errorf("with Deno: %v", err)
+	}
+	if clients() != "youtube:player_client=default,web_embedded" {
+		t.Errorf("with Deno: clients %q", clients())
 	}
 }
 
