@@ -138,6 +138,7 @@ func main() {
 	defaultDir := filepath.Join(downloads, "Keepin")
 
 	eng := engine.New(hostfs.Local{})
+	eng.PlaysH265 = hostfs.PlaysH265
 	mgr := jobs.New(eng, initial.MaxActive)
 
 	// Local diagnostics: codes, platforms, stages and versions only

@@ -112,6 +112,10 @@ type Engine struct {
 	// MP3, when set, converts to MP3 without a component (Android).
 	MP3 ConvertMP3
 
+	// PlaysH265 tells whether the device has a decoder for H.265; nil: it
+	// has. Asked only where a video is offered in it.
+	PlaysH265 func() bool
+
 	// networks counts the changes NetworkChanged was told of.
 	networks atomic.Int64
 
@@ -211,7 +215,7 @@ func (e *Engine) Lookup(ctx context.Context, text string) (*Lookup, error) {
 			m.PageURL = l.URL
 		}
 		if err == nil {
-			if opts := planner.Options(m); len(opts) > 0 {
+			if opts := e.options(m); len(opts) > 0 {
 				return &Lookup{Link: l, Media: m, Options: opts}, nil
 			}
 			err = (&apperr.Error{Code: apperr.NoFormat, Detail: "no stream the native route can save"}).WithFallback()
@@ -225,7 +229,7 @@ func (e *Engine) Lookup(ctx context.Context, text string) (*Lookup, error) {
 			nativeErr = err
 		}
 		if m != nil {
-			if opts := planner.Options(m); len(opts) > 0 {
+			if opts := e.options(m); len(opts) > 0 {
 				native = &Lookup{Link: l, Media: m, Options: opts}
 			}
 		}
@@ -234,7 +238,7 @@ func (e *Engine) Lookup(ctx context.Context, text string) (*Lookup, error) {
 		if m, err = r.Fetch(ctx, l); err != nil {
 			return nil, err
 		}
-		opts := planner.Options(m)
+		opts := e.options(m)
 		if len(opts) == 0 {
 			return nil, apperr.New(apperr.NoFormat, "no format Keepin can save")
 		}
@@ -269,7 +273,7 @@ func (e *Engine) Lookup(ctx context.Context, text string) (*Lookup, error) {
 		}
 		return nil, err
 	}
-	opts := planner.Options(m)
+	opts := e.options(m)
 	if native != nil && !fallbackBetter(native.Options, opts) {
 		return native, nil // the fallback offers nothing better
 	}
@@ -277,6 +281,18 @@ func (e *Engine) Lookup(ctx context.Context, text string) (*Lookup, error) {
 		return nil, apperr.New(apperr.NoFormat, "no format Keepin can save")
 	}
 	return &Lookup{Link: l, Media: m, Options: opts}, nil
+}
+
+// options lists the options of m, those marked that this device cannot play.
+func (e *Engine) options(m *platform.Media) []planner.Option {
+	opts := planner.Options(m)
+	h265 := func(o planner.Option) bool { return planner.IsH265(o.VideoCodec) }
+	if e.PlaysH265 != nil && slices.ContainsFunc(opts, h265) && !e.PlaysH265() {
+		for i := range opts {
+			opts[i].NoDecoder = h265(opts[i])
+		}
+	}
+	return opts
 }
 
 // confirmOffered checks, for an option built on a stream whose probe

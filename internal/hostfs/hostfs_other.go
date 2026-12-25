@@ -78,3 +78,6 @@ func OpenURL(u string) error {
 func Thumbnail(context.Context, string, int) (image.Image, error) {
 	return nil, errors.New("hostfs: thumbnails are not supported here")
 }
+
+// PlaysH265 reports true: only Windows sells that decoder apart.
+func PlaysH265() bool { return true }

@@ -462,3 +462,23 @@ func TestH265FillsWhatH264Lacks(t *testing.T) {
 		t.Errorf("H.265 alone: %+v", only)
 	}
 }
+
+// A video this device cannot play is chosen by itself only when nothing
+// else fits the limit.
+func TestChooseWhatTheDevicePlays(t *testing.T) {
+	hd := Option{ID: "hd", Kind: Video, Class: 1080, NoDecoder: true}
+	sd := Option{ID: "sd", Kind: Video, Class: 576}
+	for _, c := range []struct {
+		opts []Option
+		p    Preference
+		want string
+	}{
+		{[]Option{hd, sd}, Up1080, "sd"},
+		{[]Option{hd, sd}, Up480, ""},
+		{[]Option{hd}, Auto, "hd"},
+	} {
+		if o, _ := Choose(c.opts, c.p); o.ID != c.want {
+			t.Errorf("%s of %v: %q, want %q", c.p, c.opts, o.ID, c.want)
+		}
+	}
+}

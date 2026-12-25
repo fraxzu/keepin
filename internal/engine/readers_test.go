@@ -79,3 +79,22 @@ func TestReaderFindsAndRenews(t *testing.T) {
 		}
 	}
 }
+
+// H.265 is offered on every device, and marked where it has no decoder.
+func TestH265WithoutADecoder(t *testing.T) {
+	stream := func(id, codec string, w, h int) platform.Stream {
+		return platform.Stream{ID: id, Container: "mp4", VideoCodec: codec, AudioCodec: "mp4a.40.2", Width: w, Height: h, Size: 9}
+	}
+	e := New(portableStorage{})
+	m := &platform.Media{Streams: []platform.Stream{stream("hd", "hvc1", 1080, 1920), stream("sd", "avc1", 576, 1024)}}
+	for _, plays := range []func() bool{nil, func() bool { return true }, func() bool { return false }} {
+		e.PlaysH265 = plays
+		lacks := plays != nil && !plays()
+		opts := e.options(m)
+		if len(opts) < 3 || opts[0].NoDecoder != lacks || opts[1].NoDecoder || opts[2].NoDecoder {
+			t.Errorf("decoder missing %v: %+v", lacks, opts)
+		}
+	}
+	e.PlaysH265 = func() bool { t.Error("asked without H.265"); return true }
+	e.options(&platform.Media{Streams: m.Streams[1:]})
+}

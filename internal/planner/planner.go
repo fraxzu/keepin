@@ -60,6 +60,9 @@ type Option struct {
 	NoAudio bool
 	// Muxed tells that a single source file holds video and audio.
 	Muxed bool
+	// NoDecoder marks a video this device is known to lack the decoder for:
+	// offered, but not chosen by itself while another fits.
+	NoDecoder bool `json:",omitempty"`
 	// Tool names the component the option needs ("ffmpeg" for MP3), ""
 	// for none.
 	Tool string
@@ -462,7 +465,8 @@ func ParsePreference(s string) (Preference, error) {
 
 // Choose picks the option a preference asks for. For a resolution limit it
 // takes the highest class at or below the limit; when only higher classes
-// exist, it asks the user to choose (no_format) rather than exceed it. An
+// exist, it asks the user to choose (no_format) rather than exceed it. A
+// video the device cannot play (NoDecoder) comes after those it can. An
 // unavailable audio format is never silently replaced.
 func Choose(opts []Option, p Preference) (Option, error) {
 	switch p {
@@ -484,10 +488,20 @@ func Choose(opts []Option, p Preference) (Option, error) {
 	case Up480:
 		limit = 480
 	}
-	for _, o := range opts { // highest class first
-		if o.Kind == Video && o.Class <= limit {
+	var last *Option
+	for i, o := range opts { // highest class first
+		if o.Kind != Video || o.Class > limit {
+			continue
+		}
+		if !o.NoDecoder {
 			return o, nil
 		}
+		if last == nil {
+			last = &opts[i]
+		}
+	}
+	if last != nil {
+		return *last, nil
 	}
 	return Option{}, apperr.New(apperr.NoFormat, "no video at or below %sp; choose a quality", p)
 }
