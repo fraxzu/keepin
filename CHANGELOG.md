@@ -34,7 +34,7 @@ keeps every version there listed here.
 
 ### Changed
 
-- The APK is 3 MB smaller: 18.7 MB, from 21.7 MB. It carried parts of yt-dlp
+- The APK is 3 MB smaller: 18.7 MB, from 21.6 MB. It carried parts of yt-dlp
   and Python that Keepin never uses.
 
 ### Fixed
