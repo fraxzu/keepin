@@ -55,7 +55,7 @@ func (a *app) loadSettings() {
 	if _, err := a.settings.Load(); err != nil {
 		log.Printf("keepin: settings: %v", err)
 	}
-	if errors.Is(missing, fs.ErrNotExist) {
+	if a.fresh = errors.Is(missing, fs.ErrNotExist); a.fresh {
 		// One transfer at a time until the user asks for more: phones have
 		// less memory and bandwidth than the computers the default is for.
 		if _, err := a.settings.Update(func(s *settings.Settings) { s.MaxActive = 1 }); err != nil {

@@ -20,21 +20,23 @@ import (
 	"keepin.my.id/desktop/internal/owned"
 )
 
-// Every is how often a check runs while Keepin is open (PRD 9.4: at most
-// once a day, never blocking the start).
-const Every = 24 * time.Hour
+// Every is the least time between two checks Keepin makes by itself, whether
+// the last succeeded or not. It checks each time it is opened and hourly while
+// it stays open (PRD 9.4); GitHub hands out the same manifest for five minutes.
+const Every = 5 * time.Minute
 
 // maxManifest bounds a manifest download.
 const maxManifest = 64 << 10
 
-// retryAfter is how soon a failed check or download is tried again: at the
-// host's next hourly look, though it was tried a moment after the last one.
+// retryAfter is how soon a failed download is tried again: at the host's next
+// hourly look, though it was tried a moment after the last one.
 const retryAfter = 55 * time.Minute
 
 // maxRetries is how often a release's failed download is tried again by
-// itself; from then on only the day's check tries it. A slow line, or bytes
-// that never match, would else fetch the whole release every hour for good.
-const maxRetries = 2
+// itself after retryAfter; from then on it waits givenUp each time. A slow
+// line, or bytes that never match, would else fetch the whole release every
+// hour for good.
+const maxRetries, givenUp = 2, 24 * time.Hour
 
 // ErrOff marks a Keepin built without an update channel: no address or
 // no keys. Nothing is fetched.
@@ -394,31 +396,31 @@ func (c *Checker) verifyOffer(st State) error {
 	return nil
 }
 
-// Due reports whether a check is due: none yet, the last a day ago, and
-// no failed one within the hour, nor a failed download, which the host may
-// try again after it.
+// Due reports whether a check is due: none was made, or failed, within Every.
 func (c *Checker) Due() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.cfg.Now()
-	if withinRetry(c.st.TriedAt, now) || c.st.FailedAt.After(c.st.CheckedAt) && withinRetry(c.st.FailedAt, now) {
-		return false
-	}
-	return c.st.CheckedAt.IsZero() || c.st.CheckedAt.After(now) || now.Sub(c.st.CheckedAt) >= Every
+	return !within(Every, c.st.CheckedAt, now) && !within(Every, c.st.FailedAt, now)
 }
 
 // DownloadDue reports whether a download that did not finish is due again,
-// an hour after it began and at most maxRetries times. One never begun is
-// not: the user may have only asked whether there is a newer version.
+// an hour after it began, or a day once it was tried again maxRetries times.
+// One never begun is not: the user may have only asked whether there is a
+// newer version.
 func (c *Checker) DownloadDue() bool {
 	st := c.State()
-	return c.On() && st.Available != nil && st.Ready == "" && !st.TriedAt.IsZero() && st.Tries <= maxRetries && !withinRetry(st.TriedAt, c.cfg.Now())
+	wait := retryAfter
+	if st.Tries > maxRetries {
+		wait = givenUp
+	}
+	return c.On() && st.Available != nil && st.Ready == "" && !st.TriedAt.IsZero() && !within(wait, st.TriedAt, c.cfg.Now())
 }
 
-// withinRetry reports whether what failed at t waits before it is tried
-// again. A time still to come was written while the clock was wrong.
-func withinRetry(t, now time.Time) bool {
-	return !t.IsZero() && !t.After(now) && now.Sub(t) < retryAfter
+// within reports whether t was less than d ago. A time still to come was
+// written while the clock was wrong.
+func within(d time.Duration, t, now time.Time) bool {
+	return !t.IsZero() && !t.After(now) && now.Sub(t) < d
 }
 
 // manifestCopy is ch's last valid manifest kept, in Dir: manifest.json

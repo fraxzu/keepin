@@ -1576,7 +1576,8 @@ func diagLine(e diag.Event) string {
 }
 
 // checkUpdate checks for a newer Keepin now (Periksa sekarang), off the
-// window's thread; with auto, a newer one is downloaded and verified too.
+// window's thread; with download, a newer one is downloaded and verified too,
+// unless its download failed and waits to be tried again.
 func (m *Model) checkUpdate(download bool) {
 	if m.d.Updates == nil || !m.d.Updates.On() || m.updBusy.Peek() != "" {
 		return
@@ -1589,10 +1590,10 @@ func (m *Model) checkUpdate(download bool) {
 		defer cancel()
 		a, err := m.d.Updates.Check(ctx)
 		stage := "check"
-		if err == nil && a != nil && download {
+		st := m.d.Updates.State()
+		if err == nil && a != nil && download && (st.TriedAt.IsZero() || m.d.Updates.DownloadDue()) {
 			stage = "fetch"
 			// Shown as found at once, not only once it is downloaded.
-			st := m.d.Updates.State()
 			c.Post(func() {
 				m.setUpd(st)
 				m.updBusy.Set("settings.update.downloading")
@@ -1733,7 +1734,7 @@ func (m *Model) setAutoUpdate(on bool) {
 	_ = m.update(func(s *settings.Settings) { s.AutoUpdate = &on })
 }
 
-// AutoCheck runs the day's update check when it is due and the user
+// AutoCheck checks for an update when that is due and the user
 // lets Keepin check by itself; the host calls it once the window shows,
 // so it never holds up the start (PRD 9.4). Between two checks, a download
 // that did not finish is tried again.

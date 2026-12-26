@@ -31,7 +31,7 @@ run time. The comparison that preceded the decision is kept in
 │   media/mp3check · media/webm · components · tool             │
 │   link · fsutil · apperr · platform                           │
 │   jobs (queue, queue.json) · history · settings · i18n        │
-│   update (signed manifest, daily check) · diag (local logs)   │
+│   update (signed manifest, checks) · diag (local logs)        │
 │   owned (ledger of Keepin's own files) · pictures (JPEG       │
 │   thumbnails of the queue and history)                        │
 └───────────────────────────────────────────────────────────────┘

@@ -13,6 +13,7 @@ import (
 	"keepin.my.id/desktop/internal/engine"
 	"keepin.my.id/desktop/internal/jobs"
 	"keepin.my.id/desktop/internal/planner"
+	"keepin.my.id/desktop/internal/releasenotes"
 	"keepin.my.id/desktop/internal/settings"
 	"keepin.my.id/desktop/internal/update"
 )
@@ -147,16 +148,21 @@ func TestUpdateFromSettings(t *testing.T) {
 	}
 }
 
-// By itself, Keepin checks when due and allowed, and says it once.
+// By itself, Keepin checks when due and allowed, and opens what it found once.
 func TestAutomaticCheck(t *testing.T) {
 	f := &fakeUpdater{offer: offer()}
 	a, tt := startUpdates(t, f, &fakePhone{})
 	a.autoCheck()
-	until(t, tt, "message", func() bool { return tt.HasText("Keepin 0.4.1 tersedia.") })
+	settled(t, tt, "Unduh dan pasang")
+	click(t, tt, "Nanti")
+	until(t, tt, "closed", func() bool { return !a.sheet.open.Peek() })
 	a.autoCheck() // not due
 	a.updates.st0(f)
 	a.autoCheck() // due again: the user knows
 	until(t, tt, "second check", func() bool { n, _ := f.count(); return n == 2 && a.updates.doing.Peek() == updIdle })
+	if a.sheet.open.Peek() {
+		t.Error("an update put off opens again")
+	}
 	if _, n := f.count(); n != 0 {
 		t.Error("an update is downloaded unasked")
 	}
@@ -195,6 +201,8 @@ func TestUpdateNotice(t *testing.T) {
 	until(t, tt, "no job", func() bool { return p.followed() == want })
 	a.set(func(p *settings.Settings) { p.AutoUpdate = nil })
 	a.autoCheck()
+	settled(t, tt, "Download and install")
+	a.sheet.close()
 	want.On, want.Told = true, "0.4.1"
 	until(t, tt, "the version told", func() bool { return p.followed() == want })
 	if got := manifestURL("0.5.0-beta.2"); !strings.HasSuffix(got, "/android-beta.json") {
@@ -209,12 +217,148 @@ func TestUpdateFoundOutOfSight(t *testing.T) {
 	a, tt := startUpdates(t, &fakeUpdater{offer: offer()}, p)
 	a.left()
 	a.autoCheck()
-	until(t, tt, "the check", func() bool { return a.updates.found })
-	if tt.HasText("Keepin 0.4.1 tersedia.") || p.followed().Told != "" {
+	until(t, tt, "the check", func() bool { return a.updates.state.Peek().Available != nil })
+	if a.sheet.open.Peek() || p.followed().Told != "" {
 		t.Error("told with nobody looking")
 	}
 	a.returned()
-	until(t, tt, "message", func() bool { return tt.HasText("Keepin 0.4.1 tersedia.") && p.followed().Told == "0.4.1" })
+	until(t, tt, "the update", func() bool { return a.sheet.open.Peek() })
+	a.sheet.close()
+	until(t, tt, "the version told", func() bool { return p.followed().Told == "0.4.1" })
+}
+
+// Back after a failed download the queue comes first, and with a link shared
+// to Keepin the link: the update, or the news, waits for the next return.
+func TestWelcomeWaits(t *testing.T) {
+	for _, news := range []bool{false, true} {
+		f := &fakeUpdater{st: update.State{CheckedAt: time.Now(), Available: offer()}}
+		a, tt := startUpdates(t, f, &fakePhone{})
+		a.sheet.close()
+		tt.Frame()
+		a.updates.told = ""
+		a.set(func(p *settings.Settings) { p.UpdateDismissed = "" })
+		want := "Unduh dan pasang"
+		if news {
+			a.news, want = releasenotes.All()[:1], "Apa yang baru di Keepin "+releasenotes.All()[0].Version
+		}
+		a.left()
+		a.back = wayBack{Failed: "Unduhan gagal: Sintel"}
+		a.returned()
+		if a.sheet.open.Peek() || a.page.Peek() != pageQueue {
+			t.Fatal("a sheet over the downloads that failed")
+		}
+		a.left()
+		a.returned()
+		settled(t, tt, want)
+		a.share("https://example.invalid/none") // closes it unread
+		until(t, tt, "closed", func() bool { return !a.sheet.open.Peek() })
+		if a.updates.told != "" || a.prefs.Peek().UpdateDismissed != "" || news != (len(a.news) > 0) {
+			t.Fatal("what a link closed counts as seen")
+		}
+		a.clear()
+		a.left()
+		a.returned()
+		settled(t, tt, want)
+	}
+}
+
+// Coming back, and a connection that comes back, look for a new version when
+// that is due.
+func TestCheckOnTheWayBack(t *testing.T) {
+	f := &fakeUpdater{}
+	a, tt := startUpdates(t, f, &fakePhone{})
+	checks := func(want int) {
+		t.Helper()
+		until(t, tt, "the check", func() bool { n, _ := f.count(); return n == want && a.updates.doing.Peek() == updIdle })
+	}
+	a.left()
+	a.returned()
+	checks(1)
+	a.updates.st0(f)
+	a.connectionChanged(phone.Connection{Transport: "offline"})
+	a.connectionChanged(phone.Connection{Transport: "wifi", Validated: true})
+	checks(2)
+	a.connectionChanged(phone.Connection{Transport: "cellular", Validated: true})
+	checks(2)
+}
+
+// An update an earlier run found opens at the start, once per version; the
+// line on the Download page stays, unless the user turned the checks off.
+func TestUpdateFoundEarlier(t *testing.T) {
+	f := &fakeUpdater{st: update.State{CheckedAt: time.Now(), Available: offer()}}
+	a, tt := startUpdates(t, f, &fakePhone{})
+	settled(t, tt, "Unduh dan pasang")
+	a.sheet.close()
+	settled(t, tt, "Lihat")
+
+	a.updates = newUpdates(f) // the next start
+	a.offerUpdate()
+	if a.sheet.open.Peek() || !tt.HasText("Keepin 0.4.1 tersedia") {
+		t.Error("the update opens twice, or its line is gone")
+	}
+	click(t, tt, "Keepin 0.4.1 tersedia")
+	until(t, tt, "the update from its line", func() bool { return a.sheet.open.Peek() })
+	a.sheet.close()
+	a.set(func(p *settings.Settings) { off := false; p.AutoUpdate = &off })
+	until(t, tt, "no line", func() bool { return a.newer(a.updates.state.Peek(), a.prefs.Peek()) == nil && !tt.HasText("Lihat") })
+}
+
+// Someone at work with a link gets a message, and the update another time.
+func TestUpdateWhileBusy(t *testing.T) {
+	a, tt := startUpdates(t, &fakeUpdater{offer: offer()}, &fakePhone{})
+	a.input.Set("https://youtu.be/")
+	a.autoCheck()
+	until(t, tt, "message", func() bool { return tt.HasText("Keepin 0.4.1 tersedia.") })
+	if a.sheet.open.Peek() || a.prefs.Peek().UpdateDismissed != "" {
+		t.Error("the update opens over a link, or counts as seen")
+	}
+	a.input.Set("")
+	a.returned()
+	until(t, tt, "the update", func() bool { return a.sheet.open.Peek() })
+}
+
+// What's New shows once after an update, and again from Settings; a new
+// installation has no news.
+func TestWhatsNew(t *testing.T) {
+	newest := releasenotes.All()[0]
+	line := newest.Lines("id")[0]
+	start := func(root string) (*app, *ui.Tester) {
+		a := newApp(root, &fakeEngine{}, &fakePhone{})
+		a.version = newest.Version
+		a.updates = newUpdates(&fakeUpdater{})
+		a.noteVersion()
+		tt := ui.NewTester(a.view, 360, 3200)
+		t.Cleanup(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			a.close(ctx)
+			tt.Close()
+		})
+		tt.Frame()
+		return a, tt
+	}
+	root := t.TempDir()
+	a, tt := start(root)
+	if a.sheet.open.Peek() {
+		t.Fatal("news in a new installation")
+	}
+	a.page.Set(pageSettings)
+	tt.Frame()
+	click(t, tt, "Apa yang baru")
+	settled(t, tt, line)
+
+	a.set(func(p *settings.Settings) { p.SeenVersion = "" }) // a Keepin that kept no record
+	a, tt = start(root)
+	settled(t, tt, "Apa yang baru di Keepin "+newest.Version)
+	settled(t, tt, line)
+	click(t, tt, "Tutup")
+	until(t, tt, "closed", func() bool { return !a.sheet.open.Peek() })
+	if a.prefs.Peek().SeenVersion != newest.Version {
+		t.Error("news read count as unread")
+	}
+	if a, _ = start(root); a.sheet.open.Peek() {
+		t.Error("news shown twice")
+	}
 }
 
 // The notification leads to the update, once Go checked it, though that is not

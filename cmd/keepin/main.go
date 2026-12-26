@@ -488,10 +488,8 @@ func main() {
 				askClose(win, e, app.AskClose)
 			}
 		})
-		// The day's update check, once the window shows: it never holds
-		// up the start (PRD 9.4).
-		// Then hourly while open, each running only when due: at most a
-		// day apart, an hour after a failure (PRD 9.4).
+		// An update check at each start, once the window shows: it never
+		// holds up the start. Then hourly while open (PRD 9.4).
 		if updates != nil && updates.On() {
 			check := func() {
 				due := updates.Due()

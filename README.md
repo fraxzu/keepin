@@ -237,7 +237,9 @@ once.
   On Windows an update is put in place when Keepin closes with no
   download unfinished. A version that does not start is taken back
   automatically.
-- **Daily checks** run while Keepin is open. Failed checks can retry after an hour.
+- **Checks** run each time you open Keepin, and hourly while it stays open.
+  A new version is offered at the top of the Download page: on Android until
+  you install it, on Windows until it is downloaded or you close the notice.
   On Android one also runs about once a day while Keepin is closed, and shows
   a notification when a new version is out.
   You can turn automatic checks off and use *Check now* instead.

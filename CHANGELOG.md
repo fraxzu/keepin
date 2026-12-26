@@ -12,6 +12,26 @@ keeps every version there listed here.
 
 ## [Unreleased]
 
+## [0.5.5] - 2026-12-26
+
+### Added
+
+- Android: What's New opens once after an update, as on Windows, and again from
+  *Settings → Updates*.
+
+### Changed
+
+- Android: with automatic checks on, a new version opens by itself, once, when
+  Keepin is opened or comes back to the front, unless a link or a failed
+  download is waiting there. Until it is installed, a line on the Download page
+  leads to it. Before, a message at the bottom told of it for four seconds, and
+  not again the next time Keepin was opened.
+- Keepin checks for a new version each time it is opened, and hourly while it
+  stays open, at least five minutes apart. Before, it checked once a day. An
+  update whose download keeps failing is still fetched at most once a day.
+- Android: the check is also made on the way back to Keepin, and once a lost
+  connection returns.
+
 ## [0.5.4] - 2026-12-26
 
 ### Added
@@ -51,13 +71,6 @@ keeps every version there listed here.
   message blamed TikTok ("HTTP 403"). Keepin now asks TikTok itself then.
 - An episode of TikTok's short dramas was called removed. Keepin now says that
   TikTok does not give it.
-
-## [0.5.3] - 2026-12-26
-
-Not released on its own: 0.5.4 is the first release with these changes.
-
-### Fixed
-
 - YouTube videos of which only 360p was offered are now offered in every
   H.264 quality YouTube gives. To some connections YouTube serves the higher
   qualities as HLS playlists instead of files, and Keepin left those out. It
@@ -338,9 +351,9 @@ First public beta for Windows 10 and 11 (x64).
 - This build does not check for updates.
 - See the release's `KNOWN-ISSUES.md` for the full list.
 
-[Unreleased]: https://github.com/fraxzu/keepin/compare/v0.5.4...HEAD
+[Unreleased]: https://github.com/fraxzu/keepin/compare/v0.5.5...HEAD
+[0.5.5]: https://github.com/fraxzu/keepin/compare/v0.5.4...v0.5.5
 [0.5.4]: https://github.com/fraxzu/keepin/compare/v0.5.2...v0.5.4
-[0.5.3]: https://github.com/fraxzu/keepin/compare/v0.5.2...v0.5.4
 [0.5.2]: https://github.com/fraxzu/keepin/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/fraxzu/keepin/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/fraxzu/keepin/compare/v0.5.0-beta.4...v0.5.0

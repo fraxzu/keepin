@@ -191,8 +191,8 @@ func TestACutDownloadIsDueAgainAfterAnHour(t *testing.T) {
 			t.Error("due again within the hour")
 		}
 		later := inData(h, s, dir, now.Add(retryAfter))
-		if !later.DownloadDue() || later.Due() {
-			t.Fatalf("an hour later: download due %v, check due %v", later.DownloadDue(), later.Due())
+		if !later.DownloadDue() {
+			t.Fatal("not due an hour later")
 		}
 		// The server fails: again an hour later, not before.
 		h.mu.Lock()
@@ -242,26 +242,25 @@ func TestDownloadDue(t *testing.T) {
 			t.Fatal("another content was taken")
 		}
 	}
-	// The day's check, which downloads too, waits out the hour as well.
-	at = now.Add(Every - 10*time.Minute)
+	// A download that failed holds up the next, not the next check.
 	fail()
-	if at = now.Add(Every); c.Due() {
-		t.Error("the day's check is due minutes after a download that failed")
+	if at = at.Add(Every); !c.Due() || c.DownloadDue() {
+		t.Error("minutes after a failed download only a check is due")
 	}
-	if at = now.Add(Every + retryAfter); !c.Due() || !c.DownloadDue() {
-		t.Error("nothing is due an hour after it")
+	if at = at.Add(retryAfter); !c.DownloadDue() {
+		t.Error("not due an hour after it failed")
 	}
 	// Tried while the clock was years ahead.
 	if at = now.AddDate(-4, 0, 0); !c.DownloadDue() {
 		t.Error("a download in the future stops the next")
 	}
 	// Another release found since was not tried.
-	at = now.Add(Every)
+	at = now.AddDate(0, 0, 1)
 	h.publish(t, s, 8, "0.6.0", []byte("Keepin 0.6.0"))
 	if _, err := c.Check(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if at = now.Add(Every + 2*retryAfter); c.DownloadDue() {
+	if at = at.Add(2 * retryAfter); c.DownloadDue() {
 		t.Error("another release is downloaded by itself")
 	}
 	// State that cannot be saved: the server is not asked for the app.
@@ -272,10 +271,31 @@ func TestDownloadDue(t *testing.T) {
 	}
 }
 
+// look checks and downloads by itself, as cmd/keepin and internal/ui do, and
+// reports whether it downloaded. answered, when set, runs after a check.
+func look(t *testing.T, c *Checker, answered func()) bool {
+	t.Helper()
+	if c.Due() {
+		if _, err := c.Check(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if answered != nil {
+			answered()
+		}
+		if st := c.State(); st.Available == nil || !st.TriedAt.IsZero() && !c.DownloadDue() {
+			return false
+		}
+	} else if !c.DownloadDue() {
+		return false
+	}
+	_, _ = c.Download(context.Background(), nil)
+	return true
+}
+
 // A download that never finishes is tried again by itself maxRetries times,
-// across starts and later days too, and from then on only with the day's
-// check. Another release, and one that finished, start over.
-func TestADownloadThatNeverFinishesIsLeftToTheDaysCheck(t *testing.T) {
+// across starts and later days too, and from then on once a day, though Keepin
+// checks at every start. Another release, and one that finished, start over.
+func TestADownloadThatNeverFinishesIsTriedOnceADay(t *testing.T) {
 	h, s, data := newHost(t), newSigner(t), t.TempDir()
 	h.publish(t, s, 7, "0.5.0", bigApp)
 	serve := func(app []byte) {
@@ -289,21 +309,14 @@ func TestADownloadThatNeverFinishesIsLeftToTheDaysCheck(t *testing.T) {
 		for i := from; i < to; i++ {
 			c := inData(h, s, data, now.Add(time.Duration(i)*time.Hour))
 			before := h.served
-			if c.Due() {
-				if _, err := c.Check(context.Background()); err != nil {
-					t.Fatal(err)
-				}
-				_, _ = c.Download(context.Background(), nil)
-			} else if c.DownloadDue() {
-				_, _ = c.Download(context.Background(), nil)
-			}
+			look(t, c, nil)
 			if h.served != before {
 				at = append(at, i)
 			}
 		}
 		return at
 	}
-	if got, want := hours(0, 72), []int{0, 1, 2, 24, 48}; !slices.Equal(got, want) {
+	if got, want := hours(0, 72), []int{0, 1, 2, 26, 50}; !slices.Equal(got, want) {
 		t.Errorf("downloaded at the hours %v, want %v", got, want)
 	}
 	h.publish(t, s, 8, "0.6.0", bigApp)
@@ -312,7 +325,7 @@ func TestADownloadThatNeverFinishesIsLeftToTheDaysCheck(t *testing.T) {
 		t.Errorf("another release at the hours %v, want %v", got, want)
 	}
 	serve(bigApp)
-	if got, want := hours(96, 120), []int{96}; !slices.Equal(got, want) {
+	if got, want := hours(96, 120), []int{98}; !slices.Equal(got, want) {
 		t.Errorf("once it is whole at the hours %v, want %v", got, want)
 	}
 	if st := inData(h, s, data, now.Add(120*time.Hour)).State(); st.Ready == "" || st.Tries != 0 {
@@ -321,8 +334,7 @@ func TestADownloadThatNeverFinishesIsLeftToTheDaysCheck(t *testing.T) {
 }
 
 // The host looks once an hour, and a download begins a moment after it did,
-// once the check has answered: the next look still finds it due, as it does
-// a check that failed.
+// once the check has answered: the next look still finds it due.
 func TestAFailureIsTriedAgainAtTheNextHourlyLook(t *testing.T) {
 	h, s := newHost(t), newSigner(t)
 	h.publish(t, s, 7, "0.5.0", bigApp)
@@ -333,16 +345,7 @@ func TestAFailureIsTriedAgainAtTheNextHourlyLook(t *testing.T) {
 	var got []int
 	for i := range 4 {
 		at = now.Add(time.Duration(i) * time.Hour)
-		check, download := c.Due(), c.DownloadDue()
-		if check {
-			at = at.Add(40 * time.Second) // a slow answer
-			if _, err := c.Check(context.Background()); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if check || download {
-			at = at.Add(3 * time.Millisecond)
-			_, _ = c.Download(context.Background(), nil)
+		if look(t, c, func() { at = at.Add(40 * time.Second) }) { // a slow answer
 			got = append(got, i)
 		}
 	}

@@ -70,7 +70,9 @@ func (a *app) view() {
 	// What the queue did before there was a window to tell.
 	c.Post(func() {
 		a.changed(a.queue.Snapshot())
-		a.goBack(nil, nil) // of a process Android ended
+		if !a.goBack(nil, nil) { // of a process Android ended
+			a.welcome()
+		}
 	})
 	ui.Effect(a.inputChanged)
 	tint := ui.NewMemo(a.tint)
@@ -148,6 +150,10 @@ func (a *app) shell() {
 		if field := a.field.Peek(); on && field != nil {
 			// The keyboard would cover the sheet: busy puts it away.
 			field.Update(a.input.Peek(), true, false)
+		}
+		if seen := a.seen; !on && seen != nil {
+			a.seen = nil
+			seen()
 		}
 	})
 	a.wholePlayer()

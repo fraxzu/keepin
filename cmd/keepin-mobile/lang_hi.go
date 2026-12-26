@@ -18,7 +18,7 @@ var hindi = map[string]string{
 	"%s video may not play on every device.":           "हो सकता है %s वीडियो हर डिवाइस पर न चले.",
 	"1 active download":                                "1 डाउनलोड चालू",
 	"About":                                            "जानकारी",
-	"About once a day. While Keepin is closed, a notification tells you of a new version. Only signed releases are taken.": "दिन में लगभग एक बार. Keepin बंद होने पर नए वर्शन की जानकारी नोटिफ़िकेशन से मिलती है. सिर्फ़ साइन की गई रिलीज़ स्वीकार की जाती हैं.",
+	"Each time Keepin is opened. While it is closed, about once a day, and a notification tells you of a new version. Only signed releases are taken.": "हर बार Keepin खोलने पर. बंद होने पर दिन में लगभग एक बार, और नए वर्शन की जानकारी नोटिफ़िकेशन से मिलती है. सिर्फ़ साइन की गई रिलीज़ स्वीकार की जाती हैं.",
 	"Actions for %s":      "%s के लिए कार्रवाइयां",
 	"Added to the queue.": "कतार में जोड़ा गया.",
 	"All":                 "सभी",

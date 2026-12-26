@@ -1,37 +1,41 @@
 [
   {
+    "version": "0.5.5",
+    "date": "2026-12-26",
+    "notes": {
+      "en": [
+        "Keepin now looks for a new version each time you open it, instead of once a day.",
+        "On Android, this page now shows what is new after each update. You find it again in Settings, under Updates.",
+        "On Android, a new version is now shown when you open Keepin, and stays on the Download page until you install it."
+      ],
+      "id": [
+        "Keepin kini memeriksa versi baru setiap kali dibuka, bukan lagi sekali sehari.",
+        "Di Android, halaman ini kini menampilkan yang baru setiap selesai memperbarui. Bisa dibuka lagi di Pengaturan, bagian Pembaruan.",
+        "Di Android, versi baru kini langsung ditampilkan saat Keepin dibuka, dan tetap ada di halaman Unduh sampai Anda memasangnya."
+      ]
+    }
+  },
+  {
     "version": "0.5.4",
     "date": "2026-12-26",
     "notes": {
       "en": [
         "Seven more sites: Threads, Pinterest, Douyin, Bilibili, Bstation, Shopee Video and, as an experiment, RedNote.",
         "Videos and audio you saved now play inside Keepin, also over the whole screen. Many videos can be watched before you save them.",
+        "YouTube videos that were only offered in 360p can now be saved in 720p and 1080p too, when YouTube has them.",
+        "A download that YouTube refuses is now tried once more in a second way, which also works far more often when YouTube asks to verify that you are not a bot. On Windows it needs Deno, which Keepin offers to install.",
+        "TikTok videos can now be saved in HD, up to 1080p, when TikTok has it. These use H.265: on Windows, VLC plays them, while Media Player may need Microsoft's HEVC extension.",
         "On Android, a notification tells you when a new version is out, also while Keepin is closed. You can turn it off in Settings.",
         "On Android, Facebook videos are saved in a format your phone can play. YouTube videos made for children can be saved again."
       ],
       "id": [
         "Tujuh situs baru: Threads, Pinterest, Douyin, Bilibili, Bstation, Shopee Video, dan RedNote sebagai percobaan.",
         "Video dan audio yang sudah disimpan kini bisa diputar di dalam Keepin, juga satu layar penuh. Banyak video bisa ditonton sebelum disimpan.",
+        "Video YouTube yang tadinya hanya ditawarkan 360p kini bisa disimpan juga dalam 720p dan 1080p, bila YouTube memilikinya.",
+        "Unduhan yang ditolak YouTube kini dicoba sekali lagi lewat cara kedua, yang juga jauh lebih sering berhasil saat YouTube meminta verifikasi bahwa Anda bukan bot. Di Windows cara ini perlu Deno, yang ditawarkan Keepin untuk dipasang.",
+        "Video TikTok kini bisa disimpan dalam HD, sampai 1080p, bila TikTok memilikinya. Video ini memakai H.265: di Windows, VLC bisa memutarnya, sedangkan Media Player mungkin perlu ekstensi HEVC dari Microsoft.",
         "Di Android, ada notifikasi saat versi baru terbit, juga ketika Keepin tertutup. Bisa dimatikan di Pengaturan.",
         "Di Android, video Facebook disimpan dalam format yang bisa diputar HP Anda. Video YouTube untuk anak-anak bisa disimpan lagi."
-      ]
-    }
-  },
-  {
-    "version": "0.5.3",
-    "date": "2026-12-26",
-    "notes": {
-      "en": [
-        "YouTube videos that were only offered in 360p can now be saved in 720p and 1080p too, when YouTube has them.",
-        "When YouTube asks to verify that you are not a bot, Keepin's second way now works far more often. On Windows it needs Deno, which Keepin offers to install.",
-        "A download that YouTube refuses is now tried once more in that second way, in the quality you chose.",
-        "TikTok videos can now be saved in HD, up to 1080p, when TikTok has it. These use H.265: on Windows, VLC plays them, while Media Player may need Microsoft's HEVC extension."
-      ],
-      "id": [
-        "Video YouTube yang tadinya hanya ditawarkan 360p kini bisa disimpan juga dalam 720p dan 1080p, bila YouTube memilikinya.",
-        "Saat YouTube meminta verifikasi bahwa Anda bukan bot, cara kedua Keepin kini jauh lebih sering berhasil. Di Windows cara ini perlu Deno, yang ditawarkan Keepin untuk dipasang.",
-        "Unduhan yang ditolak YouTube kini dicoba sekali lagi lewat cara kedua itu, dengan kualitas yang Anda pilih.",
-        "Video TikTok kini bisa disimpan dalam HD, sampai 1080p, bila TikTok memilikinya. Video ini memakai H.265: di Windows, VLC bisa memutarnya, sedangkan Media Player mungkin perlu ekstensi HEVC dari Microsoft."
       ]
     }
   },

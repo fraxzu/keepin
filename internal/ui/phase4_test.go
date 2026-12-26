@@ -526,7 +526,7 @@ func TestCheckNowAndDownload(t *testing.T) {
 	h.until("failed", func() bool { return h.tt.HasText("Versi ini tetap dipakai.") })
 }
 
-// The day's check runs by itself only when due and allowed, and then
+// A check runs by itself only when due and allowed, and then
 // downloads too; the switch is saved.
 func TestAutoCheck(t *testing.T) {
 	up := &fakeUpdates{on: true, offer: &update.Artifact{Version: "0.6.0", Size: 21e6}}
@@ -552,6 +552,27 @@ func TestAutoCheck(t *testing.T) {
 	h.tt.Frame()
 	if up.checks != 1 {
 		t.Errorf("checked by itself while turned off: %d checks", up.checks)
+	}
+}
+
+// A check finds a release whose download failed: it is not fetched again until
+// that is due.
+func TestAutoCheckLeavesAFailedDownloadWaiting(t *testing.T) {
+	offer := &update.Artifact{Version: "0.6.0", Size: 21e6}
+	up := &fakeUpdates{on: true, offer: offer, st: update.State{Available: offer, TriedAt: p4Now}}
+	h := newUpdHarness(t, up)
+	h.app.AutoCheck(true)
+	h.until("checked", func() bool { return h.app.m.updBusy.Peek() == "" })
+	if checks, downloads := up.count(); checks != 1 || downloads != 0 {
+		t.Errorf("%d checks and %d downloads", checks, downloads)
+	}
+	up.mu.Lock()
+	up.owed = true
+	up.mu.Unlock()
+	h.app.AutoCheck(true)
+	h.until("ready", func() bool { return h.tt.HasText("Versi 0.6.0 sudah diunduh dan diverifikasi.") })
+	if _, downloads := up.count(); downloads != 1 {
+		t.Errorf("%d downloads", downloads)
 	}
 }
 

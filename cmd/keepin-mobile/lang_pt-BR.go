@@ -18,7 +18,7 @@ var portuguese = map[string]string{
 	"%s video may not play on every device.":           "O vídeo %s pode não ser reproduzido em todos os aparelhos.",
 	"1 active download":                                "1 download ativo",
 	"About":                                            "Sobre",
-	"About once a day. While Keepin is closed, a notification tells you of a new version. Only signed releases are taken.": "Mais ou menos uma vez por dia. Com o Keepin fechado, uma notificação avisa de uma versão nova. Só são aceitas versões assinadas.",
+	"Each time Keepin is opened. While it is closed, about once a day, and a notification tells you of a new version. Only signed releases are taken.": "Toda vez que você abre o Keepin. Com ele fechado, mais ou menos uma vez por dia, e uma notificação avisa de uma versão nova. Só são aceitas versões assinadas.",
 	"Actions for %s":      "Ações para %s",
 	"Added to the queue.": "Adicionado à fila.",
 	"All":                 "Todos",
