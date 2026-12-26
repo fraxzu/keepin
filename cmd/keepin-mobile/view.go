@@ -143,6 +143,12 @@ func (a *app) shell() {
 		ui.Shortcut(0, ui.KeyBack, func() { a.page.Set(pageDownload) })
 	})
 	a.sheet.view()
+	ui.Watch(a.sheet.open.Get, func(on, _ bool) {
+		if field := a.field.Peek(); on && field != nil {
+			// The keyboard would cover the sheet: busy puts it away.
+			field.Update(a.input.Peek(), true, false)
+		}
+	})
 	a.wholePlayer()
 }
 

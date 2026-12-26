@@ -110,6 +110,13 @@ func (p *playback) told(st phone.PlayerState) {
 	if st.Failed != "" {
 		p.a.player.whole.Set(false) // the sheet tells why
 	}
+	if st.Back {
+		if p.a.player.whole.Peek() {
+			p.a.player.whole.Set(false)
+		} else {
+			p.a.sheet.close()
+		}
+	}
 	if st.Busy {
 		p.a.toast(tr("Suara sedang dipakai panggilan atau aplikasi lain. Coba lagi setelah selesai.",
 			"A call or another app is using the sound. Try again when it is done."), "", nil)
@@ -301,7 +308,11 @@ func (a *app) playerSheet(p *playback) {
 	ui.Column().Style(s.Width(s.Fill), s.Padding(10, 6, 2, 6), s.Gap(4)).Children(func() {
 		ui.Text(p.row.Title).Style(font(16), s.FontWeight(s.Semibold), s.LineHeight(1.3), s.MaxLines(2), s.Ellipsis("…")).Role(ui.RoleHeading).Level(2)
 		var facts []string
-		for _, f := range []string{p.row.origin(), p.row.Format, size(p.row.Size)} {
+		weight := ""
+		if p.row.Size > 0 { // not told of a video that streams
+			weight = size(p.row.Size)
+		}
+		for _, f := range []string{p.row.origin(), p.row.Format, weight} {
 			if f != "" {
 				facts = append(facts, f)
 			}

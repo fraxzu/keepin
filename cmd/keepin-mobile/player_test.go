@@ -402,6 +402,32 @@ func TestPlayerBeforeTheDownload(t *testing.T) {
 	}
 }
 
+// Back of Android's own, which the view of the player takes.
+func TestPlayerBack(t *testing.T) {
+	a, tt := start(t, t.TempDir(), &fakeEngine{}, &fakePhone{})
+	made := playing(a)
+	tt.Resize(360, 800)
+	a.watch(video())
+	tt.Advance(time.Second)
+	p := (*made)[0]
+	p.prepared(1280, 720)
+	a.player.whole.Set(true)
+	tt.Advance(time.Second)
+	back := func() {
+		p.told(phone.PlayerState{Ready: true, Playing: true, Picture: true, Drawn: true, Width: 1280, Height: 720, Back: true})
+	}
+	back()
+	tt.Advance(time.Second)
+	if a.player.whole.Peek() || !a.sheet.open.Peek() || p.closed != 0 {
+		t.Fatalf("from the whole screen: whole %v, sheet %v, closed %d", a.player.whole.Peek(), a.sheet.open.Peek(), p.closed)
+	}
+	back()
+	tt.Advance(time.Second)
+	if a.sheet.open.Peek() || p.closed != 1 {
+		t.Fatalf("from the sheet: sheet %v, closed %d", a.sheet.open.Peek(), p.closed)
+	}
+}
+
 func TestWatchable(t *testing.T) {
 	a, _ := start(t, t.TempDir(), &fakeEngine{}, &fakePhone{})
 	if got := a.watchable(video()); got.Address != "" {

@@ -20,6 +20,8 @@ import android.view.Surface
 import android.view.TextureView
 import android.view.View
 import android.widget.FrameLayout
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import java.io.File
 import java.io.FileInputStream
 import org.json.JSONObject
@@ -88,6 +90,15 @@ internal class KeepinPlayer(context: Context, private val viewId: Long, args: JS
     /** Headphones pulled out: the sound must not go on from the speaker. */
     private val noisy = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = pause()
+    }
+
+    /**
+     * Android's back. MyGo takes the deepest of several Android views for the
+     * window in front, and with the link field on the page too would leave
+     * Keepin instead of closing the player.
+     */
+    private val back = object : OnBackPressedCallback(true) {
+        override fun handleOnBackPressed() = send(back = true)
     }
 
     private val tick = object : Runnable {
@@ -193,7 +204,7 @@ internal class KeepinPlayer(context: Context, private val viewId: Long, args: JS
     /** Starts what the user wants played, once the file and its surface are there. */
     private fun begin() {
         if (!wanted || playing || !ready || closed || failed.isNotEmpty()) return
-        if (picture && surface == null) return
+        if ((picture || address.isNotEmpty()) && surface == null) return
         if (!muted && !takeFocus()) {
             wanted = false
             send(busy = true)
@@ -334,6 +345,7 @@ internal class KeepinPlayer(context: Context, private val viewId: Long, args: JS
         if (closed || failed.isNotEmpty()) return
         Log.w("keepin", "player: $code: $why")
         failed = code
+        back.remove() // the view goes, and the reason takes its place
         wanted = false
         resume = false
         halt()
@@ -358,6 +370,7 @@ internal class KeepinPlayer(context: Context, private val viewId: Long, args: JS
     private fun shown() {
         if (drawn || closed) return
         drawn = true
+        picture = true
         send()
     }
 
@@ -367,11 +380,11 @@ internal class KeepinPlayer(context: Context, private val viewId: Long, args: JS
         else -> runCatching { player.currentPosition }.getOrDefault(0)
     }
 
-    private fun send(busy: Boolean = false) {
+    private fun send(busy: Boolean = false, back: Boolean = false) {
         if (closed) return
         PluginHost.emit(KeepinPlugin.ID, "player", mapOf(
             "id" to viewId, "ready" to ready, "playing" to playing, "ended" to ended, "picture" to picture, "drawn" to drawn,
-            "width" to videoWidth, "height" to videoHeight, "muted" to muted, "busy" to busy,
+            "width" to videoWidth, "height" to videoHeight, "muted" to muted, "busy" to busy, "back" to back,
             "positionMs" to position(), "durationMs" to length, "seek" to soughtN, "failed" to failed,
         ))
     }
@@ -380,6 +393,7 @@ internal class KeepinPlayer(context: Context, private val viewId: Long, args: JS
     // applied.
     private fun resized(width: Int, height: Int) {
         if (width <= 0 || height <= 0 || (width == videoWidth && height == videoHeight)) return
+        picture = true // which Android's list of tracks leaves out for a playlist
         videoWidth = width
         videoHeight = height
         requestLayout()
@@ -406,6 +420,17 @@ internal class KeepinPlayer(context: Context, private val viewId: Long, args: JS
         val x = (w - pw) / 2
         val y = (h - ph) / 2
         texture.layout(x, y, x + pw, y + ph)
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        back.remove()
+        if (!closed) (PluginHost.activity as? ComponentActivity)?.onBackPressedDispatcher?.addCallback(back)
+    }
+
+    override fun onDetachedFromWindow() {
+        back.remove()
+        super.onDetachedFromWindow()
     }
 
     // The Activity stopped, or the view left the window.
@@ -449,6 +474,7 @@ internal class KeepinPlayer(context: Context, private val viewId: Long, args: JS
         halt()
         dropFocus()
         closed = true
+        back.remove()
         players.remove(viewId)
         main.removeCallbacksAndMessages(null)
         player.setOnPreparedListener(null)

@@ -19,7 +19,9 @@ type PlayerState struct {
 	Muted          bool
 	// Busy tells that Android gave the sound to another app, such as a call,
 	// so that Play did nothing.
-	Busy               bool
+	Busy bool
+	// Back tells that the user went back, which leaves what the player is in.
+	Back               bool
 	Position, Duration time.Duration
 	// Failed is why the file does not play, one of the codes below.
 	Failed string
