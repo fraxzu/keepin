@@ -106,7 +106,9 @@ type app struct {
 	pictures  *pictures
 	diag      *diag.Log
 	updates   *updates
-	news      []releasenotes.Release // to show as the window opens
+	fresh     bool                   // a new installation
+	news      []releasenotes.Release // to show once the user has nothing else to look at
+	seen      func()                 // notes that what opened by itself was seen, as it is closed
 	// fontAt is the file fontFile last wrote, of the font fontOf.
 	fontOf, fontAt string
 
@@ -316,14 +318,15 @@ func (a *app) settle(js []jobs.Job) {
 // a process that lived on.
 func (a *app) returned() {
 	a.newDay()
-	missed, copies := a.service.sight(true)
-	a.offerUpdate()
-	a.goBack(missed, copies)
+	if !a.goBack(a.service.sight(true)) {
+		a.welcome()
+	}
+	a.autoCheck()
 }
 
 // goBack shows what went wrong while Keepin was out of sight, with the jobs
-// and copies no notification told of.
-func (a *app) goBack(missed []jobs.Job, copies []copyFailure) {
+// and copies no notification told of, and reports whether anything did.
+func (a *app) goBack(missed []jobs.Job, copies []copyFailure) bool {
 	b := a.takeBack()
 	history := b.Said != "" // a notification told of it
 	if len(missed) > 0 {
@@ -333,6 +336,7 @@ func (a *app) goBack(missed []jobs.Job, copies []copyFailure) {
 		_, b.Said = copiesText(copies)
 	}
 	a.showBack(b, history)
+	return b != (wayBack{})
 }
 
 // left is called as Keepin goes out of sight.
@@ -388,10 +392,10 @@ func (a *app) showBack(b wayBack, history bool) {
 			a.ctx.AddToast(ui.Toast{ID: toastID + "-queue", Title: b.Failed, Action: tr("Lihat", "Show"), OnAction: queue})
 		}
 	case b.Failed != "":
-		a.sheet.close()
+		a.interrupt()
 		queue()
 	case history && !a.linked:
-		a.sheet.close()
+		a.interrupt()
 		a.page.Set(pageHistory)
 	}
 	if b.Said != "" {
@@ -598,7 +602,7 @@ func (a *app) paste(text string) {
 func (a *app) share(text string) {
 	// The link shows where it is looked up, whatever was open or missed.
 	a.linked = true
-	a.sheet.close()
+	a.interrupt()
 	a.page.Set(pageDownload)
 	if a.toTop != nil {
 		a.toTop()
@@ -735,6 +739,9 @@ func (a *app) connectionChanged(state phone.Connection) {
 	}
 	if before.Transport == "" {
 		return
+	}
+	if before.Transport == "offline" {
+		a.autoCheck()
 	}
 	// Android also reports a network it only checked again.
 	moved := before.Network != state.Network || before.Transport != state.Transport

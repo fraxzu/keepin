@@ -21,10 +21,13 @@ keeps every version there listed here.
 
 ### Changed
 
-- Android: a new version opens by itself, once, when Keepin is opened or comes
-  back to the front. Until it is installed, a line on the Download page leads to
-  it. Before, a message at the bottom told of it for a moment, only on the day
-  Keepin had looked.
+- Android: with automatic checks on, a new version opens by itself, once, when
+  Keepin is opened or comes back to the front, unless a link or a failed
+  download is waiting there. Until it is installed, a line on the Download page
+  leads to it. Before, a message at the bottom told of it for four seconds, and
+  not again the next time Keepin was opened.
+- Android: the daily check is also made on the way back to Keepin, and once a
+  lost connection returns.
 
 ## [0.5.4] - 2026-12-26
 

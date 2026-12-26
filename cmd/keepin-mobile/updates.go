@@ -76,7 +76,8 @@ type updates struct {
 	// problem is what went wrong with the last action, for the user.
 	problem *ui.Signal[string]
 	cancel  context.CancelFunc
-	told    string // the version the user was told of
+	told    string // the version the user saw
+	said    string // the version a message told of
 	// tapped tells that the user waits for the update a notification told of.
 	tapped bool
 
@@ -111,8 +112,10 @@ func (a *app) watchUpdates(stop <-chan struct{}) {
 	}
 }
 
+// autoCheck leaves an open sheet alone, which may offer what the last check
+// found.
 func (a *app) autoCheck() {
-	if a.updates.On() && a.prefs.Peek().AutoUpdates() && a.connection.Peek().Transport != "offline" && a.updates.Due() {
+	if a.updates.On() && !a.sheet.open.Peek() && a.prefs.Peek().AutoUpdates() && a.connection.Peek().Transport != "offline" && a.updates.Due() {
 		a.checkUpdate(false)
 	}
 }
@@ -161,22 +164,51 @@ func (a *app) newer(st update.State, p settings.Settings) *update.Artifact {
 	return st.Available
 }
 
+// welcome shows what is new in this version, or else a newer one, to a user who
+// has nothing else to look at. What a link or a failed download closes was not
+// seen, and comes another time.
+func (a *app) welcome() {
+	if len(a.news) > 0 && !a.busy() && !a.sheet.open.Peek() && !a.service.outOfSight() {
+		a.showNews(a.news)
+		a.seen = func() {
+			a.news = nil
+			a.set(func(p *settings.Settings) { p.SeenVersion = a.version })
+		}
+		return
+	}
+	a.offerUpdate()
+}
+
+// busy is whether the user is at work with a link or a video.
+func (a *app) busy() bool {
+	return a.linked || a.input.Peek() != "" || a.looking.Peek() || a.player.now.Peek() != nil
+}
+
+// interrupt closes a sheet for something else: what it showed was not seen.
+func (a *app) interrupt() {
+	a.seen = nil
+	a.sheet.close()
+}
+
 // offerUpdate opens the update once per version, also one that an earlier run
 // found; the line on the Download page stays until it is installed. Out of
 // sight it waits for the user to come back, or for the phone's notification.
-// Someone at work with a link only gets a message, and the update at the next
-// start; an open panel is left alone.
+// Someone at work only gets a message, and the update on the next return; an
+// open sheet is left alone.
 func (a *app) offerUpdate() {
 	u := a.updates
 	v := a.newer(u.state.Peek(), a.prefs.Peek())
 	if v == nil || u.told == v.Version || u.tapped || a.service.outOfSight() || a.sheet.open.Peek() || a.prefs.Peek().UpdateDismissed == v.Version {
 		return
 	}
-	if a.player.now.Peek() == nil && a.input.Peek() == "" && !a.looking.Peek() {
+	if !a.busy() {
 		a.showUpdate()
 		return
 	}
-	a.toldUpdate(v.Version)
+	if u.said == v.Version {
+		return
+	}
+	u.said = v.Version
 	a.toast(trf("Keepin %s tersedia.", "Keepin %s is available.", v.Version), tr("Lihat", "Show"), a.showUpdate)
 }
 
@@ -213,24 +245,29 @@ func (a *app) updateLine() {
 }
 
 // unrecorded stands for the version before in a profile without a record: up to
-// 0.5.4 Keepin for Android kept none and showed no news, 0.5.4's included.
-const unrecorded = "0.5.3"
+// 0.5.4 Keepin for Android kept none and showed no news. The last release but
+// one was 0.5.2.
+const unrecorded = "0.5.2"
 
-// noteVersion records the version that starts, and keeps what is new in it
-// since the one before for view to show once; none for a new installation.
+// noteVersion keeps what is new since the version whose news were seen, for
+// welcome to show. A new installation has none, and starts its record.
 func (a *app) noteVersion() {
-	prev, fresh, err := a.settings.NoteVersion(a.version, a.now())
+	prev := a.prefs.Peek().SeenVersion
+	if !a.fresh {
+		if prev == "" {
+			prev = unrecorded
+		}
+		a.news = releasenotes.Since(prev, a.version)
+	}
+	if len(a.news) > 0 || prev == a.version {
+		return
+	}
+	now, err := a.settings.Update(func(s *settings.Settings) { s.SeenVersion = a.version })
 	if err != nil {
 		log.Printf("keepin: version: %v", err)
 		return
 	}
-	a.prefs.Set(a.settings.Current())
-	if prev == "" {
-		prev = unrecorded
-	}
-	if !fresh && prev != a.version {
-		a.news = releasenotes.Since(prev, a.version)
-	}
+	a.prefs.Set(now)
 }
 
 // showNews shows what changed in the releases, newest first.
@@ -417,9 +454,11 @@ func (a *app) showUpdate() {
 		return
 	}
 	v := *st.Available
-	a.toldUpdate(v.Version)
-	if a.prefs.Peek().UpdateDismissed != v.Version { // seen: it does not open by itself again
-		a.set(func(p *settings.Settings) { p.UpdateDismissed = v.Version })
+	a.seen = func() { // it does not open by itself again
+		a.toldUpdate(v.Version)
+		if a.prefs.Peek().UpdateDismissed != v.Version {
+			a.set(func(p *settings.Settings) { p.UpdateDismissed = v.Version })
+		}
 	}
 	head := "Keepin " + v.Version
 	a.sheet.show(head, func() {
@@ -444,13 +483,13 @@ func (a *app) showUpdate() {
 					switch doing {
 					case updDownloading:
 						button("secondary", nil, tr("Batal", "Cancel"), func() { u.cancel() }).Style(s.Grow(1))
-					case updIdle:
+					case updIdle, updChecking: // Keepin may be checking by itself
 						button("primary", nil, func() string {
 							if u.state.Get().Ready != "" {
 								return tr("Pasang", "Install")
 							}
 							return tr("Unduh dan pasang", "Download and install")
-						}, a.installUpdate).Style(s.Width(s.Fill))
+						}, a.installUpdate).Style(s.Width(s.Fill)).Disabled(func() bool { return doing != updIdle })
 						button("secondary", nil, i18n.T(lang(), "tool.later"), a.sheet.close).Style(s.Grow(1))
 						if v.Notes != "" {
 							button("secondary", nil, tr("Catatan rilis", "Release notes"), a.open(v.Notes)).Style(s.Grow(1))
