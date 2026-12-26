@@ -584,6 +584,7 @@ func jobPausable(j jobs.Job) bool {
 // mainLayout is the navigation and the screens.
 func mainLayout(m *Model, root ui.Element) {
 	previewDialog(m)
+	m.followPlayback()
 	wide := ui.NewMemo(func() bool { return root.Size().Get().Width >= narrowWidth || root.Size().Get().Width == 0 })
 	ui.Show(wide, func() { sideNav(m) })
 	ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0)).Children(func() {

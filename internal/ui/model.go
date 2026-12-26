@@ -105,6 +105,12 @@ type Deps struct {
 	Reveal func(path string) error
 	// Play opens a saved file in the user's player; nil offers no Putar.
 	Play func(path string) error
+	// Playback opens a saved file to play inside Keepin; nil offers only
+	// Play. FullScreen has the window fill the screen, or not; Awake keeps
+	// the screen on while a video plays. Either may be nil.
+	Playback   func(path string) (Playback, error)
+	FullScreen func(on bool)
+	Awake      func(on bool)
 	// Pictures keeps the videos' pictures; nil shows none.
 	Pictures Pictures
 	// Notify shows a notification of the system with the picture of key,
@@ -323,10 +329,14 @@ type Model struct {
 	shownTint *ui.Memo[string]
 	preview   *ui.Signal[string]
 	playErr   *ui.Signal[bool]
-	pics      map[string]*ui.Signal[*ui.Bitmap]
-	picOrder  []string
-	picUses   map[string]int
-	picKeys   map[string]bool
+	// playing is what plays in the preview, nil for nothing, and whole
+	// whether it fills the window.
+	playing  *ui.Signal[Playback]
+	whole    *ui.Signal[bool]
+	pics     map[string]*ui.Signal[*ui.Bitmap]
+	picOrder []string
+	picUses  map[string]int
+	picKeys  map[string]bool
 
 	// notify is whether the end of the queue is told while another window
 	// is in use; ended are the jobs that ended since the last telling, and
@@ -421,6 +431,8 @@ func newModel(d Deps) *Model {
 		notify:      ui.NewSignal(st.Notifies()),
 		preview:     ui.NewSignal(""),
 		playErr:     ui.NewSignal(false),
+		playing:     ui.NewSignal[Playback](nil),
+		whole:       ui.NewSignal(false),
 		pics:        map[string]*ui.Signal[*ui.Bitmap]{},
 		picUses:     map[string]int{},
 	}
