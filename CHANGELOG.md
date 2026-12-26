@@ -12,6 +12,36 @@ keeps every version there listed here.
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-26
+
+### Added
+
+- Seven more sites on Windows and Android: Threads, Pinterest, Douyin,
+  Bilibili, Bstation, Shopee Video and, as an experiment, RedNote. Each is read
+  from what the site shows to anyone, signed out. Bilibili gives 480p that way
+  and Bstation 720p; Shopee Video and RedNote put their mark in the picture.
+- A player inside Keepin. Saved videos and audio play in the preview, or over
+  the whole window, with pause, position and sound. "Open in another app"
+  stays.
+- Many videos can be watched before they are saved, from the play button on the
+  picture of a link's result. Sources that keep picture and sound apart, such
+  as Bilibili, play once they are saved.
+- Android: a notification when a new version is out, also while Keepin is
+  closed. It follows "Check for updates automatically", and downloads nothing
+  by itself.
+- Android: the Download page says that a link can come from another app's Share
+  button.
+
+### Fixed
+
+- Android: a Facebook video could be saved in AV1 on a phone that has no AV1
+  decoder, so that its gallery could not open it. Such a phone now gets H.264
+  by itself, and formats that may not play everywhere say so.
+- YouTube videos made for children were called unavailable. They are now
+  looked up a second time in the way the bot check already used.
+- An episode of TikTok's short dramas was called removed. Keepin now says that
+  TikTok does not give it.
+
 ## [0.5.3] - 2026-12-26
 
 ### Fixed
@@ -296,7 +326,8 @@ First public beta for Windows 10 and 11 (x64).
 - This build does not check for updates.
 - See the release's `KNOWN-ISSUES.md` for the full list.
 
-[Unreleased]: https://github.com/fraxzu/keepin/compare/v0.5.3...HEAD
+[Unreleased]: https://github.com/fraxzu/keepin/compare/v0.5.4...HEAD
+[0.5.4]: https://github.com/fraxzu/keepin/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/fraxzu/keepin/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/fraxzu/keepin/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/fraxzu/keepin/compare/v0.5.0...v0.5.1

@@ -345,6 +345,13 @@ Gunakan [Astryx by Meta](https://astryx.atmeta.com/) untuk memilih pola tata let
 | Instagram | `instagram.com`, Reel dan pos satu video | yt-dlp | Hentikan jika diperlukan login atau pos tidak berisi satu video yang dapat diidentifikasi. |
 | Facebook | `facebook.com` dan `fb.watch` | yt-dlp | Tangani tautan pendek. Jika dimensi tidak diketahui, gunakan label sumber yang tersedia. |
 | X | `x.com` dan `twitter.com` | yt-dlp | Dukung pos satu video. Suara mengikuti video yang dipilih. |
+| Douyin | `v.douyin.com`, `douyin.com/video/`, `?modal_id=` | Go → halaman bagikan | Halaman tanpa data mengakhiri pencarian. |
+| Bilibili | `bilibili.com/video/`, `b23.tv` | Go → halaman dan layanan pemutar | Tanpa masuk, paling tinggi 480p. Jangan meminta uji coba kualitas untuk pengguna yang masuk. |
+| Bstation | `bilibili.tv/video/`, `/play/`, `bili.im` | Go → layanan pemutar | Ukuran yang terkunci dilewati. |
+| Threads | `threads.com` dan `threads.net` | Go → halaman pos | Hanya video pos itu sendiri, bukan pos yang dikutip atau terkait. |
+| Pinterest | `pinterest.*` dan `pin.it` | Go → layanan pin | Hanya video yang diunggah ke Pinterest. |
+| Shopee Video | `sv.shopee.*/share-video/` dan `*.shp.ee` | Go → halaman bagikan | Simpan apa adanya, termasuk tanda air. Tautan produk ditolak. |
+| RedNote | `xiaohongshu.com`, `rednote.com`, `xhslink.com` | Go → halaman ponsel | Eksperimental. Simpan berkas yang diputar halamannya, termasuk tanda air. |
 
 Terima URL HTTP atau HTTPS yang mengarah ke domain yang dikenali dan gunakan HTTPS saat mengaksesnya. Periksa batas nama domain, bentuk tautan dan setiap pengalihan tautan pendek. Pisahkan alamat halaman platform dari alamat media sementara yang diberikan pengambil metadata. Tolak tautan berisi kredensial, port tak lazim, berkas lokal, domain tiruan, dan alamat jaringan privat. Jangan gunakan pengambil generik untuk domain lain.
 

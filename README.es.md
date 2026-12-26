@@ -8,7 +8,7 @@
 
 ### Guarda vídeos y audio de la web en tu propio ordenador o teléfono.
 
-Un descargador nativo y ligero para Windows y Android. Pega un enlace de YouTube, TikTok, Instagram, Facebook o X, elige la calidad y obtén un archivo que se reproduce en cualquier parte. Sin cuenta, sin anuncios, sin telemetría.
+Un descargador nativo y ligero para Windows y Android. Pega un enlace de YouTube, TikTok, Instagram, Facebook, X o siete sitios más, elige la calidad y obtén un archivo que se reproduce en cualquier parte. Sin cuenta, sin anuncios, sin telemetría.
 
 [![CI](https://github.com/fraxzu/keepin/actions/workflows/ci.yml/badge.svg)](https://github.com/fraxzu/keepin/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/fraxzu/keepin?include_prereleases&label=release)](https://github.com/fraxzu/keepin/releases)
@@ -37,7 +37,8 @@ Lee los [problemas conocidos](README.md#known-issues) (en inglés) antes de inst
 
 ## Funciones
 
-- **Cinco plataformas:** YouTube, TikTok, Instagram, Facebook y X.
+- **Doce plataformas:** YouTube, TikTok, Instagram, Facebook, X, Threads, Pinterest, Douyin, Bilibili, Bstation, Shopee Video y RedNote. [Detalles, en inglés](README.md#platforms).
+- **Reproductor propio:** mira lo que guardaste dentro de Keepin y muchos vídeos antes de guardarlos.
 - **Mira antes de guardar:** cada enlace muestra las calidades que el vídeo ofrece de verdad, hasta 4K, con su tamaño.
 - **Archivos que se reproducen en cualquier parte:** los vídeos de YouTube se guardan en MP4 sin recodificar.
 - **Audio** en M4A, WebM/Opus o MP3 (en Windows, el MP3 necesita FFmpeg, que es opcional).

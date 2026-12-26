@@ -104,7 +104,7 @@ type Settings struct {
 	// Notify is whether Keepin tells that its queue ended while another
 	// window is in use; missing means on. A newer member of schema 1.
 	Notify *bool `json:"notify,omitempty"`
-	// AutoUpdate is whether Keepin checks for updates by itself while open
+	// AutoUpdate is whether Keepin checks for updates by itself, while open
 	// (PRD 9.4); missing means on.
 	AutoUpdate *bool `json:"autoUpdate,omitempty"`
 	// UpdateDismissed is the newest version whose update banner the user

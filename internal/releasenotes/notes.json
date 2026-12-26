@@ -1,5 +1,23 @@
 [
   {
+    "version": "0.5.4",
+    "date": "2026-12-26",
+    "notes": {
+      "en": [
+        "Seven more sites: Threads, Pinterest, Douyin, Bilibili, Bstation, Shopee Video and, as an experiment, RedNote.",
+        "Videos and audio you saved now play inside Keepin, also over the whole screen. Many videos can be watched before you save them.",
+        "On Android, a notification tells you when a new version is out, also while Keepin is closed. You can turn it off in Settings.",
+        "On Android, Facebook videos are saved in a format your phone can play. YouTube videos made for children can be saved again."
+      ],
+      "id": [
+        "Tujuh situs baru: Threads, Pinterest, Douyin, Bilibili, Bstation, Shopee Video, dan RedNote sebagai percobaan.",
+        "Video dan audio yang sudah disimpan kini bisa diputar di dalam Keepin, juga satu layar penuh. Banyak video bisa ditonton sebelum disimpan.",
+        "Di Android, ada notifikasi saat versi baru terbit, juga ketika Keepin tertutup. Bisa dimatikan di Pengaturan.",
+        "Di Android, video Facebook disimpan dalam format yang bisa diputar HP Anda. Video YouTube untuk anak-anak bisa disimpan lagi."
+      ]
+    }
+  },
+  {
     "version": "0.5.3",
     "date": "2026-12-26",
     "notes": {

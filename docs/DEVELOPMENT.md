@@ -176,7 +176,8 @@ reach it, and the app you use every day keeps its data. `uiautomator dump`
 fails while progress is moving, so read progress from
 `dumpsys notification --noredact` or a screenshot.
 
-`Engine.Readers` names what reads each platform besides YouTube there.
+`Engine.Readers` names what reads each platform besides YouTube: those of
+`internal/engine/readers.go` on every host, and on Android more.
 `internal/platform/tikwm` sends the TikTok link to tikwm.com, the service
 Keepin Web uses, and `internal/platform/facebook` reads the post's public
 page. Instagram and X go through yt-dlp. Android runs only programs that
@@ -263,6 +264,9 @@ internal/platform/        shared media shape; youtube/ is the native client (cor
 internal/platform/ytdlp/  TikTok, Instagram, Facebook, X and YouTube's fallback (core)
 internal/platform/tikwm/  TikTok through tikwm.com, on Android (core)
 internal/platform/facebook/ public Facebook pages, on Android (core)
+internal/platform/webpage/ asks a public page once, for the readers below (core)
+internal/platform/{bilibili,douyin,pinterest,rednote,shopee,threads}/ one site each, on every host (core)
+internal/watch/           joins YouTube's two playlists for Windows' player (core)
 internal/planner/         quality classes and option choice (core)
 internal/transfer/        ranged HTTP download with checks and retries (core)
 internal/media/mp4mux/    fragmented/progressive inputs → progressive MP4 (core)

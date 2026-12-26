@@ -9,8 +9,8 @@
 ### Save videos and audio from the web, on your own computer or phone.
 
 A lightweight, native downloader for Windows and Android. Paste a link from YouTube,
-TikTok, Instagram, Facebook or X, choose a quality, and get a file that
-plays everywhere. No account, no ads, no telemetry.
+TikTok, Instagram, Facebook, X or seven more sites, choose a quality, and get
+a file that plays everywhere. No account, no ads, no telemetry.
 
 [![CI](https://github.com/fraxzu/keepin/actions/workflows/ci.yml/badge.svg)](https://github.com/fraxzu/keepin/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/fraxzu/keepin?include_prereleases&label=release)](https://github.com/fraxzu/keepin/releases)
@@ -56,9 +56,13 @@ plays everywhere. No account, no ads, no telemetry.
 
 These are the Windows app's; [Android](#android) has its own list below.
 
-- **Five platforms.** YouTube is read natively in Go. TikTok, Instagram,
-  Facebook and X go through [yt-dlp](https://github.com/yt-dlp/yt-dlp),
-  which Keepin sets up with your consent at the first start.
+- **Twelve platforms.** YouTube, Threads, Pinterest, Douyin, Bilibili,
+  Bstation, Shopee Video and RedNote are read natively in Go. TikTok,
+  Instagram, Facebook and X go through
+  [yt-dlp](https://github.com/yt-dlp/yt-dlp), which Keepin sets up with your
+  consent at the first start. [What each one gives](#platforms).
+- **A player of its own.** Watch what you saved inside Keepin, and many
+  videos before you save them.
 - **A queue for many links.** Paste several links, one per line. Each is
   queued with your preferred quality, and you can pause, resume, cancel,
   retry and run up to four downloads at once. A download stopped by a
@@ -157,13 +161,33 @@ unrecognized.
   unless you ask, and then removes only the files it manages, never your
   media.
 
+## Platforms
+
+Keepin reads what a site shows to anyone, signed out. It does not sign in,
+does not solve checks that a person is there, and does not open private, paid
+or protected videos.
+
+| Platform | Good to know |
+| --- | --- |
+| YouTube | Up to 4K. One video per link, no playlists or live streams. |
+| TikTok | Up to 1080p. Episodes of TikTok's own short dramas are not given to signed-out visitors. |
+| Instagram, Facebook, X | Public posts with one video. |
+| Threads | Public posts with one video. |
+| Pinterest | Video pins uploaded to Pinterest. |
+| Douyin | Public videos, share links included. |
+| Bilibili | 480p, the most the site gives signed out. A link with `?p=2` saves that part. |
+| Bstation | Up to 720p. Episodes for members are not given. |
+| Shopee Video | One file, with Shopee's mark and end card in the picture. Tried with links from Indonesia. |
+| RedNote | Experimental. Many posts open only in its app or with a fresh share link. The mark stays in the picture. |
+
 ## Android
 
 The same engine with an app of its own for phones, also drawn natively with
 MyGo. It needs Android 8 or later on an ARM64 phone.
 
-- YouTube, TikTok, Instagram, X and public Facebook posts, with the video's
-  picture before you save.
+- The same twelve platforms, with the video's picture before you save.
+  Facebook posts must be public.
+- A player for what you saved, and a notice when a new version is out.
 - Video, or audio as M4A, WebM/Opus or MP3. MP3 is converted on the phone.
 - A queue with pause and resume that goes on in the background, and after the
   app was closed or the connection was lost.
@@ -214,6 +238,8 @@ once.
   download unfinished. A version that does not start is taken back
   automatically.
 - **Daily checks** run while Keepin is open. Failed checks can retry after an hour.
+  On Android one also runs about once a day while Keepin is closed, and shows
+  a notification when a new version is out.
   You can turn automatic checks off and use *Check now* instead.
 - **What's New** appears once after an update. *Update history* lists the
   versions your computer ran and the notes of every release.
