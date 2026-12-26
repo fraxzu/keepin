@@ -486,6 +486,8 @@ type File struct {
 	ID, URL, VideoCodec, AudioCodec string
 	Width, Height                   int
 	Bitrate                         int64
+	// Header is what the file's server asks for beside its address.
+	Header map[string]string
 }
 
 // FromPost holds a post read by Keepin to the rules of one read by yt-dlp:
@@ -505,7 +507,7 @@ func FromPost(ctx context.Context, hc *http.Client, l link.Link, p Post, route s
 	for _, f := range p.Files {
 		in.Formats = append(in.Formats, format{ID: f.ID, URL: f.URL, Protocol: "https", Ext: "mp4",
 			VCodec: stated(f.VideoCodec), ACodec: stated(f.AudioCodec),
-			Width: f.Width, Height: f.Height, TBR: float64(f.Bitrate) / 1000})
+			Width: f.Width, Height: f.Height, TBR: float64(f.Bitrate) / 1000, Headers: f.Header})
 	}
 	return (&Client{HTTP: hc}).build(ctx, in, l, route, "")
 }

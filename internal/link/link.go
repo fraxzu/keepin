@@ -20,6 +20,7 @@ const (
 	Instagram Platform = "instagram"
 	Facebook  Platform = "facebook"
 	X         Platform = "x"
+	Douyin    Platform = "douyin"
 )
 
 // Name returns the platform's display name.
@@ -35,6 +36,8 @@ func (p Platform) Name() string {
 		return "Facebook"
 	case X:
 		return "X"
+	case Douyin:
+		return "Douyin"
 	}
 	return string(p)
 }
@@ -170,12 +173,22 @@ var shapes = map[Platform][]*regexp.Regexp{
 	X: {
 		regexp.MustCompile(`^(?:www\.|mobile\.)?(?:x|twitter)\.com/(?:[A-Za-z0-9_]+|i(?:/web)?)/status/(\d+)(?:/(?:video|photo)/\d)?/?$`),
 	},
+	Douyin: {
+		regexp.MustCompile(`^v\.douyin\.com/[A-Za-z0-9_-]+/?$`),
+		regexp.MustCompile(`^(?:www\.|m\.)?douyin\.com/(?:share/)?video/(\d+)/?$`),
+		regexp.MustCompile(`^(?:www\.|m\.)?iesdouyin\.com/share/video/(\d+)/?$`),
+	},
 }
 
 // parseOther checks a link of a platform read through yt-dlp. Its query is
 // kept only where it names the media (Facebook's ?v=); tracking parameters
 // go.
 func parseOther(p Platform, host string, u *url.URL) (Link, error) {
+	// Douyin's site opens a video over the page it was found on, and its
+	// address bar then says so in the query only.
+	if v := u.Query().Get("modal_id"); p == Douyin && v != "" && strings.Trim(v, "0123456789") == "" {
+		host, u = "www.douyin.com", &url.URL{Path: "/video/" + v}
+	}
 	path := strings.TrimSuffix(host+u.EscapedPath(), "")
 	var id string
 	matched := false
@@ -225,6 +238,8 @@ var domains = []struct {
 	{"fb.watch", Facebook},
 	{"x.com", X},
 	{"twitter.com", X},
+	{"douyin.com", Douyin},
+	{"iesdouyin.com", Douyin},
 }
 
 func platformOf(host string) (Platform, bool) {
