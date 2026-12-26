@@ -21,7 +21,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 )
 
 // maxClass is the shorter side streamed at most: enough for a look.
@@ -41,8 +40,7 @@ type part struct {
 type Relay struct {
 	hc           *http.Client
 	video, audio []part
-	base         string
-	srv          *http.Server
+	host, prefix string
 	ctx          context.Context
 	stop         context.CancelFunc
 }
@@ -94,6 +92,8 @@ func Open(ctx context.Context, hc *http.Client, master string) (*Relay, error) {
 }
 
 // serve listens on this device alone, at an address no other program knows.
+// Of an HTTP server it needs so little that net/http's own, with HTTP/2 in
+// it, would be most of what this feature adds to Keepin.
 func (r *Relay) serve() error {
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -101,31 +101,56 @@ func (r *Relay) serve() error {
 	}
 	var secret [16]byte
 	rand.Read(secret[:])
-	prefix := "/" + hex.EncodeToString(secret[:]) + "/"
-	r.base = "http://" + ln.Addr().String() + prefix
+	r.host, r.prefix = ln.Addr().String(), "/"+hex.EncodeToString(secret[:])+"/"
 	r.ctx, r.stop = context.WithCancel(context.Background())
-	r.srv = &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
-		name, ok := strings.CutPrefix(q.URL.Path, prefix)
-		if !ok || q.Host != ln.Addr().String() || q.Method != http.MethodGet && q.Method != http.MethodHead {
-			http.NotFound(w, q)
-			return
+	context.AfterFunc(r.ctx, func() { ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				r.stop()
+				return
+			}
+			go r.talk(conn)
 		}
-		r.answer(w, q, name)
-	})}
-	go r.srv.Serve(ln)
+	}()
 	return nil
 }
 
-// URL is what the player opens.
-func (r *Relay) URL() string { return r.base + "video.m3u8" }
-
-// Close stops serving.
-func (r *Relay) Close() {
-	r.stop()
-	r.srv.Close()
+// talk answers the requests of one connection, one after another.
+func (r *Relay) talk(conn net.Conn) {
+	defer conn.Close()
+	defer context.AfterFunc(r.ctx, func() { conn.Close() })()
+	// A player asks for some hundred bytes a segment.
+	in := bufio.NewReader(io.LimitReader(conn, 4<<20))
+	for {
+		q, err := http.ReadRequest(in)
+		if err != nil || q.ContentLength != 0 {
+			return
+		}
+		status, kind, body := r.answer(q)
+		res := http.Response{StatusCode: status, ProtoMajor: 1, ProtoMinor: 1, Request: q, Header: http.Header{}, Close: q.Close,
+			ContentLength: int64(len(body)), Body: io.NopCloser(bytes.NewReader(body))}
+		if kind != "" {
+			res.Header.Set("Content-Type", kind)
+		}
+		if res.Write(conn) != nil || q.Close {
+			return
+		}
+	}
 }
 
-func (r *Relay) answer(w http.ResponseWriter, q *http.Request, name string) {
+// URL is what the player opens.
+func (r *Relay) URL() string { return "http://" + r.host + r.prefix + "video.m3u8" }
+
+// Close stops serving.
+func (r *Relay) Close() { r.stop() }
+
+func (r *Relay) answer(q *http.Request) (status int, kind string, body []byte) {
+	name, ok := strings.CutPrefix(q.URL.Path, r.prefix)
+	if !ok || q.Host != r.host || q.Method != http.MethodGet && q.Method != http.MethodHead {
+		return http.StatusNotFound, "", nil
+	}
 	if name == "video.m3u8" {
 		longest := 1.0
 		var list strings.Builder
@@ -133,37 +158,28 @@ func (r *Relay) answer(w http.ResponseWriter, q *http.Request, name string) {
 			longest = max(longest, p.length)
 			fmt.Fprintf(&list, "#EXTINF:%.6f,\n%d.ts\n", p.length, i)
 		}
-		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
-		fmt.Fprintf(w, "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:%d\n%s#EXT-X-ENDLIST\n", int(math.Ceil(longest)), list.String())
-		return
+		return http.StatusOK, "application/vnd.apple.mpegurl", fmt.Appendf(nil,
+			"#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-TARGETDURATION:%d\n%s#EXT-X-ENDLIST\n", int(math.Ceil(longest)), list.String())
 	}
 	number, isPart := strings.CutSuffix(name, ".ts")
 	i, err := strconv.Atoi(number)
 	if !isPart || err != nil || i < 0 || i >= len(r.video) {
-		http.NotFound(w, q)
-		return
+		return http.StatusNotFound, "", nil
 	}
-	ctx, cancel := context.WithCancel(q.Context())
-	defer cancel()
-	defer context.AfterFunc(r.ctx, cancel)()
 	var video, audio []byte
 	var verr, aerr error
 	var wg sync.WaitGroup
-	wg.Go(func() { video, verr = r.get(ctx, r.video[i].url) })
-	wg.Go(func() { audio, aerr = r.get(ctx, r.audio[i].url) })
+	wg.Go(func() { video, verr = r.get(r.ctx, r.video[i].url) })
+	wg.Go(func() { audio, aerr = r.get(r.ctx, r.audio[i].url) })
 	wg.Wait()
 	if errors.Join(verr, aerr) != nil {
-		w.WriteHeader(http.StatusBadGateway)
-		return
+		return http.StatusBadGateway, "", nil
 	}
 	both, err := join(video, audio)
 	if err != nil {
-		w.WriteHeader(http.StatusBadGateway)
-		return
+		return http.StatusBadGateway, "", nil
 	}
-	w.Header().Set("Content-Type", "video/mp2t")
-	w.Header().Set("Content-Length", strconv.Itoa(len(both)))
-	w.Write(both)
+	return http.StatusOK, "video/mp2t", both
 }
 
 func (r *Relay) get(ctx context.Context, address string) ([]byte, error) {
