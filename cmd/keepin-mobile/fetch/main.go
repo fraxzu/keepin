@@ -54,9 +54,9 @@ var (
 	// shared are the libraries Python and its modules load.
 	shared = []string{"libpython3.14.so", "libcrypto_python.so", "libssl_python.so"}
 	// Folders of the standard library, and compiled modules, that yt-dlp
-	// has no use for.
+	// has no use for. Without zstd, servers answer with gzip.
 	noFolder = []string{"config-3.14-aarch64-linux-android", "curses", "ensurepip", "idlelib", "lib-dynload", "pydoc_data", "site-packages", "sqlite3", "test", "tkinter", "turtledemo", "unittest", "venv", "wsgiref", "_pyrepl"}
-	noModule = regexp.MustCompile(`^(_codecs_.*|_ctypes_test|_curses.*|_dbm|_lsprof|_multibytecodec|_remote_debugging|_sqlite3|_test.*|_xx.*|xx.*|readline|syslog)$`)
+	noModule = regexp.MustCompile(`^(_codecs_.*|_ctypes_test|_curses.*|_dbm|_lsprof|_multibytecodec|_remote_debugging|_sqlite3|_test.*|_xx.*|xx.*|_zstd|readline|syslog)$`)
 )
 
 func main() {
@@ -121,6 +121,9 @@ func run() error {
 			}
 			code[f.Name] = b
 		}
+	}
+	if err := trim(code); err != nil {
+		return err
 	}
 	if err := pack(srcMain+"assets/keepinpy.zip", code); err != nil {
 		return err
