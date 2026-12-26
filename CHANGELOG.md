@@ -68,13 +68,6 @@ keeps every version there listed here.
   message blamed TikTok ("HTTP 403"). Keepin now asks TikTok itself then.
 - An episode of TikTok's short dramas was called removed. Keepin now says that
   TikTok does not give it.
-
-## [0.5.3] - 2026-12-26
-
-Not released on its own: 0.5.4 is the first release with these changes.
-
-### Fixed
-
 - YouTube videos of which only 360p was offered are now offered in every
   H.264 quality YouTube gives. To some connections YouTube serves the higher
   qualities as HLS playlists instead of files, and Keepin left those out. It
@@ -358,7 +351,6 @@ First public beta for Windows 10 and 11 (x64).
 [Unreleased]: https://github.com/fraxzu/keepin/compare/v0.5.5...HEAD
 [0.5.5]: https://github.com/fraxzu/keepin/compare/v0.5.4...v0.5.5
 [0.5.4]: https://github.com/fraxzu/keepin/compare/v0.5.2...v0.5.4
-[0.5.3]: https://github.com/fraxzu/keepin/compare/v0.5.2...v0.5.4
 [0.5.2]: https://github.com/fraxzu/keepin/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/fraxzu/keepin/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/fraxzu/keepin/compare/v0.5.0-beta.4...v0.5.0

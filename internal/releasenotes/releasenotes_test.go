@@ -130,3 +130,14 @@ func TestLinesAndCopies(t *testing.T) {
 		t.Error("notes that do not read gave some")
 	}
 }
+
+// 0.5.3 was never released: what it changed came with 0.5.4, and no notes may
+// name a version nobody could have had.
+func TestNoUnreleasedVersion(t *testing.T) {
+	if _, ok := Get("0.5.3"); ok {
+		t.Error("the notes name 0.5.3")
+	}
+	if got := versions(Since("0.5.2", "0.5.5")); got != "0.5.5 0.5.4" {
+		t.Errorf("from 0.5.2 to 0.5.5: %q", got)
+	}
+}
