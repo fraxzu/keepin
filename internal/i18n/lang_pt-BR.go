@@ -54,6 +54,7 @@ var portuguese = map[string]string{
 	"error.invalid_link":       "O link está incompleto ou é inválido.",
 	"error.media_invalid":      "A duração ou as faixas do resultado estão incorretas. O arquivo não foi salvo.",
 	"error.no_format":          "A qualidade selecionada não está disponível.",
+	"error.not_given":          "A plataforma não entrega este vídeo ao Keepin. Dramas curtos, publicações privadas e as limitadas por região não podem ser salvos.",
 	"error.no_video":           "Esta publicação não tem vídeo.",
 	"error.offline":            "A conexão caiu.",
 	"error.rate_limited":       "A plataforma pediu para aguardar.",

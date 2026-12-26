@@ -217,7 +217,11 @@ func playability(ans *playerAnswer) error {
 		if strings.Contains(low, "country") || strings.Contains(low, "member") || strings.Contains(low, "private") {
 			return &apperr.Error{Code: apperr.Restricted, Detail: "YouTube: " + reason}
 		}
-		return &apperr.Error{Code: apperr.Unavailable, Detail: "YouTube: " + reason}
+		// Videos made for children play signed out, but not in the client
+		// Keepin asks as; the fallback asks as others. A removed video is an
+		// ERROR, which ends here.
+		return &apperr.Error{Code: apperr.Unavailable, Detail: "YouTube: " + reason,
+			Fallback: strings.HasPrefix(low, "this video is not available")}
 	case "ERROR":
 		return &apperr.Error{Code: apperr.Unavailable, Detail: "YouTube: " + reason}
 	case "LIVE_STREAM_OFFLINE":

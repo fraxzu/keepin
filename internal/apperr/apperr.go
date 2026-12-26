@@ -33,8 +33,11 @@ const (
 	// fallback, once, by the engine.
 	SourceRefused Code = "source_refused"
 	Unavailable   Code = "unavailable"
-	RateLimited   Code = "rate_limited"
-	NoFormat      Code = "no_format"
+	// NotGiven: the post exists, or may, but its platform gives a signed-out
+	// visitor no file of it.
+	NotGiven    Code = "not_given"
+	RateLimited Code = "rate_limited"
+	NoFormat    Code = "no_format"
 	// NoVideo: the post holds pictures only, such as a slideshow.
 	NoVideo Code = "no_video"
 	// ServiceDown: the server that finds the media does not work now.
@@ -56,11 +59,13 @@ const (
 
 // messages holds the short user-facing sentences, Indonesian and English.
 var messages = map[Code][2]string{
-	InvalidLink:      {"Tautan belum lengkap atau tidak valid.", "The link is incomplete or invalid."},
-	Unsupported:      {"Platform ini belum didukung.", "This platform is not supported yet."},
-	Restricted:       {"Video ini memerlukan izin akses.", "This video requires access permission."},
-	SourceRefused:    {"Sumber menolak mengirim media ini ke Keepin. Berkas belum disimpan.", "The source refused to send this media to Keepin. The file was not saved."},
-	Unavailable:      {"Video tidak tersedia atau sudah dihapus.", "The video is unavailable or was removed."},
+	InvalidLink:   {"Tautan belum lengkap atau tidak valid.", "The link is incomplete or invalid."},
+	Unsupported:   {"Platform ini belum didukung.", "This platform is not supported yet."},
+	Restricted:    {"Video ini memerlukan izin akses.", "This video requires access permission."},
+	SourceRefused: {"Sumber menolak mengirim media ini ke Keepin. Berkas belum disimpan.", "The source refused to send this media to Keepin. The file was not saved."},
+	Unavailable:   {"Video tidak tersedia atau sudah dihapus.", "The video is unavailable or was removed."},
+	NotGiven: {"Platform tidak memberikan video ini ke Keepin. Drama pendek, postingan privat, dan yang dibatasi wilayahnya tidak bisa disimpan.",
+		"The platform does not give this video to Keepin. Short dramas, private posts and region-limited ones cannot be saved."},
 	RateLimited:      {"Platform meminta kita menunggu.", "The platform asks us to wait."},
 	NoFormat:         {"Kualitas yang dipilih tidak tersedia.", "The selected quality is not available."},
 	NoVideo:          {"Postingan ini tidak berisi video.", "This post holds no video."},

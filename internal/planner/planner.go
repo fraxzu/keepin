@@ -104,6 +104,9 @@ func IsH265(codec string) bool {
 	return strings.HasPrefix(codec, "hvc1") || strings.HasPrefix(codec, "hev1")
 }
 
+// IsAV1 reports an AV1 video codec string.
+func IsAV1(codec string) bool { return strings.HasPrefix(codec, "av01") }
+
 // PlaysEverywhere reports a video codec every device plays: H.264. The
 // others offered, AV1 and H.265, need a decoder some lack.
 func PlaysEverywhere(codec string) bool { return VideoRank(codec) == rankH264 }
