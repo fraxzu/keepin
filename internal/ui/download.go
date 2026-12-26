@@ -364,6 +364,9 @@ func resultState(m *Model, compact func() bool) {
 						}, func() { ui.Spinner().Style(s.Width(18), s.Height(18)).Label(m.t("preview.loading")) })
 					})
 				})
+				ui.Show(func() bool { return m.watchable() != "" }, func() {
+					playButton(m.t("preview.play"), m.watch)
+				})
 			})
 			ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(220), s.Gap(6)).Children(func() {
 				title := func() string {

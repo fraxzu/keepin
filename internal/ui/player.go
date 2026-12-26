@@ -32,6 +32,8 @@ type Playback interface {
 // PlayerWords are the player's labels in the language shown.
 type PlayerWords struct {
 	Play, Pause, Position, Mute, Unmute, Full, Small func() string
+	// Controls brings the bar back where fingers use it (touch).
+	Controls func() string
 }
 
 var (
@@ -106,7 +108,11 @@ func PlayerStage(p Playback, w PlayerWords, touch bool, whole bool, full func())
 		p.Picture()
 		// A press on the picture itself. The bar is the way with a keyboard
 		// and a screen reader.
-		ui.Box().Style(fill, s.Position(s.Absolute), s.Left(0), s.Top(0)).AccessHidden(true).
+		press := ui.Box().Style(fill, s.Position(s.Absolute), s.Left(0), s.Top(0)).AccessHidden(kept)
+		if touch {
+			press.Role(ui.RoleButton).Label(w.Controls)
+		}
+		press.
 			OnPointerMove(func(x, y float32) {
 				if !touch {
 					stir()
@@ -130,7 +136,15 @@ func PlayerStage(p Playback, w PlayerWords, touch bool, whole bool, full func())
 			if whole {
 				edge = 20
 			}
-			ui.Row().Style(s.Position(s.Absolute), s.Left(edge), s.Right(edge), s.Bottom(edge), s.Justify(s.Center),
+			at := s.Of(s.Left(edge), s.Right(edge), s.Bottom(edge))
+			if touch && whole {
+				// Clear of a phone's cutout and of the bars it draws itself.
+				at = s.Dynamic(func() s.Attr {
+					in := ctx.SafeArea().Get()
+					return s.Of(s.Left(edge/2+in.Left), s.Right(edge/2+in.Right), s.Bottom(edge+in.Bottom))
+				})
+			}
+			ui.Row().Style(s.Position(s.Absolute), at, s.Justify(s.Center),
 				s.When(func() bool { return !visible() }, s.Opacity(0))).Children(func() {
 				playerBar(p, w, touch, whole, toggle, stir, full)
 			})

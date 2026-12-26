@@ -245,6 +245,9 @@ func (c *Client) media(videoID string, ans *playerAnswer) (*platform.Media, erro
 	if exp := ans.StreamingData.ExpiresInSeconds; exp > 0 {
 		m.Expires = m.FetchedAt.Add(time.Duration(exp) * time.Second)
 	}
+	if u, err := url.Parse(ans.StreamingData.Playlist); err == nil && u.Scheme == "https" && u.Port() == "" && strings.HasSuffix(u.Hostname(), ".googlevideo.com") {
+		m.Watch = u.String()
+	}
 	for _, t := range vd.Thumbnail.Thumbnails {
 		if u, err := url.Parse(t.URL); err == nil && u.Scheme == "https" && strings.HasSuffix(u.Hostname(), ".ytimg.com") {
 			m.Thumbnails = append(m.Thumbnails, platform.Thumbnail{URL: t.URL, Width: int(t.Width), Height: int(t.Height)})

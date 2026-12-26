@@ -27,6 +27,9 @@ type Media struct {
 	// Route is how the media was read: "" for Keepin's native route,
 	// "yt-dlp" for yt-dlp.
 	Route string
+	// Watch is an address at which the system's player streams the whole
+	// media, sound included, "" for none. As temporary as the streams' URLs.
+	Watch string `json:"-"`
 }
 
 // Thumbnail is a preview image.

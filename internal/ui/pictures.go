@@ -1,9 +1,12 @@
 package ui
 
 import (
+	"cmp"
+	"context"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -304,12 +307,8 @@ func previewDialog(m *Model) {
 					cover(m, func() string { return key }, func() bool { return get().audio }, ui.Contain)
 				})
 				ui.Show(func() bool { return playable() && m.playing.Get() == nil }, func() {
-					ui.ButtonBase().Style(fill, s.Position(s.Absolute), s.Left(0), s.Top(0), s.Padding(0), s.Align(s.Center), s.Justify(s.Center)).
-						AccessHidden(true).OnClick(func() { m.startPlayback(get().path) }).Children(func() {
-						ui.Column().Style(s.Width(64), s.Height(64), s.Radius(32), s.Align(s.Center), s.Justify(s.Center), s.Background(playerDark), s.TextColor(playerInk)).Children(func() {
-							ui.Icon(iconPlay).Style(s.Width(26), s.Height(26))
-						})
-					})
+					// The row below holds the same button by name.
+					playButton(nil, func() { m.startPlayback(get().path) }).AccessHidden(true)
 				})
 				ui.Dynamic(func() {
 					if p := m.playing.Get(); p != nil && !m.whole.Get() {
@@ -359,6 +358,96 @@ func previewDialog(m *Model) {
 	wholePlayer(m)
 }
 
+// playButton covers a picture and shows the play mark on it.
+func playButton(label func() string, press func()) ui.Element {
+	b := ui.ButtonBase().Style(fill, s.Position(s.Absolute), s.Left(0), s.Top(0), s.Padding(0), s.Align(s.Center), s.Justify(s.Center),
+		s.FocusVisible(s.BorderWidth(2), s.BorderColor(s.Palette.Accent), s.Radius(imageRadius))).OnClick(press)
+	if label != nil {
+		b.Label(label)
+	}
+	return b.Children(func() {
+		ui.Column().Style(s.Width(56), s.Height(56), s.Radius(28), s.Align(s.Center), s.Justify(s.Center), s.Background(playerDark), s.TextColor(playerInk)).Children(func() {
+			ui.Icon(iconPlay).Style(s.Width(24), s.Height(24))
+		})
+	})
+}
+
+// watchable is the address at which the found video can be watched before
+// it is saved, "" for none.
+func (m *Model) watchable() string {
+	lk := m.result.Get()
+	if lk == nil || m.d.Stream == nil {
+		return ""
+	}
+	// The system's player sends its own header.
+	address, header := planner.Watch(lk.Media, lk.Options)
+	if !planner.Plain(header) {
+		return ""
+	}
+	return address
+}
+
+// watch streams the found video in a dialog of its own.
+func (m *Model) watch() {
+	address, lk := ui.Untrack(m.watchable), m.result.Peek()
+	if address == "" {
+		return
+	}
+	m.stopPlayback()
+	m.playErr.Set(false)
+	m.watching.Set(cmp.Or(lk.Media.Title, lk.Link.Platform.Name()))
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	m.unwatch = cancel
+	c := m.ctx
+	go func() {
+		open, err := m.d.Stream(ctx, address)
+		c.Post(func() {
+			gone := ctx.Err() == context.Canceled // the dialog closed meanwhile
+			if err != nil {
+				m.playErr.Set(!gone)
+				return
+			}
+			p, err := open()
+			switch {
+			case err != nil:
+				m.playErr.Set(!gone)
+			case gone:
+				p.Close()
+			default:
+				m.playing.Set(p)
+				p.Play()
+			}
+		})
+	}()
+}
+
+// watchDialog is that dialog.
+func watchDialog(m *Model) {
+	ui.DialogFor(m.watching, func(title string, panel ui.Element) {
+		panel.Style(s.Width(s.Fill), s.MaxWidth(620), s.Gap(14), s.Padding(20)).Label(m.t("preview.whole"))
+		ui.OnCleanup(m.stopPlayback)
+		ui.ZStack().Style(s.Width(s.Fill), s.Height(320), s.Radius(imageRadius), s.Background(s.Hex("#000000")), s.Overflow(s.Clip)).Children(func() {
+			ui.Dynamic(func() {
+				switch p := m.playing.Get(); {
+				case p != nil && !m.whole.Get():
+					PlayerStage(p, m.playerWords(), false, false, func() { m.setWhole(true) })
+				case p == nil && !m.playErr.Get():
+					ui.Column().Style(fill, s.Align(s.Center), s.Justify(s.Center), s.TextColor(playerInk)).Children(func() {
+						ui.Spinner().Style(s.Width(26), s.Height(26)).Label(m.t("preview.watch.loading"))
+					})
+				}
+			})
+		})
+		ui.Text(title).Style(subText, s.MaxLines(2), s.Ellipsis("…")).Role(ui.RoleHeading).Level(2)
+		ui.Show(func() bool { p := m.playing.Get(); return m.playErr.Get() || p != nil && p.Err() != nil }, func() {
+			ui.Text(m.t("preview.watch.failed")).Style(metaText).Role(ui.RoleAlert)
+		})
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Justify(s.End)).Children(func() {
+			button("ghost", nil, m.t("preview.close"), func() { m.watching.Set("") }).Style(smallPill)
+		})
+	})
+}
+
 // wholePlayer shows what plays over the whole window. Escape puts it back
 // into the preview.
 func wholePlayer(m *Model) {
@@ -402,6 +491,10 @@ func (m *Model) startPlayback(path string) {
 }
 
 func (m *Model) stopPlayback() {
+	if m.unwatch != nil {
+		m.unwatch()
+		m.unwatch = nil
+	}
 	m.whole.Set(false)
 	if p := m.playing.Peek(); p != nil {
 		m.playing.Set(nil)

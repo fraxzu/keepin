@@ -39,6 +39,7 @@ type playerAnswer struct {
 		ExpiresInSeconds number         `json:"expiresInSeconds"`
 		Formats          []playerFormat `json:"formats"`
 		AdaptiveFormats  []playerFormat `json:"adaptiveFormats"`
+		Playlist         string         `json:"hlsManifestUrl"`
 	} `json:"streamingData"`
 }
 

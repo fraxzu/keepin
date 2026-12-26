@@ -108,7 +108,11 @@ type Deps struct {
 	// Playback opens a saved file to play inside Keepin; nil offers only
 	// Play. FullScreen has the window fill the screen, or not; Awake keeps
 	// the screen on while a video plays. Either may be nil.
-	Playback   func(path string) (Playback, error)
+	Playback func(path string) (Playback, error)
+	// Stream readies a video at its address, to watch before it is saved;
+	// nil offers none. It may use the network and runs off the window's
+	// thread, where open then starts it.
+	Stream     func(ctx context.Context, address string) (open func() (Playback, error), err error)
 	FullScreen func(on bool)
 	Awake      func(on bool)
 	// Pictures keeps the videos' pictures; nil shows none.
@@ -331,7 +335,10 @@ type Model struct {
 	playErr   *ui.Signal[bool]
 	// playing is what plays in the preview, nil for nothing, and whole
 	// whether it fills the window.
-	playing  *ui.Signal[Playback]
+	playing *ui.Signal[Playback]
+	// watching is the title of the found video streamed large, "" for none.
+	watching *ui.Signal[string]
+	unwatch  context.CancelFunc // of a stream being readied
 	whole    *ui.Signal[bool]
 	pics     map[string]*ui.Signal[*ui.Bitmap]
 	picOrder []string
@@ -432,6 +439,7 @@ func newModel(d Deps) *Model {
 		preview:     ui.NewSignal(""),
 		playErr:     ui.NewSignal(false),
 		playing:     ui.NewSignal[Playback](nil),
+		watching:    ui.NewSignal(""),
 		whole:       ui.NewSignal(false),
 		pics:        map[string]*ui.Signal[*ui.Bitmap]{},
 		picUses:     map[string]int{},

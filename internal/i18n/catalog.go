@@ -370,6 +370,8 @@ var catalog = map[string][2]string{
 	"preview.close":                {"Tutup", "Close"},
 	"preview.play.other":           {"Buka di aplikasi lain", "Open in another app"},
 	"preview.play.nodecoder":       {"Windows tidak bisa memutar file ini di sini, biasanya karena belum punya dekoder H.265 atau AV1. File tetap utuh. Coba Buka di aplikasi lain, misalnya VLC.", "Windows cannot play this file here, usually because it lacks the H.265 or AV1 decoder. The file is fine. Try Open in another app, such as VLC."},
+	"preview.watch.loading":        {"Menyiapkan video", "Preparing the video"},
+	"preview.watch.failed":         {"Video ini tidak bisa diputar langsung. Unduh dulu untuk menontonnya.", "This video cannot be played directly. Download it to watch it."},
 	"preview.whole":                {"Pemutar video", "Video player"},
 	"player.pause":                 {"Jeda", "Pause"},
 	"player.position":              {"Posisi pemutaran", "Playback position"},

@@ -41,6 +41,7 @@ import (
 	"keepin.my.id/desktop/internal/settings"
 	kui "keepin.my.id/desktop/internal/ui"
 	"keepin.my.id/desktop/internal/update"
+	"keepin.my.id/desktop/internal/watch"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -299,6 +300,25 @@ func main() {
 				return kui.SystemSound(v, win.Update), nil
 			}
 			return kui.SystemPlayback(v), nil
+		},
+		Stream: func(ctx context.Context, address string) (func() (kui.Playback, error), error) {
+			stop := func() {}
+			if strings.Contains(address, ".m3u8") || strings.Contains(address, "/manifest/hls") {
+				// Windows' player stalls on YouTube's own playlist.
+				relay, err := watch.Open(ctx, eng.HTTP, address)
+				if err != nil {
+					return nil, err
+				}
+				address, stop = relay.URL(), relay.Close
+			}
+			return func() (kui.Playback, error) {
+				v, err := video.OpenURL(address)
+				if err != nil {
+					stop()
+					return nil, err
+				}
+				return streamed{kui.SystemPlayback(v), stop}, nil
+			}, nil
 		},
 		FullScreen: func(on bool) {
 			if win != nil {
@@ -665,4 +685,15 @@ func uiComponents(c *components.Manager) kui.Components {
 		return nil
 	}
 	return c
+}
+
+// streamed is a video that something else serves while it plays.
+type streamed struct {
+	kui.Playback
+	stop func()
+}
+
+func (s streamed) Close() {
+	s.Playback.Close()
+	s.stop()
 }

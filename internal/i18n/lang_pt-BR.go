@@ -213,6 +213,8 @@ var portuguese = map[string]string{
 	"preview.play.failed":    "Não foi possível abrir este arquivo. Tente Abrir pasta.",
 	"preview.play.other":     "Abrir em outro app",
 	"preview.play.nodecoder": "O Windows não consegue reproduzir este arquivo aqui, geralmente porque não tem o decodificador H.265 ou AV1. O arquivo está bom. Tente Abrir em outro app, como o VLC.",
+	"preview.watch.loading":  "Preparando o vídeo",
+	"preview.watch.failed":   "Este vídeo não pode ser reproduzido diretamente. Baixe-o para assistir.",
 	"preview.whole":          "Player de vídeo",
 	"player.pause":           "Pausar",
 	"player.position":        "Posição da reprodução",

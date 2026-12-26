@@ -4,6 +4,7 @@
 package tstest
 
 import (
+	"encoding/binary"
 	"encoding/hex"
 
 	"github.com/Eyevinn/mp4ff/aac"
@@ -56,12 +57,35 @@ func (v Video) Sound(i int) []byte {
 func (v Video) Sounds(n int) int { return n * v.PerSegment * Frame * Rate / 90000 / 1024 }
 
 // Segment returns segment n.
-func (v Video) Segment(n int) []byte {
+func (v Video) Segment(n int) []byte { return v.segment(n, true) }
+
+// Apart returns segment n as a playlist for each track has it: the picture
+// in a transport stream, and the sound in an ADTS file whose ID3 tag holds
+// its start.
+func (v Video) Apart(n int) (picture, sound []byte) {
+	tag := append([]byte("com.apple.streaming.transportStreamTimestamp\x00"),
+		binary.BigEndian.AppendUint64(nil, uint64(v.Start+int64(v.Sounds(n))*1024*90000/Rate)&(1<<33-1))...)
+	sound = append([]byte{'I', 'D', '3', 3, 0, 0, 0, 0, 0, byte(len(tag) + 10), 'P', 'R', 'I', 'V', 0, 0, 0, byte(len(tag)), 0, 0}, tag...)
+	for i := v.Sounds(n); i < v.Sounds(n+1); i++ {
+		sound = append(sound, v.adts(i)...)
+	}
+	return v.segment(n, false), sound
+}
+
+func (v Video) adts(i int) []byte {
+	data := v.Sound(i)
+	h, _ := aac.NewADTSHeader(Rate, 2, aac.AAClc, uint16(len(data)))
+	return append(h.Encode(), data...)
+}
+
+func (v Video) segment(n int, sound bool) []byte {
 	w := writer{}
 	w.table(0, 0x00, []byte{0, 1, 0xe0 | pmtPID>>8, pmtPID & 0xff})
-	w.table(pmtPID, 0x02, []byte{0xe1, 0x00, 0xf0, 0,
-		0x1b, 0xe0 | videoPID>>8, videoPID & 0xff, 0xf0, 0,
-		0x0f, 0xe0 | audioPID>>8, audioPID & 0xff, 0xf0, 0})
+	tracks := []byte{0xe1, 0x00, 0xf0, 0, 0x1b, 0xe0 | videoPID>>8, videoPID & 0xff, 0xf0, 0}
+	if sound {
+		tracks = append(tracks, 0x0f, 0xe0|audioPID>>8, audioPID&0xff, 0xf0, 0)
+	}
+	w.table(pmtPID, 0x02, tracks)
 	for i := n * v.PerSegment; i < (n+1)*v.PerSegment; i++ {
 		es := []byte{0, 0, 0, 1, 9, 0xf0}
 		if i%v.PerSegment == 0 {
@@ -71,10 +95,8 @@ func (v Video) Segment(n int) []byte {
 		dts := v.Start + int64(i)*Frame
 		w.pes(videoPID, 0xe0, dts+Frame*[]int64{1, 3, 1, 1}[i%4], dts, es)
 	}
-	for i := v.Sounds(n); i < v.Sounds(n+1); i++ {
-		data := v.Sound(i)
-		h, _ := aac.NewADTSHeader(Rate, 2, aac.AAClc, uint16(len(data)))
-		w.pes(audioPID, 0xc0, v.Start+int64(i)*1024*90000/Rate, -1, append(h.Encode(), data...))
+	for i := v.Sounds(n); sound && i < v.Sounds(n+1); i++ {
+		w.pes(audioPID, 0xc0, v.Start+int64(i)*1024*90000/Rate, -1, v.adts(i))
 	}
 	return w.out
 }

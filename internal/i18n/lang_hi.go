@@ -213,6 +213,8 @@ var hindi = map[string]string{
 	"preview.play.failed":    "यह फ़ाइल नहीं खुल सकी. 'फ़ोल्डर खोलें' आज़माएं.",
 	"preview.play.other":     "दूसरे ऐप में खोलें",
 	"preview.play.nodecoder": "Windows यह फ़ाइल यहां नहीं चला सकता, आमतौर पर इसलिए कि उसके पास H.265 या AV1 डिकोडर नहीं है. फ़ाइल ठीक है. 'दूसरे ऐप में खोलें' आज़माएं, जैसे VLC.",
+	"preview.watch.loading":  "वीडियो तैयार हो रहा है",
+	"preview.watch.failed":   "यह वीडियो सीधे नहीं चलाया जा सकता. देखने के लिए इसे डाउनलोड करें.",
 	"preview.whole":          "वीडियो प्लेयर",
 	"player.pause":           "रोकें",
 	"player.position":        "प्लेबैक की स्थिति",

@@ -213,6 +213,8 @@ var chinese = map[string]string{
 	"preview.play.failed":    "无法打开此文件。请试试“打开文件夹”。",
 	"preview.play.other":     "用其他应用打开",
 	"preview.play.nodecoder": "Windows 无法在此播放该文件，通常是因为缺少 H.265 或 AV1 解码器。文件本身没有问题。请试试“用其他应用打开”，例如 VLC。",
+	"preview.watch.loading":  "正在准备视频",
+	"preview.watch.failed":   "此视频无法直接播放。请先下载再观看。",
 	"preview.whole":          "视频播放器",
 	"player.pause":           "暂停",
 	"player.position":        "播放位置",

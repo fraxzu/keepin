@@ -42,6 +42,8 @@ type fakeLooker struct {
 	late   map[string]chan struct{}
 	// needs is the component every lookup names as finding better.
 	needs string
+	// media, when set, is what every lookup finds.
+	media *platform.Media
 	// pic is the picture of every video; nil gives a greenish one.
 	pic []byte
 }
@@ -67,7 +69,7 @@ var bunnyOptions = planner.Options(&platform.Media{Duration: 634566 * time.Milli
 func (f *fakeLooker) Lookup(ctx context.Context, text string) (*engine.Lookup, error) {
 	f.mu.Lock()
 	f.calls++
-	block, err, needs := f.block, f.err, f.needs
+	block, err, needs, media := f.block, f.err, f.needs, f.media
 	var v fakeVideo
 	var known bool
 	var late chan struct{}
@@ -91,6 +93,9 @@ func (f *fakeLooker) Lookup(ctx context.Context, text string) (*engine.Lookup, e
 	l, perr := link.ParseText(text)
 	if perr != nil {
 		return nil, perr
+	}
+	if media != nil {
+		return &engine.Lookup{Link: l, Media: media, Options: bunnyOptions}, nil
 	}
 	if known {
 		return &engine.Lookup{Link: l, Media: &platform.Media{Platform: "youtube", ID: l.ID, Title: v.title,
