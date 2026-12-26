@@ -249,7 +249,7 @@ func inputActions(m *Model) {
 func idleState(m *Model) {
 	ui.Column().Style(s.Width(s.Fill), s.Gap(20)).Children(func() {
 		ui.Row().Style(s.Gap(8), s.Wrap(true), s.Align(s.Center)).Group().Label(m.t("platforms.label")).Children(func() {
-			for _, p := range []link.Platform{link.YouTube, link.TikTok, link.Instagram, link.Facebook, link.X} {
+			for _, p := range link.All {
 				p := p
 				on := func() bool { return m.recognized() == string(p) }
 				ui.Text(p.Name()).Style(s.FontSize(sizeMeta), s.FontWeight(s.Medium), s.PaddingX(12), s.PaddingY(5),

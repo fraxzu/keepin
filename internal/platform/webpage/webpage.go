@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"keepin.my.id/desktop/internal/apperr"
+	"keepin.my.id/desktop/internal/link"
 )
 
 // maxPage bounds a page or an answer; the largest seen is about 1 MB.
@@ -25,6 +26,7 @@ const maxPage = 12 << 20
 const (
 	Desktop = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
 	Phone   = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36"
+	IPhone  = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
 )
 
 // Client returns an HTTP client that keeps no cookies and follows a
@@ -51,6 +53,75 @@ func OnHost(u *url.URL, domains ...string) bool {
 		}
 	}
 	return false
+}
+
+// Resolve follows a short link, one redirect at a time and never past the
+// servers hc accepts, until it names one media of l's platform. A redirect
+// can carry the page's address in its redir parameter, as Shopee's does.
+func Resolve(ctx context.Context, hc *http.Client, l link.Link, header map[string]string) (link.Link, error) {
+	name := l.Platform.Name()
+	step := *hc
+	step.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	at := l.URL
+	for range 6 {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, at, nil)
+		if err != nil {
+			return l, apperr.New(apperr.InvalidLink, "the short link's address")
+		}
+		for k, v := range header {
+			req.Header.Set(k, v)
+		}
+		res, err := step.Do(req)
+		if err != nil {
+			if ctx.Err() != nil {
+				return l, ctx.Err()
+			}
+			return l, apperr.New(apperr.Offline, "%s did not answer", name)
+		}
+		res.Body.Close()
+		if res.StatusCode < 300 || res.StatusCode > 399 {
+			if err := status(name, res.StatusCode); err != nil {
+				return l, err
+			}
+			break // a page, not a redirect
+		}
+		next, err := res.Location()
+		if err != nil {
+			return l, apperr.New(apperr.Unavailable, "%s's short link leads nowhere", name)
+		}
+		for _, address := range []string{next.String(), next.Query().Get("redir")} {
+			if to, err := link.Parse(address); err == nil && to.Platform == l.Platform && to.ID != "" {
+				return to, nil
+			}
+		}
+		// Short links still name plain HTTP now and then.
+		if next.Scheme == "http" && next.Port() == "" {
+			next.Scheme = "https"
+		}
+		if err := hc.CheckRedirect(&http.Request{URL: next}, nil); err != nil {
+			return l, err
+		}
+		at = next.String()
+	}
+	return l, apperr.New(apperr.Unsupported, "the short link names no video")
+}
+
+// Allowed returns the first address of raws on one of domains, or "". Plain
+// HTTP becomes HTTPS.
+func Allowed(raws []string, domains ...string) string {
+	for _, raw := range raws {
+		u, err := url.Parse(raw)
+		if err != nil {
+			continue
+		}
+		if u.Scheme == "http" && u.Port() == "" {
+			u.Scheme = "https"
+		}
+		if OnHost(u, domains...) {
+			return u.String()
+		}
+	}
+	return ""
 }
 
 // Get returns the body at address and where its redirects ended. name is

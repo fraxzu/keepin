@@ -58,8 +58,9 @@ type Event struct {
 // (review of Phase 5 groundwork: a "plain word" let them through).
 var (
 	kinds     = set("start", "job", "component", "update")
-	platforms = set("youtube", "tiktok", "instagram", "facebook", "x", "yt-dlp", "ffmpeg", "deno", "keepin")
-	stages    = set(
+	platforms = set("youtube", "tiktok", "instagram", "facebook", "x", "douyin", "bilibili", "bstation", "threads", "pinterest",
+		"shopee", "rednote", "yt-dlp", "ffmpeg", "deno", "keepin")
+	stages = set(
 		// job states
 		"waiting", "looking", "tool", "action", "download", "mux", "convert", "verify", "finalize", "paused", "network",
 		"done", "failed", "canceled",

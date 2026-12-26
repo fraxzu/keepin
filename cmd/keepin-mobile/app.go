@@ -548,8 +548,9 @@ func (a *app) replaceInput(text string) {
 	a.syncField()
 }
 
-// platforms are those shown as supported, in the web app's order.
-var platforms = []link.Platform{link.TikTok, link.Instagram, link.X, link.Facebook, link.YouTube}
+// platforms are those shown as supported: the web app's first, in its order.
+var platforms = []link.Platform{link.TikTok, link.Instagram, link.X, link.Facebook, link.YouTube,
+	link.Threads, link.Pinterest, link.Douyin, link.Bilibili, link.Bstation, link.Shopee, link.RedNote}
 
 func (a *app) reads(p link.Platform) bool {
 	e, ok := a.engine.(interface{ Reads(link.Platform) bool })

@@ -104,11 +104,11 @@ func newEngine() nativeEngine { return newEngineFor(nil) }
 func newEngineFor(ph device) nativeEngine {
 	e := engine.New(hostfs.Local{})
 	e.MaxChunk = maxChunk
-	// These two are read here, and share the connections that a change of
+	// These two are read here too, and share the connections that a change of
 	// network closes.
 	tk, fb := tikwm.New(), facebook.New()
 	tk.HTTP.Transport, fb.HTTP.Transport = e.YouTube.HTTP.Transport, e.YouTube.HTTP.Transport
-	e.Readers = map[link.Platform]engine.Reader{link.TikTok: tk, link.Facebook: fb}
+	e.Readers[link.TikTok], e.Readers[link.Facebook] = tk, fb
 	if mp3.Available() {
 		e.MP3 = mp3.Convert
 	}

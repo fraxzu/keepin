@@ -21,7 +21,16 @@ const (
 	Facebook  Platform = "facebook"
 	X         Platform = "x"
 	Douyin    Platform = "douyin"
+	Bilibili  Platform = "bilibili"
+	Bstation  Platform = "bstation"
+	Threads   Platform = "threads"
+	Pinterest Platform = "pinterest"
+	Shopee    Platform = "shopee"
+	RedNote   Platform = "rednote"
 )
+
+// All is every platform, in the order they are named to the user.
+var All = []Platform{YouTube, TikTok, Instagram, Facebook, X, Threads, Pinterest, Douyin, Bilibili, Bstation, Shopee, RedNote}
 
 // Name returns the platform's display name.
 func (p Platform) Name() string {
@@ -38,6 +47,18 @@ func (p Platform) Name() string {
 		return "X"
 	case Douyin:
 		return "Douyin"
+	case Bilibili:
+		return "Bilibili"
+	case Bstation:
+		return "Bstation"
+	case Threads:
+		return "Threads"
+	case Pinterest:
+		return "Pinterest"
+	case Shopee:
+		return "Shopee Video"
+	case RedNote:
+		return "RedNote"
 	}
 	return string(p)
 }
@@ -152,7 +173,7 @@ func Parse(raw string) (Link, error) {
 // there is one, is the media ID.
 var shapes = map[Platform][]*regexp.Regexp{
 	TikTok: {
-		regexp.MustCompile(`^(?:www\.|m\.)?tiktok\.com/@[^/]+/video/(\d+)/?$`),
+		regexp.MustCompile(`^(?:www\.|m\.)?tiktok\.com/@[^/]+/(?:video|photo)/(\d+)/?$`),
 		regexp.MustCompile(`^(?:www\.|m\.)?tiktok\.com/(?:v|embed/v2|embed)/(\d+)(?:\.html)?/?$`),
 		regexp.MustCompile(`^(?:www\.)?tiktok\.com/t/[A-Za-z0-9]+/?$`),
 		regexp.MustCompile(`^(?:vm|vt)\.tiktok\.com/[A-Za-z0-9]+/?$`),
@@ -178,18 +199,50 @@ var shapes = map[Platform][]*regexp.Regexp{
 		regexp.MustCompile(`^(?:www\.|m\.)?douyin\.com/(?:share/)?video/(\d+)/?$`),
 		regexp.MustCompile(`^(?:www\.|m\.)?iesdouyin\.com/share/video/(\d+)/?$`),
 	},
+	Bilibili: {
+		regexp.MustCompile(`^(?:www\.|m\.)?bilibili\.com/(?:en/)?video/(BV1[0-9A-Za-z]{9}|av\d+)/?$`),
+		regexp.MustCompile(`^b23\.tv/(BV1[0-9A-Za-z]{9}|av\d+)/?$`),
+		regexp.MustCompile(`^b23\.tv/[0-9A-Za-z]+/?$`),
+	},
+	Bstation: {
+		regexp.MustCompile(`^(?:www\.|m\.)?bilibili\.tv/(?:[a-z]{2}/)?video/(\d+)/?$`),
+		regexp.MustCompile(`^(?:www\.|m\.)?bilibili\.tv/(?:[a-z]{2}/)?play/\d+/(\d+)/?$`),
+		regexp.MustCompile(`^bili\.im/[0-9A-Za-z]+/?$`),
+	},
+	Threads: {
+		regexp.MustCompile(`^(?:www\.)?threads\.(?:com|net)/@[A-Za-z0-9._]+/post/([A-Za-z0-9_-]+)(?:/(?:embed|media))?/?$`),
+		regexp.MustCompile(`^(?:www\.)?threads\.(?:com|net)/t/([A-Za-z0-9_-]+)(?:/embed)?/?$`),
+	},
+	Pinterest: {
+		regexp.MustCompile(`^(?:[a-z]{2,3}\.)?pinterest\.[a-z.]{2,6}/pin/(?:[^/]*--)?(\d+)(?:/sent)?/?$`),
+		regexp.MustCompile(`^pin\.it/[0-9A-Za-z]+/?$`),
+	},
+	Shopee: {
+		regexp.MustCompile(`^sv\.shopee\.[a-z.]{2,6}/share-video/([A-Za-z0-9_-]{22})(?:==|%3D%3D)?/?$`),
+		regexp.MustCompile(`^[a-z]{2}\.shp\.ee/[0-9A-Za-z]+/?$`),
+	},
+	RedNote: {
+		regexp.MustCompile(`^(?:www\.)?(?:xiaohongshu|rednote)\.com/(?:explore|discovery/item)/([0-9a-f]{24})/?$`),
+		regexp.MustCompile(`^xhslink\.(?:com|cn)/(?:[a-z]/)?[0-9A-Za-z]+/?$`),
+	},
 }
 
-// parseOther checks a link of a platform read through yt-dlp. Its query is
-// kept only where it names the media (Facebook's ?v=); tracking parameters
-// go.
+// part is the number of one part of a Bilibili video.
+var part = regexp.MustCompile(`^[1-9]\d{0,3}$`)
+
+// parseOther checks a link of a platform other than YouTube. Its query is
+// kept only where it names the media (Facebook's ?v=) or opens it;
+// tracking parameters go.
 func parseOther(p Platform, host string, u *url.URL) (Link, error) {
 	// Douyin's site opens a video over the page it was found on, and its
 	// address bar then says so in the query only.
 	if v := u.Query().Get("modal_id"); p == Douyin && v != "" && strings.Trim(v, "0123456789") == "" {
 		host, u = "www.douyin.com", &url.URL{Path: "/video/" + v}
 	}
-	path := strings.TrimSuffix(host+u.EscapedPath(), "")
+	path := host + u.EscapedPath()
+	if p == TikTok && strings.HasPrefix(u.Path, "/shortdrama/") {
+		return Link{}, apperr.New(apperr.NotGiven, "TikTok gives no file of its short dramas")
+	}
 	var id string
 	matched := false
 	for _, re := range shapes[p] {
@@ -212,7 +265,30 @@ func parseOther(p Platform, host string, u *url.URL) (Link, error) {
 		}
 		id, query = v, "v="+v
 	}
-	clean := url.URL{Scheme: "https", Host: host, Path: u.Path, RawQuery: query}
+	path = u.Path
+	switch {
+	case p == Bilibili && id != "":
+		// The same video, whichever of the site's addresses it was found at.
+		host, path = "www.bilibili.com", "/video/"+id+"/"
+		// One video can have several parts, each with a page number.
+		if n := u.Query().Get("p"); n != "1" && part.MatchString(n) {
+			query = "p=" + n
+		}
+	case p == Pinterest && id != "":
+		host, path = "www.pinterest.com", "/pin/"+id+"/"
+	case p == Shopee && id != "":
+		path = "/share-video/" + id + "=="
+	case p == RedNote && id != "":
+		// The site opens a post only with the token its share link carries.
+		q := url.Values{}
+		for _, k := range []string{"xsec_token", "xsec_source"} {
+			if v := u.Query().Get(k); v != "" {
+				q.Set(k, v)
+			}
+		}
+		query = q.Encode()
+	}
+	clean := url.URL{Scheme: "https", Host: host, Path: path, RawQuery: query}
 	return Link{Platform: p, URL: clean.String(), ID: id}, nil
 }
 
@@ -240,13 +316,38 @@ var domains = []struct {
 	{"twitter.com", X},
 	{"douyin.com", Douyin},
 	{"iesdouyin.com", Douyin},
+	{"bilibili.com", Bilibili},
+	{"b23.tv", Bilibili},
+	{"bilibili.tv", Bstation},
+	{"bili.im", Bstation},
+	{"threads.com", Threads},
+	{"threads.net", Threads},
+	{"pin.it", Pinterest},
+	{"shp.ee", Shopee},
+	{"xiaohongshu.com", RedNote},
+	{"rednote.com", RedNote},
+	{"xhslink.com", RedNote},
+	{"xhslink.cn", RedNote},
 }
+
+// Two sites have a domain in each country. Shopee's shop itself is not a
+// platform: only its video pages are.
+var (
+	pinterest = regexp.MustCompile(`^(?:[a-z]{2,3}\.)?pinterest\.(?:com|at|ca|ch|cl|co\.kr|co\.uk|com\.au|com\.mx|de|dk|es|fr|ie|it|jp|nz|ph|pt|ru|se)$`)
+	shopee    = regexp.MustCompile(`^sv\.shopee\.(?:co\.id|co\.th|com\.br|com\.my|ph|sg|tw|vn)$`)
+)
 
 func platformOf(host string) (Platform, bool) {
 	for _, d := range domains {
 		if host == d.domain || strings.HasSuffix(host, "."+d.domain) {
 			return d.platform, true
 		}
+	}
+	switch {
+	case pinterest.MatchString(host):
+		return Pinterest, true
+	case shopee.MatchString(host):
+		return Shopee, true
 	}
 	return "", false
 }

@@ -103,8 +103,9 @@ type Engine struct {
 	// YtDlp reads TikTok, Instagram, Facebook and X, and YouTube when its
 	// native route cannot read an answer. Nil: those need yt-dlp.
 	YtDlp *ytdlp.Client
-	// Readers read the public posts of a platform on a host without YtDlp
-	// (Android). A platform without one goes through YtDlp.
+	// Readers read the public posts of a platform without YtDlp: those of
+	// siteReaders everywhere, more where a host adds them (Android). A
+	// platform without one goes through YtDlp.
 	Readers map[link.Platform]Reader
 	// Tools leases installed components (FFmpeg for MP3); Runner runs
 	// them. Nil Tools: MP3 needs FFmpeg.
@@ -116,6 +117,8 @@ type Engine struct {
 	// PlaysH265 tells whether the device has a decoder for H.265; nil: it
 	// has. Asked only where a video is offered in it.
 	PlaysH265 func() bool
+	// PlaysAV1 is the same for AV1.
+	PlaysAV1 func() bool
 
 	// networks counts the changes NetworkChanged was told of.
 	networks atomic.Int64
@@ -154,9 +157,11 @@ func New(st Storage) *Engine {
 		// every retry would otherwise share.
 		HTTP2: &http.HTTP2Config{SendPingTimeout: 15 * time.Second, PingTimeout: 10 * time.Second},
 	}}
+	yt := youtube.New()
 	return &Engine{
 		Storage:       st,
-		YouTube:       youtube.New(),
+		YouTube:       yt,
+		Readers:       siteReaders(yt.HTTP.Transport),
 		Downloader:    transfer.New(media),
 		HTTP:          &http.Client{Timeout: 20 * time.Second},
 		ProgressEvery: 250 * time.Millisecond,
@@ -253,8 +258,14 @@ func (e *Engine) Lookup(ctx context.Context, text string) (*Lookup, error) {
 	if err != nil && e.YtDlp == nil {
 		return nil, err // the reason, not a component nobody can install
 	}
+	first := err
 	m, err = e.viaYtDlp(ctx, l)
 	if err != nil {
+		// What no client can play is told as YouTube told it, not as the
+		// fallback's failure.
+		if apperr.CodeOf(first) == apperr.Unavailable && ctx.Err() == nil && apperr.CodeOf(err) != apperr.ToolRequired && !isRefusalErr(err) {
+			return nil, first
+		}
 		// A component still to install is asked for (the user can say
 		// Nanti); any other failure of the fallback keeps what the native
 		// route read.
@@ -287,12 +298,17 @@ func (e *Engine) Lookup(ctx context.Context, text string) (*Lookup, error) {
 // options lists the options of m, those marked that this device cannot play.
 func (e *Engine) options(m *platform.Media) []planner.Option {
 	opts := planner.Options(m)
-	h265 := func(o planner.Option) bool { return planner.IsH265(o.VideoCodec) }
-	if e.PlaysH265 != nil && slices.ContainsFunc(opts, h265) && !e.PlaysH265() {
+	lacks := func(plays func() bool, is func(codec string) bool) {
+		of := func(o planner.Option) bool { return o.Kind == planner.Video && is(o.VideoCodec) }
+		if plays == nil || !slices.ContainsFunc(opts, of) || plays() {
+			return
+		}
 		for i := range opts {
-			opts[i].NoDecoder = h265(opts[i])
+			opts[i].NoDecoder = opts[i].NoDecoder || of(opts[i])
 		}
 	}
+	lacks(e.PlaysH265, planner.IsH265)
+	lacks(e.PlaysAV1, planner.IsAV1)
 	return opts
 }
 
