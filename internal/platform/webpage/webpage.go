@@ -83,7 +83,14 @@ func Resolve(ctx context.Context, hc *http.Client, l link.Link, header map[strin
 			if err := status(name, res.StatusCode); err != nil {
 				return l, err
 			}
-			break // a page, not a redirect
+			// A page, not a redirect: it can be the site's own of an error.
+			switch path := res.Request.URL.Path; {
+			case strings.HasPrefix(path, "/404"):
+				return l, apperr.New(apperr.Unavailable, "%s does not show the post", name)
+			case strings.HasPrefix(path, "/login"):
+				return l, apperr.New(apperr.Restricted, "%s asks to sign in", name)
+			}
+			break
 		}
 		next, err := res.Location()
 		if err != nil {

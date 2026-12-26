@@ -172,7 +172,7 @@ func TestFailures(t *testing.T) {
 		"unauthorized":    {answers: []string{"!401", good}, code: apperr.SourceRefused, refusal: apperr.Unauthorized, asked: 1},
 		"down":            {answers: []string{"!502", good}, code: apperr.ServiceDown, asked: 1},
 		"not JSON":        {answers: []string{"<html>", good}, code: apperr.ServiceDown, asked: 1},
-		"unreadable post": {answers: []string{`{"code":-1,"msg":"Url parsing is failed! Please check url."}`, good}, code: apperr.Unavailable, asked: 1},
+		"unreadable post": {answers: []string{`{"code":-1,"msg":"Url parsing is failed! Please check url."}`, good}, code: apperr.NotGiven, asked: 1},
 		"empty list":      {answers: []string{`{"code":0,"data":[]}`}, code: apperr.Unavailable, asked: 1},
 		"another post":    {answers: []string{post("7311111111111111111", "42")}, code: apperr.Unavailable, asked: 1},
 		"slideshow":       {answers: []string{post(`"duration":3`, `"images":["https://a/1.jpg"]`)}, code: apperr.NoVideo, asked: 1},

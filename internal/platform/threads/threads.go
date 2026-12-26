@@ -28,6 +28,9 @@ func New() *Client {
 		if webpage.OnHost(u, append([]string{"threads.com", "threads.net"}, media...)...) {
 			return nil
 		}
+		if webpage.OnHost(u, "instagram.com") {
+			return apperr.New(apperr.Restricted, "Threads asks to sign in")
+		}
 		return apperr.New(apperr.Unsupported, "the link led away from Threads")
 	})}
 }

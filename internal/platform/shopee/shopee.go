@@ -24,7 +24,7 @@ type Client struct{ HTTP *http.Client }
 // New returns a client that keeps no cookies.
 func New() *Client {
 	return &Client{HTTP: webpage.Client(func(u *url.URL) error {
-		if l, err := link.Parse(u.String()); err == nil && l.Platform == link.Shopee || webpage.OnHost(u, "susercontent.com") {
+		if l, err := link.Parse(u.String()); err == nil && u.Scheme == "https" && l.Platform == link.Shopee || webpage.OnHost(u, "susercontent.com") {
 			return nil
 		}
 		return apperr.New(apperr.Unsupported, "the link led away from Shopee Video")
