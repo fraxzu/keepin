@@ -198,7 +198,9 @@ reader. YouTube goes through yt-dlp on Android only after the native route
 is answered with the bot check, is refused by the media server, or has a
 technical mismatch. Windows sets no
 readers and keeps using the yt-dlp component. To move to another yt-dlp,
-change its URL and SHA-256 in `cmd/keepin-mobile/fetch/main.go`, and
+change its URL and SHA-256 in `cmd/keepin-mobile/fetch/main.go`, run the
+fetch, which stops when a site it keeps (`fetch/trim.go`) needs a module it
+leaves out, look up a post of Instagram and of X, and change
 `bgWebVersion` in `cmd/keepin-mobile/botguard.go` to the version of its "web"
 client.
 

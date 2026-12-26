@@ -56,8 +56,10 @@ The installer and the portable ZIP carry `LICENSE-MIT`, `LICENSE-GPL` and
 this file beside `Keepin.exe`. `keepin-release.exe`, the owner's release
 tool, uses only the Go standard library and is not distributed.
 
-The APK of Keepin for Android does carry these, unmodified, fetched at build time
-by `cmd/keepin-mobile/fetch`. License texts for Python, yt-dlp, yt-dlp-ejs and
+The APK of Keepin for Android does carry these, fetched at build time by
+`cmd/keepin-mobile/fetch`. Python and yt-dlp come without the parts Keepin does
+not use, and yt-dlp's list of sites (`lazy_extractors.py`) without those left
+out; nothing else in them is changed. License texts for Python, yt-dlp, yt-dlp-ejs and
 certifi are inside its `assets/keepinpy.zip`, LAME's is
 `assets/LAME-COPYING.txt`, QuickJS-NG's is `assets/QUICKJS-LICENSE.txt`, and
 this file and Keepin's own licenses are in `assets` too:

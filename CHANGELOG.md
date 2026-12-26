@@ -32,8 +32,14 @@ keeps every version there listed here.
 - Android: the Download page says that a link can come from another app's Share
   button.
 
+### Changed
+
+- The APK is 3 MB smaller: 18.7 MB, from 21.7 MB. It carried parts of yt-dlp
+  and Python that Keepin never uses.
+
 ### Fixed
 
+- Android: the keyboard no longer covers the actions of a download.
 - Android: a Facebook video could be saved in AV1 on a phone that has no AV1
   decoder, so that its gallery could not open it. Such a phone now gets H.264
   by itself, and formats that may not play everywhere say so.
