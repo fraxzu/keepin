@@ -54,6 +54,8 @@ keeps every version there listed here.
 
 ## [0.5.3] - 2026-12-26
 
+Not released on its own: 0.5.4 is the first release with these changes.
+
 ### Fixed
 
 - YouTube videos of which only 360p was offered are now offered in every
@@ -337,8 +339,8 @@ First public beta for Windows 10 and 11 (x64).
 - See the release's `KNOWN-ISSUES.md` for the full list.
 
 [Unreleased]: https://github.com/fraxzu/keepin/compare/v0.5.4...HEAD
-[0.5.4]: https://github.com/fraxzu/keepin/compare/v0.5.3...v0.5.4
-[0.5.3]: https://github.com/fraxzu/keepin/compare/v0.5.2...v0.5.3
+[0.5.4]: https://github.com/fraxzu/keepin/compare/v0.5.2...v0.5.4
+[0.5.3]: https://github.com/fraxzu/keepin/compare/v0.5.2...v0.5.4
 [0.5.2]: https://github.com/fraxzu/keepin/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/fraxzu/keepin/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/fraxzu/keepin/compare/v0.5.0-beta.4...v0.5.0
