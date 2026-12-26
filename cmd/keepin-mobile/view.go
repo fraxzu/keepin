@@ -2,6 +2,7 @@ package main
 
 import (
 	"math"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -344,6 +345,25 @@ func segments[T comparable](label string, values []T, name func(T) string, now f
 type sheet struct {
 	open *ui.Signal[bool]
 	body *ui.Signal[*sheetBody]
+	pace *pace
+}
+
+// pace keeps frames coming while the sheet follows a finger. MyGo asks for the
+// next frame ahead only for what scrolls or animates: a sheet dragged would
+// ask as each move arrives, and miss about every third refresh of the display.
+type pace struct {
+	loop  *ui.FrameLoop
+	moved time.Time
+}
+
+func (p *pace) start() {
+	p.loop = ui.OnFrame(func(f ui.Frame) bool { return f.Now.Sub(p.moved) < 100*time.Millisecond })
+}
+
+// move tells that the sheet moved, at now.
+func (p *pace) move(now time.Time) {
+	p.moved = now
+	p.loop.Start()
 }
 
 type sheetBody struct {
@@ -352,7 +372,7 @@ type sheetBody struct {
 }
 
 func newSheet() sheet {
-	return sheet{ui.NewSignal(false), ui.NewSignal[*sheetBody](nil)}
+	return sheet{ui.NewSignal(false), ui.NewSignal[*sheetBody](nil), &pace{}}
 }
 
 func (h sheet) show(label string, content func()) {
@@ -371,7 +391,10 @@ func (h sheet) view() {
 			c.CloseToast(toastID)
 		}
 	})
+	h.pace.start()
 	mobile.Sheet(h.open, mobile.SheetOptions{DetentsFunc: func() []float32 {
+		// MyGo asks for the heights again with each move of the finger.
+		h.pace.move(c.Now())
 		// As high as what it holds, which scrolls past most of the window.
 		window := max(c.Size().Get().Height, 1)
 		return []float32{min((tall.Get()+28+c.SafeArea().Get().Bottom)/window, 0.9)}

@@ -40,6 +40,8 @@ keeps every version there listed here.
 ### Fixed
 
 - Android: the keyboard no longer covers the actions of a download.
+- Android: a panel that comes up from the bottom follows the finger evenly. It
+  missed about every third frame of the display.
 - Android: a Facebook video could be saved in AV1 on a phone that has no AV1
   decoder, so that its gallery could not open it. Such a phone now gets H.264
   by itself, and formats that may not play everywhere say so.

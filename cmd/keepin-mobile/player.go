@@ -153,7 +153,9 @@ var black = s.Hex("#000000")
 // Picture shows the video, and the file's saved picture until its first frame
 // is there. Sound keeps that picture.
 func (p *playback) Picture() {
-	ui.ZStack().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(black)).Children(func() {
+	// No background here or around it: the hole for Android's view, itself
+	// black, would only take the paint away again, with each frame.
+	ui.ZStack().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		p.nativePlayer.Picture()
 		// MyGo rounds the hole for Android's view up to whole pixels and the
 		// view down: without these the window shows through at the edge.
@@ -291,7 +293,7 @@ func (a *app) playerSheet(p *playback) {
 	ui.OnCleanup(func() { a.stopPlaying(p) })
 	here := func() bool { return a.player.now.Get() == p }
 	fails := func() bool { return p.failed.Get() != "" }
-	ui.ZStack().Style(s.Width(s.Fill), s.Radius(16), s.Overflow(s.Clip), s.Background(black), s.Dynamic(func() s.Attr {
+	ui.ZStack().Style(s.Width(s.Fill), s.Radius(16), s.Overflow(s.Clip), s.Dynamic(func() s.Attr {
 		window := c.Size().Get()
 		wide := min(window.Width, maxWidth) - 2*gutter
 		// Room for the words and buttons below.
