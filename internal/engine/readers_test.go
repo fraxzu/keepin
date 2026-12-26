@@ -171,3 +171,44 @@ func TestAV1WithoutADecoder(t *testing.T) {
 		}
 	}
 }
+
+type failingReader struct{ err error }
+
+func (r failingReader) Fetch(context.Context, link.Link) (*platform.Media, error) { return nil, r.err }
+
+// The service that finds TikTok's videos on Android blocks some networks:
+// TikTok itself is asked then, once. What the service says of the post ends it.
+func TestTikTokWithoutItsService(t *testing.T) {
+	const page = "https://www.tiktok.com/@a/video/7311111111111111111"
+	out := `{"_type":"video","id":"7311111111111111111","webpage_url":"` + page + `","title":"Klip","duration":4,"formats":[` +
+		`{"format_id":"h264_540p","url":"https://v16-webapp-prime.tiktok.com/v","protocol":"https","ext":"mp4","vcodec":"h264","acodec":"aac","width":576,"height":1024,"filesize":100000}]}`
+	ft := &fakeTools{ytdlp: map[string]string{page: out}}
+	e := New(portableStorage{})
+	e.Runner, e.Tools = ft, tools{components.YtDlp: true}
+	yt := &ytdlp.Client{Runner: ft, Tools: e.Tools.(tools)}
+	forbidden := &apperr.Error{Code: apperr.SourceRefused, Refusal: apperr.Forbidden, Detail: "tikwm answered 403"}
+
+	for _, err := range []error{forbidden, apperr.New(apperr.RateLimited, "x"), apperr.New(apperr.ServiceDown, "x")} {
+		ft.ytRuns, e.YtDlp = 0, yt
+		e.Readers = map[link.Platform]Reader{link.TikTok: failingReader{err}}
+		lk, got := e.Lookup(context.Background(), page)
+		if got != nil || lk.Media.Route != ytdlp.Route || ft.ytRuns != 1 {
+			t.Fatalf("%v: %+v %v, %d runs", err, lk, got, ft.ytRuns)
+		}
+		e.YtDlp = nil
+		if _, got := e.Lookup(context.Background(), page); !errors.Is(got, err) {
+			t.Errorf("without yt-dlp: %v, want %v", got, err)
+		}
+	}
+
+	ft.ytRuns, e.YtDlp = 0, yt
+	e.Readers[link.TikTok] = failingReader{apperr.New(apperr.NotGiven, "x")}
+	if _, err := e.Lookup(context.Background(), page); !apperr.Is(err, apperr.NotGiven) || ft.ytRuns != 0 {
+		t.Errorf("not given: %v after %d runs", err, ft.ytRuns)
+	}
+	// Other platforms' readers have no such service.
+	e.Readers[link.Facebook] = failingReader{forbidden}
+	if _, err := e.Lookup(context.Background(), "https://www.facebook.com/watch/?v=1234567890"); !errors.Is(err, forbidden) || ft.ytRuns != 0 {
+		t.Errorf("Facebook: %v after %d runs", err, ft.ytRuns)
+	}
+}

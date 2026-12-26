@@ -47,6 +47,8 @@ keeps every version there listed here.
   by itself, and formats that may not play everywhere say so.
 - YouTube videos made for children were called unavailable. They are now
   looked up a second time in the way the bot check already used.
+- Android: TikTok could not be used on a network that tikwm.com blocks, and the
+  message blamed TikTok ("HTTP 403"). Keepin now asks TikTok itself then.
 - An episode of TikTok's short dramas was called removed. Keepin now says that
   TikTok does not give it.
 

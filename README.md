@@ -291,7 +291,8 @@ versions, never links, titles or paths. You can view and export them in
 Settings before you share anything.
 
 The Android app finds TikTok videos through tikwm.com, so that service
-receives the TikTok links you look up there. The Windows app does not use it.
+receives the TikTok links you look up there. When it does not answer, Keepin
+asks TikTok itself. The Windows app does not use tikwm.com.
 Android's backup leaves Keepin's data out.
 
 ## Build from source

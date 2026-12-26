@@ -241,7 +241,10 @@ func (e *Engine) Lookup(ctx context.Context, text string) (*Lookup, error) {
 		}
 	}
 	if r := e.Readers[l.Platform]; r != nil && l.Platform != link.YouTube {
-		if m, err = r.Fetch(ctx, l); err != nil {
+		if m, err = r.Fetch(ctx, l); l.Platform == link.TikTok && e.YtDlp != nil && serviceFails(err) {
+			m, err = e.viaYtDlp(ctx, l)
+		}
+		if err != nil {
 			return nil, err
 		}
 		opts := e.options(m)
@@ -395,6 +398,17 @@ func (e *Engine) viaYtDlp(ctx context.Context, l link.Link) (*platform.Media, er
 		return nil, apperr.NeedTool(string(components.YtDlp), "%s is read through yt-dlp", l.Platform.Name())
 	}
 	return e.YtDlp.Fetch(ctx, l)
+}
+
+// serviceFails tells that the service which finds TikTok's videos on Android
+// (tikwm) does not answer this device, as one that blocks its network: the post
+// itself, which yt-dlp asks TikTok for, says nothing of that.
+func serviceFails(err error) bool {
+	switch apperr.CodeOf(err) {
+	case apperr.SourceRefused, apperr.RateLimited, apperr.ServiceDown:
+		return true
+	}
+	return false
 }
 
 // afterRefusal is the failure to tell when YouTube refused the native route
