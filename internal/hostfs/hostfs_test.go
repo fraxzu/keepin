@@ -64,11 +64,11 @@ func TestPlayOnlyMediaFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	for n, ok := range map[string]bool{"a.mp4": true, "b.MP3": true, "c.exe": false, "d.mp4.lnk": false, "e": false, "f.mp4": false, "gone.mp4": false} {
-		if err := mediaFile(filepath.Join(dir, n)); (err == nil) != ok {
+		if err := MediaFile(filepath.Join(dir, n)); (err == nil) != ok {
 			t.Errorf("%s: %v", n, err)
 		}
 	}
-	if mediaFile("a.mp4") == nil || mediaFile("https://x.test/a.mp4") == nil {
+	if MediaFile("a.mp4") == nil || MediaFile("https://x.test/a.mp4") == nil {
 		t.Error("a path that is not absolute was taken")
 	}
 }

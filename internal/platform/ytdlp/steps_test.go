@@ -77,15 +77,15 @@ func inTurn(t *testing.T, runs ...run) *seqRunner {
 }
 
 func TestFetchNotesTheFallbackSteps(t *testing.T) {
-	minted := func(context.Context, string) (POTResult, error) {
-		return POTResult{VisitorData: "secret-visitor", StreamingPOT: "secret-gvs", PlayerPOT: "secret-player"}, nil
+	minted := func(context.Context, string) (string, error) {
+		return "secret-token", nil
 	}
-	failed := func(context.Context, string) (POTResult, error) {
-		return POTResult{}, errors.New("secret-script at https://example.invalid/" + ytID)
+	failed := func(context.Context, string) (string, error) {
+		return "", errors.New("secret-script at https://example.invalid/" + ytID)
 	}
 	for _, c := range []struct {
 		name     string
-		pot      func(context.Context, string) (POTResult, error)
+		pot      func(context.Context, string) (string, error)
 		families bool
 		js       bool
 		runs     []run
@@ -149,7 +149,7 @@ func TestCanceledFallbackSteps(t *testing.T) {
 	ctx, cancel = context.WithCancel(ctx)
 	defer cancel()
 	cl.Runner = inTurn(t)
-	cl.POTProvider = func(ctx context.Context, _ string) (POTResult, error) { cancel(); return POTResult{}, ctx.Err() }
+	cl.POTProvider = func(ctx context.Context, _ string) (string, error) { cancel(); return "", ctx.Err() }
 	if _, err := cl.Fetch(ctx, parse(t, ytPage)); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v", err)
 	}
@@ -187,9 +187,9 @@ func TestOtherPlatformsNoteNoStep(t *testing.T) {
 		r := &fakeRunner{err: map[string]string{page: "ERROR: [x] HTTP Error 403\n"}, exit: map[string]int{page: 1}}
 		cl := client(r, nil, components.YtDlp)
 		cl.RetryIPFamilies = true
-		cl.POTProvider = func(context.Context, string) (POTResult, error) {
+		cl.POTProvider = func(context.Context, string) (string, error) {
 			t.Errorf("%s: BotGuard asked", page)
-			return POTResult{}, nil
+			return "", nil
 		}
 		if _, err := cl.Fetch(ctx, parse(t, page)); !apperr.Is(err, apperr.SourceRefused) || len(r.calls) != 1 {
 			t.Fatalf("%s: err = %v, runs = %d", page, err, len(r.calls))

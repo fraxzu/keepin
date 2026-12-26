@@ -9,13 +9,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
-
-	"keepin.my.id/desktop/internal/link"
-	"keepin.my.id/desktop/internal/platform/ytdlp"
 )
 
 const (
@@ -24,11 +20,6 @@ const (
 	bgAPIKey    = "AIzaSyDyT5W0Jh49F30Pqqtyfdf7pDLFKLJoAnw"
 	bgUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 	bgMaxBody   = 4 << 20
-
-	// bgWebVersion is the version of yt-dlp's own "web" client, which uses
-	// the visitor: change it with the yt-dlp in the app.
-	bgWebVersion = "2.20260708.00.00"
-	bgMaxVisitor = 1 << 20
 )
 
 // botGuard mints cookie-less BotGuard PO tokens through Android's offline
@@ -48,12 +39,10 @@ type botGuard struct {
 	resets  int // a session fetched across a reset is not kept
 }
 
-// bgSession is an integrity token and the visitor its PO tokens are for,
-// kept in memory only.
+// bgSession is an integrity token, kept in memory only.
 type bgSession struct {
-	token   string
-	visitor string
-	until   time.Time
+	token string
+	until time.Time
 }
 
 func newBotGuard(hc *http.Client, ph device) *botGuard {
@@ -69,45 +58,31 @@ func newBotGuard(hc *http.Client, ph device) *botGuard {
 	}
 }
 
-func (b *botGuard) pot(ctx context.Context, videoID string) (ytdlp.POTResult, error) {
+// pot mints a PO token bound to the video.
+func (b *botGuard) pot(ctx context.Context, videoID string) (string, error) {
 	if b == nil || b.snapshot == nil || b.mint == nil {
-		return ytdlp.POTResult{}, errors.New("botguard: not configured")
+		return "", errors.New("botguard: not configured")
 	}
 	b.once.Do(func() { b.turn = make(chan struct{}, 1) })
 	select {
 	case b.turn <- struct{}{}:
 		defer func() { <-b.turn }()
 	case <-ctx.Done():
-		return ytdlp.POTResult{}, ctx.Err()
+		return "", ctx.Err()
 	}
 	s, fresh, err := b.session(ctx)
 	if err != nil {
-		return ytdlp.POTResult{}, err
+		return "", err
 	}
-	streamingPOT, err := b.mint(ctx, s.token, extractVisitorID(s.visitor))
+	pot, err := b.mint(ctx, s.token, videoID)
 	if err != nil && !fresh {
 		b.reset()
-		s, _, err = b.session(ctx)
-		if err != nil {
-			return ytdlp.POTResult{}, err
+		if s, _, err = b.session(ctx); err != nil {
+			return "", err
 		}
-		streamingPOT, err = b.mint(ctx, s.token, extractVisitorID(s.visitor))
+		pot, err = b.mint(ctx, s.token, videoID)
 	}
-	if err != nil {
-		return ytdlp.POTResult{}, err
-	}
-	playerPOT := ""
-	if videoID != "" {
-		playerPOT, err = b.mint(ctx, s.token, videoID)
-		if err != nil {
-			return ytdlp.POTResult{}, err
-		}
-	}
-	return ytdlp.POTResult{
-		VisitorData:  s.visitor,
-		StreamingPOT: streamingPOT,
-		PlayerPOT:    playerPOT,
-	}, nil
+	return pot, err
 }
 
 // session returns the cached session, or a new one with fresh true. The
@@ -122,9 +97,6 @@ func (b *botGuard) session(ctx context.Context) (s bgSession, fresh bool, err er
 	b.cacheMu.Unlock()
 	if s.token != "" && now().Round(0).Before(s.until) {
 		return s, false, nil
-	}
-	if s.visitor, err = b.newVisitor(ctx); err != nil {
-		return bgSession{}, false, err
 	}
 	interp, program, globalName, err := b.create(ctx)
 	if err != nil {
@@ -165,36 +137,6 @@ func (b *botGuard) reset() {
 	defer b.cacheMu.Unlock()
 	b.cached = bgSession{}
 	b.resets++
-}
-
-// newVisitor asks YouTube for a signed-out web visitor. The tokens are for
-// web clients, so the native route's visitor does not fit them.
-func (b *botGuard) newVisitor(ctx context.Context) (string, error) {
-	var ans struct {
-		ResponseContext struct {
-			VisitorData string `json:"visitorData"`
-		} `json:"responseContext"`
-	}
-	body := map[string]any{"context": map[string]any{"client": map[string]any{
-		"clientName":       "WEB",
-		"clientVersion":    bgWebVersion,
-		"hl":               "en",
-		"timeZone":         "UTC",
-		"utcOffsetMinutes": 0,
-	}}}
-	err := b.post(ctx, "/youtubei/v1/visitor_id?prettyPrint=false", map[string]string{
-		"Content-Type":             "application/json",
-		"Origin":                   bgBaseURL,
-		"X-YouTube-Client-Name":    "1",
-		"X-YouTube-Client-Version": bgWebVersion,
-	}, body, bgMaxVisitor, &ans)
-	if err != nil {
-		return "", err
-	}
-	if ans.ResponseContext.VisitorData == "" {
-		return "", errors.New("botguard: no visitor ID")
-	}
-	return ans.ResponseContext.VisitorData, nil
 }
 
 func (b *botGuard) create(ctx context.Context) (interpreterJS, program, globalName string, err error) {
@@ -331,29 +273,4 @@ func firstString(raw json.RawMessage) string {
 		}
 	}
 	return ""
-}
-
-// extractVisitorID decodes the 11-character visitor ID from raw visitorData
-// to match yt-dlp's default WebPoPCSP GVS binding (pot/utils.py), falling
-// back to the raw visitorData string if decoding fails.
-func extractVisitorID(visitorData string) string {
-	if visitorData == "" {
-		return ""
-	}
-	s, err := url.QueryUnescape(visitorData)
-	if err != nil {
-		s = visitorData
-	}
-	s = strings.TrimRight(s, "=")
-	b, err := base64.RawURLEncoding.DecodeString(s)
-	if err != nil {
-		return visitorData
-	}
-	if len(b) >= 13 {
-		id := string(b[2:13])
-		if link.ValidVideoID(id) {
-			return id
-		}
-	}
-	return visitorData
 }

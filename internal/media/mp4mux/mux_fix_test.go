@@ -437,3 +437,31 @@ func TestCollectFragmentZeroFlagsFallsBackToNALUKeyframes(t *testing.T) {
 		t.Fatalf("HEVC CRA = (%v, %v), want (true, true)", sync, ok)
 	}
 }
+
+// An H.265 file (TikTok's HD) is copied as it is: samples, key frames and
+// the sample entry with its parameter sets, under the name the source gave.
+func TestMuxH265(t *testing.T) {
+	entry := func(path string) []byte {
+		var b bytes.Buffer
+		if err := readMP4(t, path).Moov.Trak.Mdia.Minf.Stbl.Stsd.Children[0].Encode(&b); err != nil {
+			t.Fatal(err)
+		}
+		return b.Bytes()
+	}
+	for _, codec := range []string{"hvc1", "hev1"} {
+		v, a := videoTrack(), audioTrack()
+		v.H265 = codec
+		in := write(t, "in.mp4", func(p string) error { return mp4test.WriteProgressive(p, true, v, a) })
+		out := filepath.Join(t.TempDir(), "out.mp4")
+		if _, err := Mux(context.Background(), []string{in}, out, Options{Video: true, Audio: true}); err != nil {
+			t.Fatal(err)
+		}
+		rep := verify(t, out, []mp4test.Track{v, a}, mp4check.Expect{Video: true, Audio: true})
+		if got := rep.Video(); got.Codec != codec || got.Width != 720 || got.Height != 1280 || got.SyncCount != 4 {
+			t.Errorf("%s: %+v", codec, got)
+		}
+		if !bytes.Equal(entry(in), entry(out)) {
+			t.Errorf("%s: the sample entry changed", codec)
+		}
+	}
+}

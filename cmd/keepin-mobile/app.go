@@ -119,7 +119,9 @@ type app struct {
 	page  *ui.Signal[int]
 	prefs *ui.Signal[settings.Settings]
 	sheet sheet
-	ctx   *ui.Context
+	// player plays a saved file inside Keepin.
+	player player
+	ctx    *ui.Context
 	// toTop scrolls the first page to its field.
 	toTop func()
 
@@ -169,7 +171,7 @@ func newApp(root string, eng jobs.Engine, ph device) *app {
 	media, queueFile := storage(root)
 	a := &app{
 		dir: media, root: root, engine: eng, phone: ph, ended: map[int]bool{}, states: map[int]jobs.State{},
-		page: ui.NewSignal(pageDownload), sheet: newSheet(),
+		page: ui.NewSignal(pageDownload), sheet: newSheet(), player: newPlayer(),
 		prefs: ui.NewSignalFunc(settings.Defaults(), nil),
 		input: ui.NewSignal(""), status: ui.NewSignal(""), wrong: ui.NewSignal(false),
 		field:      ui.NewSignal[*phone.LinkField](nil),
@@ -198,6 +200,9 @@ func newApp(root string, eng jobs.Engine, ph device) *app {
 	}
 	a.queue.Store = store
 	a.queue.Restore(saved)
+	for _, j := range a.queue.Snapshot() {
+		a.states[j.ID] = j.State // how they ended is no news
+	}
 	a.jobs.Set(a.queue.Snapshot())
 	a.queue.OnChange(a.changed)
 	a.importFiles()
@@ -283,6 +288,11 @@ func (a *app) settle(js []jobs.Job) {
 			if j.State == jobs.Failed || j.State == jobs.NeedsAction || j.State == jobs.WaitingNetwork {
 				a.record(j.Err, j.Platform, string(was))
 			}
+			// Only the queue shows a download that stopped for good. Out of
+			// sight, the service tells of it.
+			if stopped(j) && a.page.Peek() != pageQueue && !a.service.outOfSight() {
+				a.toast(missedLine([]jobs.Job{j}), tr("Lihat", "Show"), func() { a.page.Set(pageQueue) })
+			}
 		}
 		switch j.State {
 		case jobs.Done:
@@ -304,7 +314,9 @@ func (a *app) settle(js []jobs.Job) {
 // a process that lived on.
 func (a *app) returned() {
 	a.newDay()
-	a.goBack(a.service.sight(true))
+	missed, copies := a.service.sight(true)
+	a.offerUpdate()
+	a.goBack(missed, copies)
 }
 
 // goBack shows what went wrong while Keepin was out of sight, with the jobs
@@ -324,6 +336,9 @@ func (a *app) goBack(missed []jobs.Job, copies []copyFailure) {
 // left is called as Keepin goes out of sight.
 func (a *app) left() {
 	a.linked = false
+	if p := a.player.now.Peek(); p != nil {
+		p.Pause()
+	}
 	a.service.sight(false)
 }
 
@@ -540,8 +555,9 @@ func (a *app) replaceInput(text string) {
 	a.syncField()
 }
 
-// platforms are those shown as supported, in the web app's order.
-var platforms = []link.Platform{link.TikTok, link.Instagram, link.X, link.Facebook, link.YouTube}
+// platforms are those shown as supported: the web app's first, in its order.
+var platforms = []link.Platform{link.TikTok, link.Instagram, link.X, link.Facebook, link.YouTube,
+	link.Threads, link.Pinterest, link.Douyin, link.Bilibili, link.Bstation, link.Shopee, link.RedNote}
 
 func (a *app) reads(p link.Platform) bool {
 	e, ok := a.engine.(interface{ Reads(link.Platform) bool })
@@ -892,9 +908,9 @@ func (a *app) loadThumb(m *platform.Media) {
 
 // firstChoice is the format chosen until the user picks one: the settings'
 // own, or else the best up to 1080p, which phones play and have room for,
-// or else the first.
+// or else the best of all.
 func firstChoice(opts []planner.Option, want planner.Preference) int {
-	for _, p := range []planner.Preference{want, planner.Up1080} {
+	for _, p := range []planner.Preference{want, planner.Up1080, planner.Auto} {
 		if best, err := planner.Choose(opts, p); err == nil {
 			for i, o := range opts {
 				if o.ID == best.ID {
@@ -1067,11 +1083,16 @@ func newService(d device, tellMissed func([]jobs.Job, []copyFailure)) *service {
 	return s
 }
 
+// stopped reports a job that ended without a file, or waits for the user.
+func stopped(j jobs.Job) bool {
+	return j.State == jobs.Failed || j.State == jobs.NeedsAction || j.State == jobs.WaitingTool
+}
+
 func (s *service) follow(js []jobs.Job) {
 	w, stuck := workOf(js), map[int]bool{}
 	s.mu.Lock()
 	for _, j := range js {
-		if j.State != jobs.Failed && j.State != jobs.NeedsAction && j.State != jobs.WaitingTool {
+		if !stopped(j) {
 			continue
 		}
 		stuck[j.ID] = true

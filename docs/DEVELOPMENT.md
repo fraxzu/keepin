@@ -134,7 +134,7 @@ Downloads are made in ranged chunks:
 - with progress, retries, refresh of expired URLs and cancellation;
 - without holding media in memory.
 
-H.264 or AV1 video and AAC audio are joined into a **progressive MP4 with
+H.264, AV1 or H.265 video and AAC audio are joined into a **progressive MP4 with
 faststart** (`ftyp → moov → mdat`, no fragments):
 - with [mp4ff](https://github.com/Eyevinn/mp4ff), without re-encoding;
 - keeping each track's timescale and real durations in `mvhd`, `tkhd` and
@@ -176,7 +176,8 @@ reach it, and the app you use every day keeps its data. `uiautomator dump`
 fails while progress is moving, so read progress from
 `dumpsys notification --noredact` or a screenshot.
 
-`Engine.Readers` names what reads each platform besides YouTube there.
+`Engine.Readers` names what reads each platform besides YouTube: those of
+`internal/engine/readers.go` on every host, and on Android more.
 `internal/platform/tikwm` sends the TikTok link to tikwm.com, the service
 Keepin Web uses, and `internal/platform/facebook` reads the post's public
 page. Instagram and X go through yt-dlp. Android runs only programs that
@@ -194,9 +195,12 @@ A build without them leaves out MP3, Instagram and X, and the YouTube
 fallback. An x86_64 emulator has MP3 but no Python, which leaves out
 Instagram, X and the fallback: the app only shows platforms that have a
 reader. YouTube goes through yt-dlp on Android only after the native route
-is answered with the bot check or has a technical mismatch. Windows sets no
+is answered with the bot check, is refused by the media server, or has a
+technical mismatch. Windows sets no
 readers and keeps using the yt-dlp component. To move to another yt-dlp,
-change its URL and SHA-256 in `cmd/keepin-mobile/fetch/main.go`, and
+change its URL and SHA-256 in `cmd/keepin-mobile/fetch/main.go`, run the
+fetch, which stops when a site it keeps (`fetch/trim.go`) needs a module it
+leaves out, look up a post of Instagram and of X, and change
 `bgWebVersion` in `cmd/keepin-mobile/botguard.go` to the version of its "web"
 client.
 
@@ -262,6 +266,9 @@ internal/platform/        shared media shape; youtube/ is the native client (cor
 internal/platform/ytdlp/  TikTok, Instagram, Facebook, X and YouTube's fallback (core)
 internal/platform/tikwm/  TikTok through tikwm.com, on Android (core)
 internal/platform/facebook/ public Facebook pages, on Android (core)
+internal/platform/webpage/ asks a public page once, for the readers below (core)
+internal/platform/{bilibili,douyin,pinterest,rednote,shopee,threads}/ one site each, on every host (core)
+internal/watch/           joins YouTube's two playlists for Windows' player (core)
 internal/planner/         quality classes and option choice (core)
 internal/transfer/        ranged HTTP download with checks and retries (core)
 internal/media/mp4mux/    fragmented/progressive inputs → progressive MP4 (core)

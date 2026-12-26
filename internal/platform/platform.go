@@ -27,6 +27,9 @@ type Media struct {
 	// Route is how the media was read: "" for Keepin's native route,
 	// "yt-dlp" for yt-dlp.
 	Route string
+	// Watch is an address at which the system's player streams the whole
+	// media, sound included, "" for none. As temporary as the streams' URLs.
+	Watch string `json:"-"`
 }
 
 // Thumbnail is a preview image.
@@ -102,6 +105,18 @@ type Stream struct {
 	// DialNetwork, when set ("tcp4" or "tcp6"), pins media transfers to
 	// that IP family.
 	DialNetwork string
+	// Playlist, when set, tells that URL is an HLS playlist of segments
+	// that hold both tracks, not a file: Size is then 0.
+	Playlist *Playlist
+}
+
+// Playlist is what the source says of the tracks an HLS playlist holds.
+type Playlist struct {
+	// Size is the bytes of both tracks together, which the saved file
+	// comes close to.
+	Size int64
+	// Video and Audio are the tracks' lengths.
+	Video, Audio time.Duration
 }
 
 // HasVideo reports whether the stream carries video.

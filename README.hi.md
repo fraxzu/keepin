@@ -8,7 +8,7 @@
 
 ### वेब के वीडियो और ऑडियो अपने ही कंप्यूटर या फ़ोन पर सहेजें।
 
-Windows और Android के लिए हल्का, नेटिव डाउनलोडर। YouTube, TikTok, Instagram, Facebook या X का लिंक पेस्ट करें, क्वालिटी चुनें और ऐसी फ़ाइल पाएँ जो हर जगह चले। न खाता, न विज्ञापन, न टेलीमेट्री।
+Windows और Android के लिए हल्का, नेटिव डाउनलोडर। YouTube, TikTok, Instagram, Facebook, X या सात और साइटों का लिंक पेस्ट करें, क्वालिटी चुनें और ऐसी फ़ाइल पाएँ जो हर जगह चले। न खाता, न विज्ञापन, न टेलीमेट्री।
 
 [![CI](https://github.com/fraxzu/keepin/actions/workflows/ci.yml/badge.svg)](https://github.com/fraxzu/keepin/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/fraxzu/keepin?include_prereleases&label=release)](https://github.com/fraxzu/keepin/releases)
@@ -37,7 +37,8 @@ Windows और Android के लिए हल्का, नेटिव डा�
 
 ## सुविधाएँ
 
-- **पाँच प्लेटफ़ॉर्म:** YouTube, TikTok, Instagram, Facebook और X।
+- **बारह प्लेटफ़ॉर्म:** YouTube, TikTok, Instagram, Facebook, X, Threads, Pinterest, Douyin, Bilibili, Bstation, Shopee Video और RedNote। [विवरण अंग्रेज़ी में](README.md#platforms)।
+- **अपना प्लेयर:** सहेजे गए वीडियो Keepin के अंदर ही देखें, और कई वीडियो सहेजने से पहले भी।
 - **सहेजने से पहले देखें:** हर लिंक के लिए वास्तव में उपलब्ध क्वालिटी (4K तक) और फ़ाइल का आकार दिखता है।
 - **हर जगह चलने वाली फ़ाइलें:** YouTube वीडियो दोबारा एन्कोड किए बिना MP4 में सहेजे जाते हैं।
 - **ऑडियो** M4A, WebM/Opus या MP3 में (Windows पर MP3 के लिए वैकल्पिक FFmpeg चाहिए)।

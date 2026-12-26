@@ -33,7 +33,7 @@ import (
 // The client the player API is asked as. When YouTube changes what it asks
 // of this client, these change with it in a Keepin release (PRD 9.4).
 const (
-	clientName    = "VISIONOS"
+	ClientName    = "VISIONOS" // its files are served to it alone, and their URLs name it as "c"
 	clientVersion = "1.02"
 	clientNumber  = "101"
 	clientAgent   = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
@@ -217,7 +217,11 @@ func playability(ans *playerAnswer) error {
 		if strings.Contains(low, "country") || strings.Contains(low, "member") || strings.Contains(low, "private") {
 			return &apperr.Error{Code: apperr.Restricted, Detail: "YouTube: " + reason}
 		}
-		return &apperr.Error{Code: apperr.Unavailable, Detail: "YouTube: " + reason}
+		// Videos made for children play signed out, but not in the client
+		// Keepin asks as; the fallback asks as others. A removed video is an
+		// ERROR, which ends here.
+		return &apperr.Error{Code: apperr.Unavailable, Detail: "YouTube: " + reason,
+			Fallback: strings.HasPrefix(low, "this video is not available")}
 	case "ERROR":
 		return &apperr.Error{Code: apperr.Unavailable, Detail: "YouTube: " + reason}
 	case "LIVE_STREAM_OFFLINE":
@@ -240,6 +244,9 @@ func (c *Client) media(videoID string, ans *playerAnswer) (*platform.Media, erro
 	}
 	if exp := ans.StreamingData.ExpiresInSeconds; exp > 0 {
 		m.Expires = m.FetchedAt.Add(time.Duration(exp) * time.Second)
+	}
+	if u, err := url.Parse(ans.StreamingData.Playlist); err == nil && u.Scheme == "https" && u.Port() == "" && strings.HasSuffix(u.Hostname(), ".googlevideo.com") {
+		m.Watch = u.String()
 	}
 	for _, t := range vd.Thumbnail.Thumbnails {
 		if u, err := url.Parse(t.URL); err == nil && u.Scheme == "https" && strings.HasSuffix(u.Hostname(), ".ytimg.com") {
@@ -659,7 +666,7 @@ func (c *Client) player(ctx context.Context, videoID, visitor string) (*playerAn
 // YouTube's API. It sends no cookie and no account.
 func (c *Client) call(ctx context.Context, endpoint string, body map[string]any, visitor string, out any) error {
 	client := map[string]any{
-		"clientName":       clientName,
+		"clientName":       ClientName,
 		"clientVersion":    clientVersion,
 		"deviceMake":       deviceMake,
 		"deviceModel":      deviceModel,

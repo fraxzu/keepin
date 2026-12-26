@@ -8,7 +8,7 @@
 
 ### 把网络上的视频和音频保存到自己的电脑或手机。
 
-适用于 Windows 和 Android 的轻量原生下载工具。粘贴 YouTube、TikTok、Instagram、Facebook 或 X 的链接，选择画质，即可得到随处都能播放的文件。无需账号，没有广告，没有遥测。
+适用于 Windows 和 Android 的轻量原生下载工具。粘贴 YouTube、TikTok、Instagram、Facebook、X 或另外七个网站的链接，选择画质，即可得到随处都能播放的文件。无需账号，没有广告，没有遥测。
 
 [![CI](https://github.com/fraxzu/keepin/actions/workflows/ci.yml/badge.svg)](https://github.com/fraxzu/keepin/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/fraxzu/keepin?include_prereleases&label=release)](https://github.com/fraxzu/keepin/releases)
@@ -37,7 +37,8 @@
 
 ## 功能
 
-- **五个平台：** YouTube、TikTok、Instagram、Facebook 和 X。
+- **十二个平台：** YouTube、TikTok、Instagram、Facebook、X、Threads、Pinterest、抖音、哔哩哔哩、Bstation、Shopee Video 和小红书。[详情（英文）](README.md#platforms)。
+- **自带播放器：** 在 Keepin 内观看已保存的视频，许多视频在保存前也能观看。
 - **先看再存：** 每个链接都会显示视频实际提供的画质（最高 4K）和文件大小。
 - **随处可播的文件：** YouTube 视频保存为 MP4，不重新编码。
 - **音频**可保存为 M4A、WebM/Opus 或 MP3（在 Windows 上，MP3 需要可选组件 FFmpeg）。

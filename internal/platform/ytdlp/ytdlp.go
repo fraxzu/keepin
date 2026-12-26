@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -49,14 +50,6 @@ type Tools interface {
 	Acquire(name components.Name) (*components.Lease, error)
 }
 
-// POTResult holds YouTube BotGuard Proof-of-Origin tokens and the
-// visitorData session they belong to.
-type POTResult struct {
-	VisitorData  string
-	StreamingPOT string
-	PlayerPOT    string
-}
-
 // Client reads media through yt-dlp.
 type Client struct {
 	Runner tool.Runner
@@ -73,9 +66,12 @@ type Client struct {
 	// JSRuntimes overrides Deno auto-acquire with explicit --js-runtimes
 	// specs (for example, "quickjs:/path/to/libqjs.so").
 	JSRuntimes []string
-	// POTProvider mints YouTube BotGuard PO tokens per video when set.
-	POTProvider func(ctx context.Context, videoID string) (POTResult, error)
-	// YouTubeClients overrides YouTube player_client when non-empty.
+	// POTProvider mints a YouTube BotGuard PO token bound to a video when set.
+	POTProvider func(ctx context.Context, videoID string) (string, error)
+	// YouTubeClients overrides YouTube player_client when non-empty. By
+	// default yt-dlp's own choice is used, and with a JavaScript runtime
+	// web_embedded too: where YouTube asks the others to verify, that one
+	// often still answers (25 December 2026).
 	YouTubeClients string
 	// CookiesFile optionally passes --cookies <path> to yt-dlp.
 	CookiesFile string
@@ -115,7 +111,7 @@ func (c *Client) Fetch(ctx context.Context, l link.Link) (*platform.Media, error
 		}
 	}
 	var deno *components.Lease
-	var pot POTResult
+	pot := ""
 	if l.Platform == link.YouTube {
 		if len(c.JSRuntimes) == 0 {
 			// Deno is used when installed, never asked for ahead of need.
@@ -171,8 +167,12 @@ var familySteps = map[string]youtube.Step{
 }
 
 // attempt runs yt-dlp once over dialNet and reads its answer.
-func (c *Client) attempt(ctx context.Context, exe string, deno *components.Lease, l link.Link, pot POTResult, dialNet string, deadline time.Time) (*platform.Media, error) {
+func (c *Client) attempt(ctx context.Context, exe string, deno *components.Lease, l link.Link, pot string, dialNet string, deadline time.Time) (*platform.Media, error) {
 	out, warn, err := c.run(ctx, exe, deno, l, pot, dialNet, deadline)
+	noJS := l.Platform == link.YouTube && deno == nil && len(c.JSRuntimes) == 0 && needsJS(warn)
+	if noJS && apperr.RefusalOf(err) == apperr.VerifyHuman {
+		return nil, apperr.NeedTool(string(components.Deno), "the client YouTube may still answer needs a JavaScript runtime")
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -180,7 +180,7 @@ func (c *Client) attempt(ctx context.Context, exe string, deno *components.Lease
 	if err != nil {
 		return nil, err
 	}
-	if l.Platform == link.YouTube && deno == nil && len(c.JSRuntimes) == 0 && needsJS(warn) && offeredClass(m) <= maxWithoutJS {
+	if noJS && offeredClass(m) <= maxWithoutJS {
 		return nil, apperr.NeedTool(string(components.Deno), "the YouTube fallback needs a JavaScript runtime")
 	}
 	return m, nil
@@ -266,7 +266,7 @@ var extractors = map[link.Platform]string{
 	link.YouTube: `youtube.*`, link.TikTok: `(vm\.)?tiktok.*`, link.Instagram: `instagram.*`, link.Facebook: `facebook.*`, link.X: `twitter.*`,
 }
 
-func (c *Client) run(ctx context.Context, exe string, deno *components.Lease, l link.Link, pot POTResult, dialNet string, deadline time.Time) ([]byte, []byte, error) {
+func (c *Client) run(ctx context.Context, exe string, deno *components.Lease, l link.Link, pot string, dialNet string, deadline time.Time) ([]byte, []byte, error) {
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	args := []string{"--ignore-config", "--no-plugin-dirs", "--no-js-runtimes"}
@@ -289,7 +289,11 @@ func (c *Client) run(ctx context.Context, exe string, deno *components.Lease, l 
 		args = append(args, "--cookies", c.CookiesFile)
 	}
 	if l.Platform == link.YouTube {
-		if ea := youtubeExtractorArgs(c.YouTubeClients, pot); ea != "" {
+		clients := c.YouTubeClients
+		if clients == "" && (deno != nil || len(c.JSRuntimes) > 0) {
+			clients = "default,web_embedded"
+		}
+		if ea := youtubeExtractorArgs(clients, pot); ea != "" {
 			args = append(args, "--extractor-args", ea)
 		}
 	}
@@ -318,7 +322,7 @@ func (c *Client) run(ctx context.Context, exe string, deno *components.Lease, l 
 		}
 		var exit *tool.ExitError
 		if errors.As(err, &exit) {
-			return nil, nil, classify(stderr.Bytes())
+			return nil, stderr.Bytes(), classify(stderr.Bytes())
 		}
 		return nil, nil, apperr.Wrap(apperr.Internal, err, "starting yt-dlp")
 	}
@@ -348,29 +352,30 @@ var rules = []struct {
 
 var verifyHumanRe = regexp.MustCompile(`(?i)not a bot|confirm you.re not`)
 
-var webpoClients = []string{"mweb", "web", "web_safari", "web_embedded", "tv_simply"}
+// webpoClients take the PO token of a video, for its player and its media.
+// tv_simply is not among them: its media servers refuse such a token.
+var webpoClients = []string{"mweb", "web", "web_safari", "web_embedded"}
 
-func youtubeExtractorArgs(clients string, pot POTResult) string {
+// youtubeExtractorArgs names the clients to ask and their PO token. No
+// visitor goes along: YouTube binds the web clients' tokens to the video,
+// and answers web_embedded with an error when it gets a visitor of another
+// client (error 152, 26 December 2026).
+func youtubeExtractorArgs(clients, pot string) string {
 	var parts []string
 	if clients != "" {
 		parts = append(parts, "player_client="+clients)
 	}
-	var pots []string
-	if pot.StreamingPOT != "" {
-		for _, cl := range webpoClients {
-			pots = append(pots, cl+".gvs+"+pot.StreamingPOT)
+	if pot != "" {
+		// yt-dlp takes base64 only with its padding.
+		pot = strings.TrimRight(pot, "=")
+		pot += strings.Repeat("=", (4-len(pot)%4)%4)
+		var pots []string
+		for _, use := range []string{"gvs", "player"} {
+			for _, cl := range webpoClients {
+				pots = append(pots, cl+"."+use+"+"+pot)
+			}
 		}
-	}
-	if pot.PlayerPOT != "" {
-		for _, cl := range webpoClients {
-			pots = append(pots, cl+".player+"+pot.PlayerPOT)
-		}
-	}
-	if len(pots) > 0 {
 		parts = append(parts, "po_token="+strings.Join(pots, ","))
-	}
-	if pot.VisitorData != "" {
-		parts = append(parts, "visitor_data="+strings.ReplaceAll(pot.VisitorData, ",", `\,`))
 	}
 	if len(parts) == 0 {
 		return ""
@@ -481,6 +486,8 @@ type File struct {
 	ID, URL, VideoCodec, AudioCodec string
 	Width, Height                   int
 	Bitrate                         int64
+	// Header is what the file's server asks for beside its address.
+	Header map[string]string
 }
 
 // FromPost holds a post read by Keepin to the rules of one read by yt-dlp:
@@ -500,7 +507,7 @@ func FromPost(ctx context.Context, hc *http.Client, l link.Link, p Post, route s
 	for _, f := range p.Files {
 		in.Formats = append(in.Formats, format{ID: f.ID, URL: f.URL, Protocol: "https", Ext: "mp4",
 			VCodec: stated(f.VideoCodec), ACodec: stated(f.AudioCodec),
-			Width: f.Width, Height: f.Height, TBR: float64(f.Bitrate) / 1000})
+			Width: f.Width, Height: f.Height, TBR: float64(f.Bitrate) / 1000, Headers: f.Header})
 	}
 	return (&Client{HTTP: hc}).build(ctx, in, l, route, "")
 }
@@ -596,6 +603,7 @@ func (c *Client) build(ctx context.Context, in info, l link.Link, route, dialNet
 		}
 		m.Streams = append(m.Streams, s)
 	}
+	probe = keepOriginalSound(m, probe)
 	if len(probe) > 0 {
 		probeStats = c.probeAll(ctx, m, probe)
 	}
@@ -682,13 +690,20 @@ func seconds(f float64) time.Duration {
 const unknown = "?"
 
 // stream turns one yt-dlp format into a stream Keepin can transfer, or
-// rejects it: only plain HTTPS files of MP4, M4A or WebM (no HLS or DASH
-// manifests, which would need FFmpeg to join), no watermarked copies, and
+// rejects it: only plain HTTPS files of MP4, M4A or WebM, or a YouTube HLS
+// playlist Keepin can join itself (no other HLS or DASH manifests, which
+// would need FFmpeg), no watermarked copies, and
 // for TikTok no separate audio, which is the catalog song rather than the
 // video's own sound (PRD 6.1).
 func stream(f format, p link.Platform, mediaDur time.Duration) (platform.Stream, string) {
 	if drm(f.HasDRM) {
 		return platform.Stream{}, "drm"
+	}
+	if f.Protocol == "m3u8_native" && p == link.YouTube {
+		if s, ok := playlist(f); ok {
+			return s, ""
+		}
+		return platform.Stream{}, "protocol"
 	}
 	if f.Protocol != "https" || !strings.HasPrefix(f.URL, "https://") {
 		return platform.Stream{}, "protocol"
@@ -742,6 +757,84 @@ func stream(f format, p link.Platform, mediaDur time.Duration) (platform.Stream,
 		s.Bitrate = int64(f.Approx * 8 / mediaDur.Seconds())
 	}
 	return s, ""
+}
+
+// playlist reads one of YouTube's HLS formats of H.264 with AAC. To some
+// clients YouTube gives a file of 360p only, and more than that as a
+// playlist. Its address names the two tracks it is made of, with their
+// bytes, lengths and versions; one that does not is left out, as nothing
+// would tell a later run that it still is the same video.
+func playlist(f format) (platform.Stream, bool) {
+	v, a := codec(f.VCodec), codec(f.ACodec)
+	if !strings.HasPrefix(v, "avc1.") || !strings.HasPrefix(a, "mp4a.") || f.Width <= 0 || f.Height <= 0 {
+		return platform.Stream{}, false
+	}
+	u, err := url.Parse(f.URL)
+	if err != nil || u.Scheme != "https" || !strings.HasSuffix(u.Hostname(), ".googlevideo.com") {
+		return platform.Stream{}, false
+	}
+	video, ok1 := trackOf(u.Path, "sgovp")
+	audio, ok2 := trackOf(u.Path, "sgoap")
+	if !ok1 || !ok2 {
+		return platform.Stream{}, false
+	}
+	return platform.Stream{
+		ID: f.ID, URL: f.URL, Container: "mp4", VideoCodec: v, AudioCodec: a,
+		Width: f.Width, Height: f.Height, FPS: int(f.FPS + 0.5),
+		Bitrate: int64(float64(video.size+audio.size) * 8 / max(video.length, audio.length).Seconds()),
+		Header:  header(f), Identity: "hls-" + video.version + "-" + audio.version,
+		AudioLanguagePref: f.LanguagePreference,
+		Playlist:          &platform.Playlist{Size: video.size + audio.size, Video: video.length, Audio: audio.length},
+	}, true
+}
+
+type track struct {
+	size    int64
+	length  time.Duration
+	version string
+}
+
+// trackOf reads "/<name>/clen=…;dur=…;lmt=…" in the path of a playlist.
+func trackOf(path, name string) (track, bool) {
+	_, rest, found := strings.Cut(path, "/"+name+"/")
+	if !found {
+		return track{}, false
+	}
+	rest, _, _ = strings.Cut(rest, "/")
+	q := map[string]string{}
+	for _, kv := range strings.Split(rest, ";") {
+		k, v, _ := strings.Cut(kv, "=")
+		q[k] = v
+	}
+	size, err1 := strconv.ParseInt(q["clen"], 10, 64)
+	dur, err2 := strconv.ParseFloat(q["dur"], 64)
+	t := track{size, seconds(dur), q["itag"] + "." + q["lmt"]}
+	return t, err1 == nil && err2 == nil && size > 0 && dur > 0 && dur < 1e6 && q["lmt"] != ""
+}
+
+// keepOriginalSound leaves out the playlists of a video with several
+// languages that carry another sound than the preferred one. probe holds
+// positions in m.Streams, and is returned for what is left.
+func keepOriginalSound(m *platform.Media, probe []int) []int {
+	best := math.MinInt
+	for _, s := range m.Streams {
+		if s.Playlist != nil {
+			best = max(best, s.AudioLanguagePref)
+		}
+	}
+	var kept []platform.Stream
+	var left []int
+	for i, s := range m.Streams {
+		if s.Playlist != nil && s.AudioLanguagePref < best {
+			continue
+		}
+		if slices.Contains(probe, i) {
+			left = append(left, len(kept))
+		}
+		kept = append(kept, s)
+	}
+	m.Streams = kept
+	return left
 }
 
 // youtubeIdentity is the version of a YouTube stream: its URL names the
@@ -804,7 +897,7 @@ func codec(c *string) string {
 // needsProbe tells a stream whose MP4 Keepin must read first: codecs,
 // dimensions or size unstated, or a bare "avc1" with no profile.
 func needsProbe(s platform.Stream) bool {
-	if s.Container != "mp4" {
+	if s.Container != "mp4" || s.Playlist != nil {
 		return false
 	}
 	return s.VideoCodec == unknown || s.AudioCodec == unknown || s.Size == 0 ||
@@ -861,16 +954,6 @@ func hasSufficientMeta(s platform.Stream) bool {
 		return false
 	}
 	return true
-}
-
-func probeCodecRank(c string) int {
-	switch {
-	case strings.HasPrefix(c, "avc1"), strings.HasPrefix(c, "avc3"):
-		return 2
-	case strings.HasPrefix(c, "av01"):
-		return 1
-	}
-	return 0
 }
 
 func prioritizeProbes(streams []platform.Stream, idx []int) []int {
@@ -943,7 +1026,7 @@ func prioritizeProbes(streams []platform.Stream, idx []int) []int {
 		if ca, cb := sa.Class(), sb.Class(); ca != cb {
 			return cb - ca
 		}
-		if ra, rb := probeCodecRank(sa.VideoCodec), probeCodecRank(sb.VideoCodec); ra != rb {
+		if ra, rb := planner.VideoRank(sa.VideoCodec), planner.VideoRank(sb.VideoCodec); ra != rb {
 			return rb - ra
 		}
 		if sa.FPS != sb.FPS {

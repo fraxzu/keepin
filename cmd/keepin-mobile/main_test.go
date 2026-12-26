@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -49,6 +50,8 @@ type fakePhone struct {
 	bgSnapshot func(interpreterJS, program, globalName string) (string, error)
 	bgMint     func(integrityTokenB64, contentBinding string) (string, error)
 	old        bool // before Android 10
+	updates    []phone.Updates
+	decoders   func() (phone.Decoders, error)
 }
 
 func (p *fakePhone) Dress(theme string, t phone.Texts) {
@@ -213,6 +216,7 @@ func TestFirstChoice(t *testing.T) {
 	v := func(id string, class int) planner.Option {
 		return planner.Option{ID: id, Kind: planner.Video, Class: class}
 	}
+	lacking := func(o planner.Option) planner.Option { o.NoDecoder = true; return o }
 	audio := planner.Option{ID: "m4a", Kind: planner.Audio, Container: planner.M4A}
 	all := []planner.Option{v("2160", 2160), v("1440", 1440), v("1080", 1080), v("720", 720), audio}
 	for _, c := range []struct {
@@ -225,6 +229,9 @@ func TestFirstChoice(t *testing.T) {
 		{planner.PrefOpus, all, 2},                                    // not offered
 		{planner.Up1080, []planner.Option{v("2160", 2160), audio}, 0}, // nothing lower: the user sees its size
 		{planner.Up1080, []planner.Option{audio}, 0},
+		{planner.Up1080, []planner.Option{lacking(v("1080", 1080)), v("720", 720), audio}, 1}, // the phone has no decoder
+		{planner.Up720, []planner.Option{lacking(v("2160", 2160)), v("1440", 1440)}, 1},
+		{planner.Auto, []planner.Option{lacking(v("1080", 1080)), audio}, 0}, // nothing else to offer
 	} {
 		if got := firstChoice(c.opts, c.pref); got != c.want {
 			t.Errorf("%s: choice %d, want %d", c.pref, got, c.want)
@@ -1313,5 +1320,46 @@ func TestTexts(t *testing.T) {
 		if got := mimeOf(name); got != want {
 			t.Errorf("%s: %s", name, got)
 		}
+	}
+}
+
+// A download that fails while another page is open says so there; the queue
+// itself shows it, and one that failed before Keepin started is no news.
+func TestFailureIsToldOnOtherPages(t *testing.T) {
+	e := &fakeEngine{run: func(context.Context, engine.Job, func(engine.Progress)) (*engine.Result, error) {
+		return nil, apperr.New(apperr.SourceRefused, "403")
+	}}
+	const told = "Unduhan gagal: Video uji"
+	root := t.TempDir()
+	a, tt := start(t, root, e, &fakePhone{})
+	add := func(i int) {
+		t.Helper()
+		m := *video().Media
+		m.ID += strconv.Itoa(i)
+		if _, err := a.queue.AddChosen(&m, video().Options[0], a.dir); err != nil {
+			t.Fatal(err)
+		}
+		until(t, tt, "the failure", func() bool {
+			js := a.jobs.Peek()
+			return len(js) == i && js[i-1].State == jobs.Failed
+		})
+		tt.Frame()
+	}
+	add(1)
+	if !tt.HasText(told) {
+		t.Fatalf("nothing told: %q", tt.Texts())
+	}
+	tt.Advance(time.Minute)
+	a.page.Set(pageQueue)
+	tt.Frame()
+	add(2)
+	if tt.HasText(told) {
+		t.Fatalf("told beside the queue: %q", tt.Texts())
+	}
+	a.queue.Shutdown(context.Background())
+	_, tt = start(t, root, e, &fakePhone{})
+	tt.Frame()
+	if tt.HasText(told) {
+		t.Fatalf("told again at the start: %q", tt.Texts())
 	}
 }

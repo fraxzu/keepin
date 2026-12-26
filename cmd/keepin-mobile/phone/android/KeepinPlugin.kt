@@ -39,6 +39,8 @@ class KeepinPlugin : MyGoPlugin {
         PluginHost.registerView("keepin.link") { context, id, args ->
             KeepinLinkField(context, id, args.optString("font")).also { field = it }
         }
+        PluginHost.registerView("keepin.player") { context, id, args -> KeepinPlayer(context, id, args) }
+        PluginHost.onIntent = { if (KeepinUpdates.tapped(PluginHost.context, it)) updateTapped() }
     }
 
     override fun call(method: String, args: JSONObject, reply: PluginReply) {
@@ -47,11 +49,17 @@ class KeepinPlugin : MyGoPlugin {
                 field?.applyState(args)
                 reply.success(null)
             }
+            "player" -> {
+                KeepinPlayer.order(args)
+                reply.success(null)
+            }
             "ready" -> {
                 if (!ready) watchConnection()
                 ready = true
                 shared?.let { PluginHost.emit(ID, "shared", mapOf("text" to it)) }
                 shared = null
+                if (tapped) PluginHost.emit(ID, "update")
+                tapped = false
                 reply.success(null)
             }
             "work" -> {
@@ -109,6 +117,11 @@ class KeepinPlugin : MyGoPlugin {
             "folder" -> pickFolder(reply)
             "copyTo" -> away(reply, "Copy") {
                 copyTo(Uri.parse(args.getString("folder")), File(args.getString("path")), args.getString("name"), args.getString("mime"))
+            }
+            "decoders" -> away(reply, "Decoders") { KeepinDecoders.read() }
+            "updates" -> away(reply, "Updates") {
+                KeepinUpdates.follow(PluginHost.context, args)
+                null
             }
             "hasGallery" -> reply.success(Build.VERSION.SDK_INT >= 29)
             "install" -> install(File(args.getString("path")), reply)
@@ -294,10 +307,16 @@ class KeepinPlugin : MyGoPlugin {
         const val ID = "keepin"
         private var ready = false
         private var shared: String? = null
+        private var tapped = false
 
         /** Text another app shared, on the UI thread: kept until Go listens. */
         fun share(text: String) {
             if (ready) PluginHost.emit(ID, "shared", mapOf("text" to text)) else shared = text
+        }
+
+        /** The notification of a new version was tapped, on the UI thread: kept until Go listens. */
+        private fun updateTapped() {
+            if (ready) PluginHost.emit(ID, "update") else tapped = true
         }
     }
 }

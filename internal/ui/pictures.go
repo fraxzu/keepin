@@ -1,9 +1,12 @@
 package ui
 
 import (
+	"cmp"
+	"context"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -246,7 +249,7 @@ func audioFile(j jobs.Job) bool { return j.HasOption && j.Option.Kind == planner
 // audioEntry reports an entry whose file is sound alone.
 func audioEntry(e history.Entry) bool {
 	ext := strings.ToLower(filepath.Ext(e.Path))
-	return ext == ".m4a" || ext == ".mp3"
+	return ext == ".m4a" || ext == ".mp3" || ext == ".webm" // Opus
 }
 
 // shown is what the preview says of a job or a history entry.
@@ -295,8 +298,26 @@ func previewDialog(m *Model) {
 		saved := func() bool { p := get().path; return p != "" && m.exists(p) }
 		panel.Style(s.Width(s.Fill), s.MaxWidth(620), s.Gap(14), s.Padding(20)).
 			Label(m.tf("preview.of", func() []any { return []any{get().title} }))
+		// Taken away, by any way out, the player stops.
+		ui.OnCleanup(m.stopPlayback)
+		playable := func() bool { return saved() && m.d.Playback != nil }
 		ui.ZStack().Style(s.Width(s.Fill), s.Height(320), s.Radius(imageRadius), s.Background(neutralBg()), s.Overflow(s.Clip)).
-			Children(func() { cover(m, func() string { return key }, func() bool { return get().audio }, ui.Contain) })
+			Children(func() {
+				ui.Show(func() bool { return m.playing.Get() == nil || get().audio }, func() {
+					cover(m, func() string { return key }, func() bool { return get().audio }, ui.Contain)
+				})
+				ui.Show(func() bool { return playable() && m.playing.Get() == nil }, func() {
+					// The row below holds the same button by name.
+					PlayButton(nil, func() { m.startPlayback(get().path) }).AccessHidden(true)
+				})
+				ui.Dynamic(func() {
+					if p := m.playing.Get(); p != nil && !m.whole.Get() {
+						ui.ZStack().Style(fill, s.Position(s.Absolute), s.Left(0), s.Top(0)).Children(func() {
+							PlayerStage(p, m.playerWords(), false, false, func() { m.setWhole(true) })
+						})
+					}
+				})
+			})
 		ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
 			ui.Text(func() string { return get().title }).Style(subText, s.MaxLines(2), s.Ellipsis("…")).
 				Role(ui.RoleHeading).Level(2)
@@ -311,13 +332,184 @@ func previewDialog(m *Model) {
 				button("secondary", iconFolder, m.t("job.open"), func() { m.reveal(get().path) }).Style(smallPill)
 			})
 			ui.Show(func() bool { return saved() && m.d.Play != nil }, func() {
-				button("primary", iconPlay, m.t("preview.play"), func() { m.play(get().path) }).Style(smallPill)
+				if m.d.Playback == nil {
+					button("primary", iconPlay, m.t("preview.play"), func() { m.play(get().path) }).Style(smallPill)
+					return
+				}
+				button("secondary", nil, m.t("preview.play.other"), func() {
+					if p := m.playing.Peek(); p != nil {
+						p.Pause()
+					}
+					m.play(get().path)
+				}).Style(smallPill)
+			})
+			ui.Show(func() bool { return playable() && m.playing.Get() == nil }, func() {
+				button("primary", iconPlay, m.t("preview.play"), func() { m.startPlayback(get().path) }).Style(smallPill)
 			})
 		})
 		ui.Show(func() bool { return m.playErr.Get() }, func() {
 			ui.Text(m.t("preview.play.failed")).Style(metaText)
 		})
+		// What Windows has no decoder for, such as H.265, plays elsewhere.
+		ui.Show(func() bool { p := m.playing.Get(); return p != nil && p.Err() != nil }, func() {
+			ui.Text(m.t("preview.play.nodecoder")).Style(metaText).Role(ui.RoleAlert)
+		})
 	})
+	wholePlayer(m)
+}
+
+// PlayButton covers a picture and shows the play mark on it. Without a label
+// it is for the pointer alone, beside a button that has one.
+func PlayButton(label func() string, press func()) ui.Element {
+	b := ui.Box()
+	if label != nil {
+		b = ui.ButtonBase().Label(label)
+	}
+	b.Style(fill, s.Position(s.Absolute), s.Left(0), s.Top(0), s.Padding(0), s.Align(s.Center), s.Justify(s.Center),
+		s.FocusVisible(s.BorderWidth(2), s.BorderColor(s.Palette.Accent), s.Radius(imageRadius))).OnClick(press)
+	return b.Children(func() {
+		ui.Column().Style(s.Width(56), s.Height(56), s.Radius(28), s.Align(s.Center), s.Justify(s.Center), s.Background(playerDark), s.TextColor(playerInk)).Children(func() {
+			ui.Icon(iconPlay).Style(s.Width(24), s.Height(24))
+		})
+	})
+}
+
+// watchable is the address at which the found video can be watched before
+// it is saved, "" for none.
+func (m *Model) watchable() string {
+	lk := m.result.Get()
+	if lk == nil || m.d.Stream == nil {
+		return ""
+	}
+	// The system's player sends its own header.
+	address, header := planner.Watch(lk.Media, lk.Options)
+	if !planner.Plain(header) {
+		return ""
+	}
+	return address
+}
+
+// watch streams the found video in a dialog of its own.
+func (m *Model) watch() {
+	address, lk := ui.Untrack(m.watchable), m.result.Peek()
+	if address == "" {
+		return
+	}
+	m.stopPlayback()
+	m.playErr.Set(false)
+	m.watching.Set(cmp.Or(lk.Media.Title, lk.Link.Platform.Name()))
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	m.unwatch = cancel
+	c := m.ctx
+	go func() {
+		open, err := m.d.Stream(ctx, address)
+		c.Post(func() {
+			gone := ctx.Err() == context.Canceled // the dialog closed meanwhile
+			if err != nil {
+				m.playErr.Set(!gone)
+				return
+			}
+			p, err := open()
+			switch {
+			case err != nil:
+				m.playErr.Set(!gone)
+			case gone:
+				p.Close()
+			default:
+				m.playing.Set(p)
+				p.Play()
+			}
+		})
+	}()
+}
+
+// watchDialog is that dialog.
+func watchDialog(m *Model) {
+	ui.DialogFor(m.watching, func(title string, panel ui.Element) {
+		panel.Style(s.Width(s.Fill), s.MaxWidth(620), s.Gap(14), s.Padding(20)).Label(m.t("preview.whole"))
+		ui.OnCleanup(m.stopPlayback)
+		ui.ZStack().Style(s.Width(s.Fill), s.Height(320), s.Radius(imageRadius), s.Background(s.Hex("#000000")), s.Overflow(s.Clip)).Children(func() {
+			ui.Dynamic(func() {
+				switch p := m.playing.Get(); {
+				case p != nil && !m.whole.Get():
+					PlayerStage(p, m.playerWords(), false, false, func() { m.setWhole(true) })
+				case p == nil && !m.playErr.Get():
+					ui.Column().Style(fill, s.Align(s.Center), s.Justify(s.Center), s.TextColor(playerInk)).Children(func() {
+						ui.Spinner().Style(s.Width(26), s.Height(26)).Label(m.t("preview.watch.loading"))
+					})
+				}
+			})
+		})
+		ui.Text(title).Style(subText, s.MaxLines(2), s.Ellipsis("…")).Role(ui.RoleHeading).Level(2)
+		ui.Show(func() bool { p := m.playing.Get(); return m.playErr.Get() || p != nil && p.Err() != nil }, func() {
+			ui.Text(m.t("preview.watch.failed")).Style(metaText).Role(ui.RoleAlert)
+		})
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Justify(s.End)).Children(func() {
+			button("ghost", nil, m.t("preview.close"), func() { m.watching.Set("") }).Style(smallPill)
+		})
+	})
+}
+
+// wholePlayer shows what plays over the whole window. Escape puts it back
+// into the preview.
+func wholePlayer(m *Model) {
+	ui.DialogBase(m.whole, func(back, panel ui.Element) {
+		back.Style(s.Background(s.Hex("#000000")))
+		panel.Style(fill, s.Background(s.Hex("#000000"))).Label(m.t("preview.whole"))
+		ui.OnCleanup(func() {
+			if m.d.FullScreen != nil {
+				m.d.FullScreen(false)
+			}
+		})
+		if p := m.playing.Peek(); p != nil {
+			PlayerStage(p, m.playerWords(), false, true, func() { m.setWhole(false) })
+		}
+	})
+}
+
+func (m *Model) playerWords() PlayerWords {
+	return PlayerWords{Play: m.t("preview.play"), Pause: m.t("player.pause"), Position: m.t("player.position"),
+		Mute: m.t("player.mute"), Unmute: m.t("player.unmute"), Full: m.t("player.full"), Small: m.t("player.small")}
+}
+
+func (m *Model) setWhole(on bool) {
+	m.whole.Set(on)
+	if on && m.d.FullScreen != nil {
+		m.d.FullScreen(true)
+	}
+}
+
+// startPlayback plays a saved file in the preview.
+func (m *Model) startPlayback(path string) {
+	m.stopPlayback()
+	m.playErr.Set(false)
+	p, err := m.d.Playback(path)
+	if err != nil {
+		m.playErr.Set(true)
+		return
+	}
+	m.playing.Set(p)
+	p.Play()
+}
+
+func (m *Model) stopPlayback() {
+	if m.unwatch != nil {
+		m.unwatch()
+		m.unwatch = nil
+	}
+	m.whole.Set(false)
+	if p := m.playing.Peek(); p != nil {
+		m.playing.Set(nil)
+		p.Close()
+	}
+}
+
+// followPlayback keeps the screen on while something plays.
+func (m *Model) followPlayback() {
+	if m.d.Awake == nil {
+		return
+	}
+	ui.Watch(func() bool { p := m.playing.Get(); return p != nil && p.IsPlaying() }, func(on, _ bool) { m.d.Awake(on) })
 }
 
 // openPreview shows a video large, and closePreview puts it away once what
@@ -411,7 +603,9 @@ func TintName(lang i18n.Lang, tint string) string {
 }
 
 // TintDrawing draws a small window in the colors of a tint: its
-// navigation, two lines of text and its main button.
+// navigation, two lines of text and its main button. The navigation rounds its
+// own corners, inside the border: a rounded clip around the drawing would have
+// Android's GPU draw every part of it in a call of its own, on each frame.
 func TintDrawing(tint string, height float32) ui.Element {
 	ctx := ui.Current()
 	of := func(role func(colors) [2]string) func() s.Color {
@@ -427,10 +621,10 @@ func TintDrawing(tint string, height float32) ui.Element {
 	line := func(w float32, role func(colors) [2]string) {
 		ui.Box().Style(s.Width(s.Percent(w)), s.Height(4), s.Radius(2), s.Background(of(role)))
 	}
-	return ui.Row().Style(s.Width(s.Fill), s.Height(height), s.Radius(10), s.Overflow(s.Clip), s.BorderWidth(1),
+	return ui.Row().Style(s.Width(s.Fill), s.Height(height), s.Radius(10), s.BorderWidth(1),
 		s.BorderColor(of(func(c colors) [2]string { return c.hairline })),
 		s.Background(of(func(c colors) [2]string { return c.background }))).AccessHidden(true).Children(func() {
-		ui.Column().Style(s.Width(s.Percent(26)), s.Height(s.Fill), s.Background(of(func(c colors) [2]string { return c.nav })))
+		ui.Column().Style(s.Width(s.Percent(26)), s.Height(s.Fill), s.Radius(9, 0, 0, 9), s.Background(of(func(c colors) [2]string { return c.nav })))
 		ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.PaddingX(8), s.Gap(5), s.Justify(s.Center)).Children(func() {
 			line(80, func(c colors) [2]string { return c.muted })
 			line(55, func(c colors) [2]string { return c.track })

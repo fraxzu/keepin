@@ -497,3 +497,14 @@ func TestNewTransportDialNetwork(t *testing.T) {
 		}
 	}
 }
+
+// TestNotAvailableAsksForTheFallback: videos made for children are "not
+// available" to the client Keepin asks as, not to others.
+func TestNotAvailableAsksForTheFallback(t *testing.T) {
+	c, calls, _ := server(t, answer("UNPLAYABLE", "This video is not available", "v"))
+	_, err := c.Fetch(context.Background(), id)
+	var ae *apperr.Error
+	if !errors.As(err, &ae) || ae.Code != apperr.Unavailable || !ae.Fallback || calls.Load() != 1 {
+		t.Errorf("%v after %d requests", err, calls.Load())
+	}
+}

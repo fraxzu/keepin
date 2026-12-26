@@ -198,6 +198,27 @@ func TestNavigation(t *testing.T) {
 	}
 	a.sheet.show("Uji", func() { ui.Text("Isi lembar") })
 	settled(t, tt, "Isi lembar")
+	// Frames come one after another while a finger drags it, and only then.
+	in, _ := tt.Find("Isi lembar")
+	at := ui.Point{X: in.X + 5, Y: in.Y + 5}
+	tt.Frame()
+	if a.sheet.pace.loop.Running() {
+		t.Error("frames go on under a sheet at rest")
+	}
+	tt.FingerDown(at)
+	for range 4 {
+		at.Y += 10
+		tt.FingerMove(at)
+	}
+	if !a.sheet.pace.loop.Running() {
+		t.Error("no frames asked for ahead while the sheet follows a finger")
+	}
+	tt.Advance(time.Second)
+	if a.sheet.pace.loop.Running() {
+		t.Error("frames go on under a finger at rest")
+	}
+	tt.FingerUp(at)
+	settled(t, tt, "Isi lembar")
 	tt.Key(0, ui.KeyBack)
 	tt.Key(0, ui.KeyEscape) // Android's back reaches the panel as Escape
 	tt.Advance(time.Second)

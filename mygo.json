@@ -1,11 +1,11 @@
 {
   "name": "Keepin",
   "identifier": "id.my.keepin.android",
-  "version": "0.5.2",
+  "version": "0.5.4",
   "main": "./cmd/keepin-mobile",
   "android": {
     "minSdk": 26,
-    "versionCode": 50299,
+    "versionCode": 50499,
     "extractNativeLibs": true,
     "adaptiveIcon": { "foreground": "resources/icon-foreground.png", "background": "#15110C" },
     "splash": "#FFFFFF",

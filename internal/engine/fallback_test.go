@@ -160,6 +160,16 @@ func TestConfirmOffered(t *testing.T) {
 			t.Errorf("%s: %v, want media_invalid", name, err)
 		}
 	}
+	h265 := opt
+	h265.VideoCodec = "hvc1"
+	if err := confirmOffered(h265, rep("hev1", 1080, 1920)); err != nil {
+		t.Errorf("H.265 under its other name refused: %v", err)
+	}
+	for _, codec := range []string{"avc1", "vp09"} {
+		if err := confirmOffered(h265, rep(codec, 1080, 1920)); apperr.CodeOf(err) != apperr.MediaInvalid {
+			t.Errorf("%s for H.265: %v", codec, err)
+		}
+	}
 	opt.Streams[0].Unverified = false
 	if err := confirmOffered(opt, rep("av01", 1280, 720)); err != nil {
 		t.Errorf("a verified option is checked again: %v", err)

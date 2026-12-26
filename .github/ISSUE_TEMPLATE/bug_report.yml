@@ -48,6 +48,13 @@ body:
         - Instagram
         - Facebook
         - X
+        - Threads
+        - Pinterest
+        - Douyin
+        - Bilibili
+        - Bstation
+        - Shopee Video
+        - RedNote
   - type: input
     id: code
     attributes:

@@ -39,6 +39,10 @@ func serve(t *testing.T, answers ...string) *service {
 	if err := mp4test.WriteProgressive(filepath.Join(dir, "av.mp4"), true, v, a); err != nil {
 		t.Fatal(err)
 	}
+	v.H265 = "hvc1" // 720x1280
+	if err := mp4test.WriteProgressive(filepath.Join(dir, "h265.mp4"), true, v, a); err != nil {
+		t.Fatal(err)
+	}
 	s := &service{Client: New()}
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/" {
@@ -120,6 +124,27 @@ func TestFetch(t *testing.T) {
 	}
 }
 
+// tikwm's "hdplay" is an H.265 file where TikTok has the HD in no other
+// codec: it is offered beside the H.264 one.
+func TestHDInH265(t *testing.T) {
+	s := serve(t, strings.Replace(good, "/hd/av.mp4", "/hd/h265.mp4", 1))
+	l, _ := link.Parse(page)
+	m, err := s.Fetch(context.Background(), l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := m.Streams[0]
+	if st.ID != "hd" || st.VideoCodec != "hvc1" || st.Width != 720 || st.Height != 1280 || st.Unverified {
+		t.Fatalf("hd = %+v", st)
+	}
+	// With the smaller H.264 file TikTok gives beside it.
+	m.Streams[1].Width, m.Streams[1].Height = 576, 1024
+	opts := planner.Options(m)
+	if opts[0].ID != "v720-h265-muxed" || opts[1].ID != "v576-h264-muxed" {
+		t.Errorf("options %s, %s", opts[0].ID, opts[1].ID)
+	}
+}
+
 func TestSameFileOnce(t *testing.T) {
 	s := serve(t, strings.Replace(good, `"hd_size":200`, `"hd_size":100`, 1))
 	r, err := s.fetch(t, "https://vt.tiktok.com/ZSabc123/")
@@ -147,7 +172,7 @@ func TestFailures(t *testing.T) {
 		"unauthorized":    {answers: []string{"!401", good}, code: apperr.SourceRefused, refusal: apperr.Unauthorized, asked: 1},
 		"down":            {answers: []string{"!502", good}, code: apperr.ServiceDown, asked: 1},
 		"not JSON":        {answers: []string{"<html>", good}, code: apperr.ServiceDown, asked: 1},
-		"unreadable post": {answers: []string{`{"code":-1,"msg":"Url parsing is failed! Please check url."}`, good}, code: apperr.Unavailable, asked: 1},
+		"unreadable post": {answers: []string{`{"code":-1,"msg":"Url parsing is failed! Please check url."}`, good}, code: apperr.NotGiven, asked: 1},
 		"empty list":      {answers: []string{`{"code":0,"data":[]}`}, code: apperr.Unavailable, asked: 1},
 		"another post":    {answers: []string{post("7311111111111111111", "42")}, code: apperr.Unavailable, asked: 1},
 		"slideshow":       {answers: []string{post(`"duration":3`, `"images":["https://a/1.jpg"]`)}, code: apperr.NoVideo, asked: 1},

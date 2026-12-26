@@ -149,3 +149,132 @@ func TestPostShapes(t *testing.T) {
 		}
 	}
 }
+
+// TestSiteShapes: every accepted form of the platforms read from their own
+// pages, with the address it is normalized to and the ID the link gives.
+func TestSiteShapes(t *testing.T) {
+	const (
+		bv     = "BV1bK411W797"
+		bvPage = "https://www.bilibili.com/video/" + bv + "/"
+		sv     = "v4DgeCSICQCyUNVcAAAAAA"
+		note   = "679778c5000000001801a11c"
+		dy     = "6961737553342991651"
+		dyPage = "https://www.douyin.com/video/" + dy
+	)
+	for in, want := range map[string]struct {
+		p       Platform
+		url, id string
+	}{
+		"https://www.tiktok.com/@a/photo/731?is_from=1": {TikTok, "https://www.tiktok.com/@a/photo/731", "731"},
+
+		dyPage + "/": {Douyin, dyPage + "/", dy},
+		"https://www.douyin.com/discover?modal_id=" + dy:        {Douyin, dyPage, dy},
+		"https://www.douyin.com/user/MS4w?modal_id=" + dy:       {Douyin, dyPage, dy},
+		"https://www.iesdouyin.com/share/video/" + dy + "/?x=1": {Douyin, "https://www.iesdouyin.com/share/video/" + dy + "/", dy},
+		"https://v.douyin.com/Ab_c-12/":                         {Douyin, "https://v.douyin.com/Ab_c-12/", ""},
+
+		"https://www.bilibili.com/video/" + bv + "/?spm_id_from=1": {Bilibili, bvPage, bv},
+		"https://m.bilibili.com/video/" + bv:                       {Bilibili, bvPage, bv},
+		"https://bilibili.com/en/video/" + bv:                      {Bilibili, bvPage, bv},
+		"https://www.bilibili.com/video/av170001":                  {Bilibili, "https://www.bilibili.com/video/av170001/", "av170001"},
+		"https://www.bilibili.com/video/" + bv + "?p=2&t=9":        {Bilibili, bvPage + "?p=2", bv},
+		"https://www.bilibili.com/video/" + bv + "?p=1":            {Bilibili, bvPage, bv},
+		"https://www.bilibili.com/video/" + bv + "?p=0":            {Bilibili, bvPage, bv},
+		"https://www.bilibili.com/video/" + bv + "?p=2x":           {Bilibili, bvPage, bv},
+		"https://b23.tv/" + bv:                                     {Bilibili, bvPage, bv},
+		"https://b23.tv/AbC123?x=1":                                {Bilibili, "https://b23.tv/AbC123", ""},
+
+		"https://www.bilibili.tv/video/2045730385":            {Bstation, "https://www.bilibili.tv/video/2045730385", "2045730385"},
+		"https://www.bilibili.tv/id/video/2045730385?bstar=1": {Bstation, "https://www.bilibili.tv/id/video/2045730385", "2045730385"},
+		"https://m.bilibili.tv/en/play/34613/341736":          {Bstation, "https://m.bilibili.tv/en/play/34613/341736", "341736"},
+		"https://bili.im/XyZ1":                                {Bstation, "https://bili.im/XyZ1", ""},
+
+		"https://www.threads.com/@nasa/post/DW_t-1?xmt=1": {Threads, "https://www.threads.com/@nasa/post/DW_t-1", "DW_t-1"},
+		"https://threads.net/@a.b_c/post/Ab1/embed":       {Threads, "https://threads.net/@a.b_c/post/Ab1/embed", "Ab1"},
+		"https://www.threads.com/@a/post/Ab1/media":       {Threads, "https://www.threads.com/@a/post/Ab1/media", "Ab1"},
+		"http://www.threads.net/t/Ab1/":                   {Threads, "https://www.threads.net/t/Ab1/", "Ab1"},
+		"https://www.threads.com/t/Ab1/embed":             {Threads, "https://www.threads.com/t/Ab1/embed", "Ab1"},
+
+		"https://id.pinterest.com/pin/123/sent/?invite=x":  {Pinterest, "https://www.pinterest.com/pin/123/", "123"},
+		"https://www.pinterest.co.uk/pin/some-title--123/": {Pinterest, "https://www.pinterest.com/pin/123/", "123"},
+		"https://pinterest.com.au/pin/123":                 {Pinterest, "https://www.pinterest.com/pin/123/", "123"},
+		"https://pin.it/1aBcD?x=1":                         {Pinterest, "https://pin.it/1aBcD", ""},
+
+		"https://sv.shopee.co.id/share-video/" + sv + "==?c=1":  {Shopee, "https://sv.shopee.co.id/share-video/" + sv + "==", sv},
+		"https://sv.shopee.com.my/share-video/" + sv + "%3D%3D": {Shopee, "https://sv.shopee.com.my/share-video/" + sv + "==", sv},
+		"https://sv.shopee.sg/share-video/" + sv:                {Shopee, "https://sv.shopee.sg/share-video/" + sv + "==", sv},
+		"https://id.shp.ee/AbC123?x=1":                          {Shopee, "https://id.shp.ee/AbC123", ""},
+
+		"https://www.xiaohongshu.com/explore/" + note:                                        {RedNote, "https://www.xiaohongshu.com/explore/" + note, note},
+		"https://xiaohongshu.com/discovery/item/" + note + "?xsec_token=a&xsec_source=b&s=1": {RedNote, "https://xiaohongshu.com/discovery/item/" + note + "?xsec_source=b&xsec_token=a", note},
+		"https://www.rednote.com/explore/" + note + "?xhsshare=1":                            {RedNote, "https://www.rednote.com/explore/" + note, note},
+		"http://xhslink.com/a/AbC123":                                                        {RedNote, "https://xhslink.com/a/AbC123", ""},
+		"https://xhslink.cn/AbC123":                                                          {RedNote, "https://xhslink.cn/AbC123", ""},
+	} {
+		l, err := Parse(in)
+		if err != nil || l.Platform != want.p || l.URL != want.url || l.ID != want.id {
+			t.Errorf("%s → %+v %v, want %v", in, l, err, want)
+			continue
+		}
+		// The normalized address reads the same again.
+		if again, err := Parse(l.URL); err != nil || again != l {
+			t.Errorf("%s again → %+v %v", l.URL, again, err)
+		}
+	}
+
+	for code, links := range map[apperr.Code][]string{
+		apperr.NotGiven: {"https://www.tiktok.com/shortdrama/episode/123", "https://tiktok.com/shortdrama/x"},
+		// A shop, a profile or a feed is not one video.
+		apperr.InvalidLink: {
+			"https://www.douyin.com/?modal_id=12x",
+			"https://www.douyin.com/user/MS4w",
+			"https://www.bilibili.com/bangumi/play/ep1",
+			"https://space.bilibili.com/1",
+			"https://www.bilibili.tv/id/play/34613",
+			"https://www.threads.com/@nasa",
+			"https://www.pinterest.com/someone/board/",
+			"https://sv.shopee.co.id/product/1/2",
+			"https://sv.shopee.co.id/share-video/short",
+			"https://www.xiaohongshu.com/user/profile/" + note,
+			"https://www.xiaohongshu.com/explore/123",
+		},
+		apperr.Unsupported: {
+			"https://shopee.co.id/product/1/2",
+			"https://shopee.co.id/share-video/" + sv,
+			"https://sv.shopee.evil.example/share-video/" + sv,
+			"https://sv.shopee.co.id.evil.example/share-video/" + sv,
+			"https://shp.ee.evil.example/AbC",
+			"https://evilshp.ee/AbC",
+			"https://pinterest.com.evil.example/pin/1/",
+			"https://pinterest.evil/pin/1/",
+			"https://evilpin.it/1a",
+			"https://douyin.com.evil.example/video/" + dy,
+			"https://evil.example/?modal_id=" + dy,
+			"https://bilibili.com.evil.example/video/" + bv,
+			"https://evilb23.tv/a",
+			"https://bili.im.evil.example/a",
+			"https://threads.com.evil.example/t/Ab1",
+			"https://xhslink.com.evil.example/a",
+			"https://evilrednote.com/explore/" + note,
+		},
+	} {
+		for _, in := range links {
+			if l, err := Parse(in); apperr.CodeOf(err) != code {
+				t.Errorf("%s: %+v %v, want %s", in, l, err, code)
+			}
+		}
+	}
+}
+
+// The share texts of Chinese apps go on after the link without a space.
+func TestLinkInChineseShareText(t *testing.T) {
+	for text, want := range map[string]Platform{
+		"看看这个 http://xhslink.com/a/AbC123，复制本条信息，打开【小红书】App查看精彩内容！": RedNote,
+		"【标题】https://b23.tv/AbC123。":              Bilibili,
+		"《标题》（https://v.douyin.com/AbC123/）复制此链接": Douyin,
+	} {
+		if l, err := ParseText(text); err != nil || l.Platform != want {
+			t.Errorf("%s: %+v %v", text, l, err)
+		}
+	}
+}

@@ -12,6 +12,79 @@ keeps every version there listed here.
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-26
+
+### Added
+
+- Seven more sites on Windows and Android: Threads, Pinterest, Douyin,
+  Bilibili, Bstation, Shopee Video and, as an experiment, RedNote. Each is read
+  from what the site shows to anyone, signed out. Bilibili gives 480p that way
+  and Bstation 720p; Shopee Video and RedNote put their mark in the picture.
+- A player inside Keepin. Saved videos and audio play in the preview, or over
+  the whole window, with pause, position and sound. "Open in another app"
+  stays.
+- Many videos can be watched before they are saved, from the play button on the
+  picture of a link's result. Sources that keep picture and sound apart, such
+  as Bilibili, play once they are saved.
+- Android: a notification when a new version is out, also while Keepin is
+  closed. It follows "Check for updates automatically", and downloads nothing
+  by itself.
+- Android: the Download page says that a link can come from another app's Share
+  button.
+
+### Changed
+
+- The APK is 3 MB smaller: 18.7 MB, from 21.7 MB. It carried parts of yt-dlp
+  and Python that Keepin never uses.
+
+### Fixed
+
+- Android: the keyboard no longer covers the actions of a download.
+- Android: a panel that comes up from the bottom follows the finger evenly. It
+  missed about every third frame of the display.
+- Android: a Facebook video could be saved in AV1 on a phone that has no AV1
+  decoder, so that its gallery could not open it. Such a phone now gets H.264
+  by itself, and formats that may not play everywhere say so.
+- YouTube videos made for children were called unavailable. They are now
+  looked up a second time in the way the bot check already used.
+- Android: TikTok could not be used on a network that tikwm.com blocks, and the
+  message blamed TikTok ("HTTP 403"). Keepin now asks TikTok itself then.
+- An episode of TikTok's short dramas was called removed. Keepin now says that
+  TikTok does not give it.
+
+## [0.5.3] - 2026-12-26
+
+Not released on its own: 0.5.4 is the first release with these changes.
+
+### Fixed
+
+- YouTube videos of which only 360p was offered are now offered in every
+  H.264 quality YouTube gives. To some connections YouTube serves the higher
+  qualities as HLS playlists instead of files, and Keepin left those out. It
+  now joins their segments into the MP4 itself, without re-encoding, and
+  pausing or a dropped connection keeps the segments already saved.
+- When YouTube asks to verify that you are not a bot, the second way through
+  yt-dlp answers far more often: it now also asks YouTube's client for embedded
+  videos. On Windows this needs Deno, which Keepin offers to install then. On
+  Android that client was asked with data that made it fail, and tokens whose
+  length needed padding were not used.
+- A YouTube download that was refused, by the bot check or by the server that
+  holds the video, stopped there. It now takes the second way through yt-dlp
+  once, as a search does, and goes on in the quality chosen, with what was
+  saved where YouTube gives the same files. With nothing saved yet, it takes
+  the streams of another YouTube client than the one just refused.
+- Going on with a paused download kept asking for another quality when YouTube
+  served the same one in another form.
+- Android: a download that failed left the Download page without a word. A
+  message now says so, and leads to the queue.
+- TikTok videos are offered in their HD quality. TikTok serves its 1080p, and
+  often 720p too, in H.265 only, which Keepin left out, so that 540p or 720p
+  was the most it offered. H.264 is still taken where both exist, and M4A and
+  MP3 keep their sound from it. A PC without Microsoft's H.265 decoder is
+  offered HD as well, but keeps H.264 as the one chosen by itself.
+- Android: scrolling asks less of the phone's graphics. The background was drawn
+  twice, and the color cards in Settings in many small steps.
+
 ## [0.5.2] - 2026-12-25
 
 ### Added
@@ -265,7 +338,9 @@ First public beta for Windows 10 and 11 (x64).
 - This build does not check for updates.
 - See the release's `KNOWN-ISSUES.md` for the full list.
 
-[Unreleased]: https://github.com/fraxzu/keepin/compare/v0.5.2...HEAD
+[Unreleased]: https://github.com/fraxzu/keepin/compare/v0.5.4...HEAD
+[0.5.4]: https://github.com/fraxzu/keepin/compare/v0.5.2...v0.5.4
+[0.5.3]: https://github.com/fraxzu/keepin/compare/v0.5.2...v0.5.4
 [0.5.2]: https://github.com/fraxzu/keepin/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/fraxzu/keepin/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/fraxzu/keepin/compare/v0.5.0-beta.4...v0.5.0

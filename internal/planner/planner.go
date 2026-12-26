@@ -60,6 +60,9 @@ type Option struct {
 	NoAudio bool
 	// Muxed tells that a single source file holds video and audio.
 	Muxed bool
+	// NoDecoder marks a video this device is known to lack the decoder for:
+	// offered, but not chosen by itself while another fits.
+	NoDecoder bool `json:",omitempty"`
 	// Tool names the component the option needs ("ffmpeg" for MP3), ""
 	// for none.
 	Tool string
@@ -96,8 +99,17 @@ func ClassLabel(class int) string {
 	return fmt.Sprintf("%dp", class)
 }
 
+// IsH265 reports an H.265 (HEVC) video codec string.
+func IsH265(codec string) bool {
+	return strings.HasPrefix(codec, "hvc1") || strings.HasPrefix(codec, "hev1")
+}
+
 // IsAV1 reports an AV1 video codec string.
 func IsAV1(codec string) bool { return strings.HasPrefix(codec, "av01") }
+
+// PlaysEverywhere reports a video codec every device plays: H.264. The
+// others offered, AV1 and H.265, need a decoder some lack.
+func PlaysEverywhere(codec string) bool { return VideoRank(codec) == rankH264 }
 
 // CodecName names a codec string for people.
 func CodecName(codec string) string {
@@ -106,6 +118,8 @@ func CodecName(codec string) string {
 		return "H.264"
 	case strings.HasPrefix(codec, "av01"):
 		return "AV1"
+	case IsH265(codec):
+		return "H.265"
 	case strings.HasPrefix(codec, "vp9"), strings.HasPrefix(codec, "vp09"):
 		return "VP9"
 	case codec == "mp4a.40.2":
@@ -120,17 +134,26 @@ func CodecName(codec string) string {
 	return codec
 }
 
-// videoRank ranks how widely a video codec plays in MP4, 0 for codecs the
+const (
+	rankH265 = 1 + iota
+	rankAV1
+	rankH264
+)
+
+// VideoRank ranks how widely a video codec plays in MP4, 0 for codecs the
 // MP4 output does not carry. H.264 plays everywhere; AV1 needs a recent
-// decoder (Windows' AV1 extension, Android 10+ with a decoder), so it is
+// decoder (Windows' AV1 extension, Android 10+ with a decoder), and H.265,
+// TikTok's codec above 540p, one that Windows sells apart. So both are
 // offered only for classes H.264 does not reach. VP9 is carried in WebM by
 // YouTube and is not remuxed into MP4.
-func videoRank(codec string) int {
+func VideoRank(codec string) int {
 	switch {
 	case strings.HasPrefix(codec, "avc1"), strings.HasPrefix(codec, "avc3"):
-		return 2
+		return rankH264
 	case strings.HasPrefix(codec, "av01"):
-		return 1
+		return rankAV1
+	case IsH265(codec):
+		return rankH265
 	}
 	return 0
 }
@@ -162,7 +185,7 @@ func Options(m *platform.Media) []Option {
 		}
 	}
 	for _, s := range m.Streams {
-		if !s.HasVideo() || s.Container != "mp4" || videoRank(s.VideoCodec) == 0 || s.ShortSide() <= 0 {
+		if !s.HasVideo() || s.Container != "mp4" || VideoRank(s.VideoCodec) == 0 || s.ShortSide() <= 0 {
 			continue
 		}
 		o := Option{
@@ -203,9 +226,9 @@ func Options(m *platform.Media) []Option {
 		}
 		consider(o)
 	}
-	// H.264 already beats AV1 within the same resolution class via better().
-	// Keep an AV1 class that has no H.264 at that same class so a limit like
-	// Up720 picks 720p AV1 instead of silently downgrading to 360p H.264.
+	// H.264 already beats AV1 and H.265 within the same resolution class via
+	// better(). Keep such a class that has no H.264 of its own, so a limit
+	// like Up720 picks 720p AV1 instead of silently downgrading to 360p H.264.
 	for _, o := range byClass {
 		opts = append(opts, o)
 	}
@@ -244,14 +267,30 @@ func smallestMuxed(streams []platform.Stream) *platform.Stream {
 	var best *platform.Stream
 	for i := range streams {
 		s := &streams[i]
-		if !s.HasVideo() || s.Container != "mp4" || !aacCodec(s.AudioCodec) || videoRank(s.VideoCodec) == 0 {
+		if !s.HasVideo() || s.Container != "mp4" || !aacCodec(s.AudioCodec) || VideoRank(s.VideoCodec) == 0 {
 			continue
 		}
-		if best == nil || weight(s) < weight(best) {
+		if best == nil || soundBefore(s, best) {
 			best = s
 		}
 	}
 	return best
+}
+
+// soundBefore reports that a is the better one to take the sound from: a
+// file, then a playlist with the better sound (YouTube's small ones have
+// less of it), then the smaller. An H.265 file only stands in: the sound
+// comes from the same file as before Keepin read those.
+func soundBefore(a, b *platform.Stream) bool {
+	if ha, hb := IsH265(a.VideoCodec), IsH265(b.VideoCodec); ha != hb {
+		return !ha
+	}
+	if pa, pb := a.Playlist != nil, b.Playlist != nil; pa != pb {
+		return !pa
+	} else if la, lb := a.AudioCodec == "mp4a.40.2", b.AudioCodec == "mp4a.40.2"; pa && la != lb {
+		return la
+	}
+	return weight(a) < weight(b)
 }
 
 func weight(s *platform.Stream) int64 {
@@ -265,11 +304,13 @@ func weight(s *platform.Stream) int64 {
 }
 
 func codecTag(codec string) string {
-	switch videoRank(codec) {
-	case 2:
+	switch VideoRank(codec) {
+	case rankH264:
 		return "h264"
-	case 1:
+	case rankAV1:
 		return "av1"
+	case rankH265:
+		return "h265"
 	}
 	return "other"
 }
@@ -278,7 +319,7 @@ func codecTag(codec string) string {
 // compatibility, then the presence of sound, then a single source file at
 // equal codec, then frame rate and bitrate.
 func better(a, b *Option) bool {
-	if ra, rb := videoRank(a.VideoCodec), videoRank(b.VideoCodec); ra != rb {
+	if ra, rb := VideoRank(a.VideoCodec), VideoRank(b.VideoCodec); ra != rb {
 		return ra > rb
 	}
 	// A stream whose file was read beats one known only from the source's
@@ -288,6 +329,10 @@ func better(a, b *Option) bool {
 	}
 	if a.NoAudio != b.NoAudio {
 		return !a.NoAudio
+	}
+	// A file goes on from any byte; a playlist stands in where there is none.
+	if pa, pb := a.Streams[0].Playlist != nil, b.Streams[0].Playlist != nil; pa != pb {
+		return !pa
 	}
 	if a.Muxed != b.Muxed {
 		return a.Muxed
@@ -375,6 +420,9 @@ func size(streams []platform.Stream, d time.Duration) (int64, bool) {
 		switch {
 		case s.Size > 0:
 			total += s.Size
+		case s.Playlist != nil && s.Playlist.Size > 0:
+			total += s.Playlist.Size
+			estimated = true
 		case s.Bitrate > 0 && d > 0:
 			total += int64(float64(s.Bitrate) * d.Seconds() / 8)
 			estimated = true
@@ -420,7 +468,8 @@ func ParsePreference(s string) (Preference, error) {
 
 // Choose picks the option a preference asks for. For a resolution limit it
 // takes the highest class at or below the limit; when only higher classes
-// exist, it asks the user to choose (no_format) rather than exceed it. An
+// exist, it asks the user to choose (no_format) rather than exceed it. A
+// video the device cannot play (NoDecoder) comes after those it can. An
 // unavailable audio format is never silently replaced.
 func Choose(opts []Option, p Preference) (Option, error) {
 	switch p {
@@ -442,10 +491,20 @@ func Choose(opts []Option, p Preference) (Option, error) {
 	case Up480:
 		limit = 480
 	}
-	for _, o := range opts { // highest class first
-		if o.Kind == Video && o.Class <= limit {
+	var last *Option
+	for i, o := range opts { // highest class first
+		if o.Kind != Video || o.Class > limit {
+			continue
+		}
+		if !o.NoDecoder {
 			return o, nil
 		}
+		if last == nil {
+			last = &opts[i]
+		}
+	}
+	if last != nil {
+		return *last, nil
 	}
 	return Option{}, apperr.New(apperr.NoFormat, "no video at or below %sp; choose a quality", p)
 }
@@ -454,6 +513,23 @@ func Choose(opts []Option, p Preference) (Option, error) {
 func Find(opts []Option, id string) (Option, bool) {
 	for _, o := range opts {
 		if o.ID == id {
+			return o, true
+		}
+	}
+	return Option{}, false
+}
+
+// FindAgain returns the option that stands for one chosen earlier, from a
+// new reading of the same media: that option, or else the same quality and
+// codec from the source's other kind of stream. YouTube serves one quality
+// as separate files at one moment and as a playlist holding both tracks at
+// the next, which is no other choice to the user.
+func FindAgain(opts []Option, id string) (Option, bool) {
+	if o, ok := Find(opts, id); ok {
+		return o, true
+	}
+	for _, o := range opts {
+		if strings.TrimSuffix(o.ID, "-muxed") == strings.TrimSuffix(id, "-muxed") {
 			return o, true
 		}
 	}

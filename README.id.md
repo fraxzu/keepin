@@ -8,7 +8,7 @@
 
 ### Simpan video dan audio dari web, di komputer atau HP-mu sendiri.
 
-Pengunduh native yang ringan untuk Windows dan Android. Tempel tautan dari YouTube, TikTok, Instagram, Facebook, atau X, pilih kualitasnya, dan dapatkan file yang bisa diputar di mana saja. Tanpa akun, tanpa iklan, tanpa telemetri.
+Pengunduh native yang ringan untuk Windows dan Android. Tempel tautan dari YouTube, TikTok, Instagram, Facebook, X, atau tujuh situs lain, pilih kualitasnya, dan dapatkan file yang bisa diputar di mana saja. Tanpa akun, tanpa iklan, tanpa telemetri.
 
 [![CI](https://github.com/fraxzu/keepin/actions/workflows/ci.yml/badge.svg)](https://github.com/fraxzu/keepin/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/fraxzu/keepin?include_prereleases&label=release)](https://github.com/fraxzu/keepin/releases)
@@ -37,7 +37,8 @@ Baca [masalah yang diketahui](README.md#known-issues) (Inggris) sebelum memasang
 
 ## Fitur
 
-- **Lima platform:** YouTube, TikTok, Instagram, Facebook, dan X.
+- **Dua belas platform:** YouTube, TikTok, Instagram, Facebook, X, Threads, Pinterest, Douyin, Bilibili, Bstation, Shopee Video, dan RedNote. [Rinciannya dalam bahasa Inggris](README.md#platforms).
+- **Pemutar sendiri:** tonton hasil unduhan di dalam Keepin, dan banyak video sebelum disimpan.
 - **Lihat dulu sebelum menyimpan:** setiap tautan menampilkan kualitas yang benar-benar tersedia, hingga 4K, beserta ukurannya.
 - **File yang bisa diputar di mana saja:** video YouTube disimpan sebagai MP4 tanpa enkode ulang.
 - **Audio** sebagai M4A, WebM/Opus, atau MP3 (di Windows, MP3 memerlukan FFmpeg yang opsional).

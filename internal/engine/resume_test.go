@@ -512,3 +512,19 @@ func TestDeniedFolderKeepsPartialTracks(t *testing.T) {
 		t.Error("the resumed result differs")
 	}
 }
+
+// A run that ended before any byte was saved goes on as a new one, whatever
+// the source offers by then: there is nothing to ask the user about.
+func TestGoingOnWithNothingSaved(t *testing.T) {
+	f := newFake(t)
+	e := newEngine(f)
+	dir := t.TempDir()
+	job := lookupJob(t, e, dir, "bb02")
+	if err := os.Mkdir(WorkDir(dir, "bb02"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	job.Resume = &Checkpoint{OptionID: job.Option.ID + "-muxed", Tracks: []Track{{File: "src0.mp4", Identity: "other"}}}
+	if _, err := e.Run(context.Background(), job, nil); err != nil {
+		t.Fatal(err)
+	}
+}

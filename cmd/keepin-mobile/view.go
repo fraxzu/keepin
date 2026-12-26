@@ -2,6 +2,7 @@ package main
 
 import (
 	"math"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -126,7 +127,9 @@ func (a *app) toasts(barHeight func() float32) {
 }
 
 func (a *app) shell() {
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background)).Children(func() {
+	// No background here: the window fills itself with that color already, and
+	// a phone's GPU would shade every pixel of the screen twice.
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		// Every page stays made, hidden, so that it is found as it was left.
 		for i, page := range []func(){a.downloadPage, a.queuePage, a.historyPage, a.settingsPage} {
 			ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Shrink(1), s.Basis(0), s.MinHeight(0), s.Align(s.Center)).
@@ -141,6 +144,13 @@ func (a *app) shell() {
 		ui.Shortcut(0, ui.KeyBack, func() { a.page.Set(pageDownload) })
 	})
 	a.sheet.view()
+	ui.Watch(a.sheet.open.Get, func(on, _ bool) {
+		if field := a.field.Peek(); on && field != nil {
+			// The keyboard would cover the sheet: busy puts it away.
+			field.Update(a.input.Peek(), true, false)
+		}
+	})
+	a.wholePlayer()
 }
 
 // scroll is a page that scrolls as a whole, its last item clear of the
@@ -335,6 +345,25 @@ func segments[T comparable](label string, values []T, name func(T) string, now f
 type sheet struct {
 	open *ui.Signal[bool]
 	body *ui.Signal[*sheetBody]
+	pace *pace
+}
+
+// pace keeps frames coming while the sheet follows a finger. MyGo asks for the
+// next frame ahead only for what scrolls or animates: a sheet dragged would
+// ask as each move arrives, and miss about every third refresh of the display.
+type pace struct {
+	loop  *ui.FrameLoop
+	moved time.Time
+}
+
+func (p *pace) start() {
+	p.loop = ui.OnFrame(func(f ui.Frame) bool { return f.Now.Sub(p.moved) < 100*time.Millisecond })
+}
+
+// move tells that the sheet moved, at now.
+func (p *pace) move(now time.Time) {
+	p.moved = now
+	p.loop.Start()
 }
 
 type sheetBody struct {
@@ -343,7 +372,7 @@ type sheetBody struct {
 }
 
 func newSheet() sheet {
-	return sheet{ui.NewSignal(false), ui.NewSignal[*sheetBody](nil)}
+	return sheet{ui.NewSignal(false), ui.NewSignal[*sheetBody](nil), &pace{}}
 }
 
 func (h sheet) show(label string, content func()) {
@@ -362,7 +391,10 @@ func (h sheet) view() {
 			c.CloseToast(toastID)
 		}
 	})
+	h.pace.start()
 	mobile.Sheet(h.open, mobile.SheetOptions{DetentsFunc: func() []float32 {
+		// MyGo asks for the heights again with each move of the finger.
+		h.pace.move(c.Now())
 		// As high as what it holds, which scrolls past most of the window.
 		window := max(c.Size().Get().Height, 1)
 		return []float32{min((tall.Get()+28+c.SafeArea().Get().Bottom)/window, 0.9)}

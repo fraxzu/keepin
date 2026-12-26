@@ -60,7 +60,7 @@ func Reveal(path string) error {
 
 // Play is Windows-only; Android plays through its own part.
 func Play(path string) error {
-	if err := mediaFile(path); err != nil {
+	if err := MediaFile(path); err != nil {
 		return err
 	}
 	return errors.New("hostfs: playing a file is not supported here")
@@ -78,3 +78,6 @@ func OpenURL(u string) error {
 func Thumbnail(context.Context, string, int) (image.Image, error) {
 	return nil, errors.New("hostfs: thumbnails are not supported here")
 }
+
+// PlaysH265 reports true: only Windows sells that decoder apart.
+func PlaysH265() bool { return true }

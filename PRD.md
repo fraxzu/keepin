@@ -340,15 +340,22 @@ Gunakan [Astryx by Meta](https://astryx.atmeta.com/) untuk memilih pola tata let
 
 | Platform | Bentuk tautan sasaran | Jalur utama | Ketentuan |
 | --- | --- | --- | --- |
-| YouTube | `youtube.com`, `youtu.be`, Shorts, tautan video di domain seluler atau musik | Go → player API, klien `visionos` | yt-dlp dipakai sebagai cadangan bila jalur Go tidak kompatibel atau YouTube meminta verifikasi bot. Deno hanya jika cadangan membutuhkan runtime JavaScript. |
-| TikTok | `tiktok.com` termasuk `vm` dan `vt` | yt-dlp | Ambil audio dari video yang dipilih. Hindari mengganti suaranya dengan lagu katalog. |
+| YouTube | `youtube.com`, `youtu.be`, Shorts, tautan video di domain seluler atau musik | Go → player API, klien `visionos` | yt-dlp dipakai sebagai cadangan bila jalur Go tidak kompatibel YouTube meminta verifikasi bot, atau server medianya menolak unduhan (satu kali per unduhan). Deno hanya jika cadangan membutuhkan runtime JavaScript. |
+| TikTok | `tiktok.com` termasuk `vm` dan `vt` | yt-dlp; Android: tikwm.com | Di Android, bila tikwm.com menolak, membatasi atau tidak melayani, yt-dlp bertanya sekali langsung ke TikTok. Ambil audio dari video yang dipilih. Hindari mengganti suaranya dengan lagu katalog. |
 | Instagram | `instagram.com`, Reel dan pos satu video | yt-dlp | Hentikan jika diperlukan login atau pos tidak berisi satu video yang dapat diidentifikasi. |
 | Facebook | `facebook.com` dan `fb.watch` | yt-dlp | Tangani tautan pendek. Jika dimensi tidak diketahui, gunakan label sumber yang tersedia. |
 | X | `x.com` dan `twitter.com` | yt-dlp | Dukung pos satu video. Suara mengikuti video yang dipilih. |
+| Douyin | `v.douyin.com`, `douyin.com/video/`, `?modal_id=` | Go → halaman bagikan | Halaman tanpa data mengakhiri pencarian. |
+| Bilibili | `bilibili.com/video/`, `b23.tv` | Go → halaman dan layanan pemutar | Tanpa masuk, paling tinggi 480p. Jangan meminta uji coba kualitas untuk pengguna yang masuk. |
+| Bstation | `bilibili.tv/video/`, `/play/`, `bili.im` | Go → layanan pemutar | Ukuran yang terkunci dilewati. |
+| Threads | `threads.com` dan `threads.net` | Go → halaman pos | Hanya video pos itu sendiri, bukan pos yang dikutip atau terkait. |
+| Pinterest | `pinterest.*` dan `pin.it` | Go → layanan pin | Hanya video yang diunggah ke Pinterest. |
+| Shopee Video | `sv.shopee.*/share-video/` dan `*.shp.ee` | Go → halaman bagikan | Simpan apa adanya, termasuk tanda air. Tautan produk ditolak. |
+| RedNote | `xiaohongshu.com`, `rednote.com`, `xhslink.com` | Go → halaman ponsel | Eksperimental. Simpan berkas yang diputar halamannya, termasuk tanda air. |
 
 Terima URL HTTP atau HTTPS yang mengarah ke domain yang dikenali dan gunakan HTTPS saat mengaksesnya. Periksa batas nama domain, bentuk tautan dan setiap pengalihan tautan pendek. Pisahkan alamat halaman platform dari alamat media sementara yang diberikan pengambil metadata. Tolak tautan berisi kredensial, port tak lazim, berkas lokal, domain tiruan, dan alamat jaringan privat. Jangan gunakan pengambil generik untuk domain lain.
 
-Referensi [alur audio MixMusic](https://github.com/fzn0x/mixmusic/blob/main/docs/streams.md) menjelaskan pilihan profil `visionos`. Ketersediaan video, resolusi, audio, dan durasi keluaran Keepin perlu dibuktikan di Phase 1. Jalur cadangan dipakai bila format atau respons teknis tidak dapat diproses, atau bila YouTube meminta verifikasi bot (`source_refused` dengan `VerifyHuman`), tanpa akun dan cookie. Jika diperlukan login, video privat atau dibatasi usia, ada penolakan 401/403 lain, atau media berproteksi, hentikan pekerjaan terkait dan jelaskan alasannya. Jika jalur cadangan juga ditolak, berhenti dan jelaskan.
+Referensi [alur audio MixMusic](https://github.com/fzn0x/mixmusic/blob/main/docs/streams.md) menjelaskan pilihan profil `visionos`. Ketersediaan video, resolusi, audio, dan durasi keluaran Keepin perlu dibuktikan di Phase 1. Jalur cadangan dipakai bila format atau respons teknis tidak dapat diproses, atau bila YouTube meminta verifikasi bot (`source_refused` dengan `VerifyHuman`), atau bila server media YouTube tetap menolak unduhan setelah tautannya diperbarui (403/410, keputusan pemilik 26 Desember 2026), satu kali per unduhan, tanpa akun dan cookie. Jika diperlukan login, video privat atau dibatasi usia, ada penolakan 401/403 lain, atau media berproteksi, hentikan pekerjaan terkait dan jelaskan alasannya. Jika jalur cadangan juga ditolak, berhenti dan jelaskan.
 
 ### 6.2 Memilih format
 
@@ -672,7 +679,7 @@ Kasus deterministik memakai berkas contoh lokal dan layanan simulasi. Uji platfo
 | U05 · F02 | Pilih M4A, Opus dan MP3 pada media yang sesuai. | Wadah cocok, audio yang benar dapat diputar. Hanya MP3 yang menjalankan FFmpeg. |
 | U06 · F03 | Simpan dua judul sama secara bersamaan, lalu uji judul Unicode, `CON`, folder ditolak dan disk penuh. | Nama aman dan unik. Tidak ada penimpaan, keluaran parsial atau pesan sukses palsu. |
 | U07 · F04 | Uji dua bahasa, tema sistem, terang, gelap, DPI tinggi, jendela sempit dan Narrator. | Semua aksi dapat dicapai. Teks tetap terbaca, fokus terjaga, dan ringkasan antrean terlihat. |
-| U08 · F05 | Uji sampel kelima platform, termasuk URL pendek, tautan privat, hilang, dan playlist. | Rute sesuai matriks. Penolakan akses menghentikan tugas terkait serta menjelaskan penyebab yang diketahui, kecuali verifikasi bot YouTube yang boleh memakai cadangan (U09). |
+| U08 · F05 | Uji sampel kelima platform, termasuk URL pendek, tautan privat, hilang, dan playlist. | Rute sesuai matriks. Penolakan akses menghentikan tugas terkait serta menjelaskan penyebab yang diketahui, kecuali verifikasi bot YouTube dan penolakan server medianya yang boleh memakai cadangan (U09). |
 | U09 · F05 | Simulasikan respons teknis YouTube yang tidak kompatibel, lalu kebutuhan runtime pada jalur cadangan. Ulangi dengan `source_refused`. | Cadangan memakai yt-dlp yang telah diverifikasi, hanya saat jalur utama tidak kompatibel atau terkena `source_refused` dengan `VerifyHuman`. `source_refused` lain menghentikan pekerjaan. Deno diminta hanya ketika dibutuhkan. |
 | U10 · F06 | Tolak pemasangan, buka ulang, lalu setujui di Pengaturan. Jalankan beberapa tugas dengan kebutuhan sama. | Keputusan diingat, ukuran terlihat sebelum pemasangan, satu transaksi dan satu progres bersama. |
 | U11 · F06 | Hilangkan checksum, ubah satu byte arsip, atau putuskan jaringan saat memperbarui. | Paket tidak diaktifkan atau dijalankan. Versi sebelumnya yang valid tetap dapat digunakan. |

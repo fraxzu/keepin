@@ -14,8 +14,10 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,6 +31,7 @@ import (
 	"keepin.my.id/desktop/internal/media/mp3check"
 	"keepin.my.id/desktop/internal/media/mp4check"
 	"keepin.my.id/desktop/internal/media/mp4mux"
+	"keepin.my.id/desktop/internal/media/mpegts"
 	"keepin.my.id/desktop/internal/media/webm"
 	"keepin.my.id/desktop/internal/planner"
 	"keepin.my.id/desktop/internal/platform"
@@ -100,8 +103,9 @@ type Engine struct {
 	// YtDlp reads TikTok, Instagram, Facebook and X, and YouTube when its
 	// native route cannot read an answer. Nil: those need yt-dlp.
 	YtDlp *ytdlp.Client
-	// Readers read the public posts of a platform on a host without YtDlp
-	// (Android). A platform without one goes through YtDlp.
+	// Readers read the public posts of a platform without YtDlp: those of
+	// siteReaders everywhere, more where a host adds them (Android). A
+	// platform without one goes through YtDlp.
 	Readers map[link.Platform]Reader
 	// Tools leases installed components (FFmpeg for MP3); Runner runs
 	// them. Nil Tools: MP3 needs FFmpeg.
@@ -109,6 +113,12 @@ type Engine struct {
 	Runner tool.Runner
 	// MP3, when set, converts to MP3 without a component (Android).
 	MP3 ConvertMP3
+
+	// PlaysH265 tells whether the device has a decoder for H.265; nil: it
+	// has. Asked only where a video is offered in it.
+	PlaysH265 func() bool
+	// PlaysAV1 is the same for AV1.
+	PlaysAV1 func() bool
 
 	// networks counts the changes NetworkChanged was told of.
 	networks atomic.Int64
@@ -147,9 +157,11 @@ func New(st Storage) *Engine {
 		// every retry would otherwise share.
 		HTTP2: &http.HTTP2Config{SendPingTimeout: 15 * time.Second, PingTimeout: 10 * time.Second},
 	}}
+	yt := youtube.New()
 	return &Engine{
 		Storage:       st,
-		YouTube:       youtube.New(),
+		YouTube:       yt,
+		Readers:       siteReaders(yt.HTTP.Transport),
 		Downloader:    transfer.New(media),
 		HTTP:          &http.Client{Timeout: 20 * time.Second},
 		ProgressEvery: 250 * time.Millisecond,
@@ -209,7 +221,7 @@ func (e *Engine) Lookup(ctx context.Context, text string) (*Lookup, error) {
 			m.PageURL = l.URL
 		}
 		if err == nil {
-			if opts := planner.Options(m); len(opts) > 0 {
+			if opts := e.options(m); len(opts) > 0 {
 				return &Lookup{Link: l, Media: m, Options: opts}, nil
 			}
 			err = (&apperr.Error{Code: apperr.NoFormat, Detail: "no stream the native route can save"}).WithFallback()
@@ -223,16 +235,19 @@ func (e *Engine) Lookup(ctx context.Context, text string) (*Lookup, error) {
 			nativeErr = err
 		}
 		if m != nil {
-			if opts := planner.Options(m); len(opts) > 0 {
+			if opts := e.options(m); len(opts) > 0 {
 				native = &Lookup{Link: l, Media: m, Options: opts}
 			}
 		}
 	}
 	if r := e.Readers[l.Platform]; r != nil && l.Platform != link.YouTube {
-		if m, err = r.Fetch(ctx, l); err != nil {
+		if m, err = r.Fetch(ctx, l); l.Platform == link.TikTok && e.YtDlp != nil && serviceFails(err) {
+			m, err = e.viaYtDlp(ctx, l)
+		}
+		if err != nil {
 			return nil, err
 		}
-		opts := planner.Options(m)
+		opts := e.options(m)
 		if len(opts) == 0 {
 			return nil, apperr.New(apperr.NoFormat, "no format Keepin can save")
 		}
@@ -246,8 +261,19 @@ func (e *Engine) Lookup(ctx context.Context, text string) (*Lookup, error) {
 	if err != nil && e.YtDlp == nil {
 		return nil, err // the reason, not a component nobody can install
 	}
+	first := err
 	m, err = e.viaYtDlp(ctx, l)
 	if err != nil {
+		// What no client can play is told as YouTube told it, not as the
+		// fallback's failure. One that may pass is told as it is, and the
+		// queue tries again.
+		if apperr.CodeOf(first) == apperr.Unavailable && ctx.Err() == nil && !isRefusalErr(err) {
+			switch apperr.CodeOf(err) {
+			case apperr.ToolRequired, apperr.Offline, apperr.ServiceDown, apperr.FolderDenied:
+			default:
+				return nil, first
+			}
+		}
 		// A component still to install is asked for (the user can say
 		// Nanti); any other failure of the fallback keeps what the native
 		// route read.
@@ -263,16 +289,11 @@ func (e *Engine) Lookup(ctx context.Context, text string) (*Lookup, error) {
 			}
 		}
 		if nativeErr != nil && ctx.Err() == nil {
-			// Deno is asked for: with it the fallback may answer. yt-dlp
-			// itself missing, or any other failure, leaves the reason told.
-			asksDeno := apperr.CodeOf(err) == apperr.ToolRequired && apperr.ToolOf(err) != string(components.YtDlp)
-			if !asksDeno && !isRefusalErr(err) {
-				return nil, nativeErr
-			}
+			return nil, afterRefusal(nativeErr, err)
 		}
 		return nil, err
 	}
-	opts := planner.Options(m)
+	opts := e.options(m)
 	if native != nil && !fallbackBetter(native.Options, opts) {
 		return native, nil // the fallback offers nothing better
 	}
@@ -280,6 +301,23 @@ func (e *Engine) Lookup(ctx context.Context, text string) (*Lookup, error) {
 		return nil, apperr.New(apperr.NoFormat, "no format Keepin can save")
 	}
 	return &Lookup{Link: l, Media: m, Options: opts}, nil
+}
+
+// options lists the options of m, those marked that this device cannot play.
+func (e *Engine) options(m *platform.Media) []planner.Option {
+	opts := planner.Options(m)
+	lacks := func(plays func() bool, is func(codec string) bool) {
+		of := func(o planner.Option) bool { return o.Kind == planner.Video && is(o.VideoCodec) }
+		if plays == nil || !slices.ContainsFunc(opts, of) || plays() {
+			return
+		}
+		for i := range opts {
+			opts[i].NoDecoder = opts[i].NoDecoder || of(opts[i])
+		}
+	}
+	lacks(e.PlaysH265, planner.IsH265)
+	lacks(e.PlaysAV1, planner.IsAV1)
+	return opts
 }
 
 // confirmOffered checks, for an option built on a stream whose probe
@@ -290,7 +328,7 @@ func (e *Engine) Lookup(ctx context.Context, text string) (*Lookup, error) {
 func confirmOffered(opt planner.Option, r *mp4check.Report) error {
 	unverified := false
 	for _, s := range opt.Streams {
-		unverified = unverified || s.Unverified
+		unverified = unverified || s.Unverified || s.Playlist != nil
 	}
 	if !unverified || opt.Kind != planner.Video {
 		return nil
@@ -299,7 +337,7 @@ func confirmOffered(opt planner.Option, r *mp4check.Report) error {
 	if v == nil {
 		return apperr.New(apperr.MediaInvalid, "the result has no video track")
 	}
-	if codecRank(v.Codec) != codecRank(opt.VideoCodec) || platform.ClassOf(v.Width, v.Height) != opt.Class {
+	if planner.VideoRank(v.Codec) != planner.VideoRank(opt.VideoCodec) || platform.ClassOf(v.Width, v.Height) != opt.Class {
 		return apperr.New(apperr.MediaInvalid, "the result is %s %dx%d, not the %s %dp offered",
 			v.Codec, v.Width, v.Height, planner.CodecName(opt.VideoCodec), opt.Class)
 	}
@@ -341,24 +379,13 @@ func fallbackBetter(native, fb []planner.Option) bool {
 		// A higher class that loses the sound native has is not better.
 		return f.Class > n.Class && (!f.NoAudio || n.NoAudio)
 	}
-	if rf, rn := codecRank(f.VideoCodec), codecRank(n.VideoCodec); rf != rn {
+	if rf, rn := planner.VideoRank(f.VideoCodec), planner.VideoRank(n.VideoCodec); rf != rn {
 		return rf > rn
 	}
 	if bf, bn := borrowedAudio(f), borrowedAudio(n); bf != bn {
 		return !bf
 	}
 	return n.NoAudio && !f.NoAudio
-}
-
-// codecRank: H.264 plays everywhere, AV1 needs a recent decoder.
-func codecRank(codec string) int {
-	switch {
-	case strings.HasPrefix(codec, "avc1"), strings.HasPrefix(codec, "avc3"):
-		return 2
-	case strings.HasPrefix(codec, "av01"):
-		return 1
-	}
-	return 0
 }
 
 // borrowedAudio reports a video whose sound comes from another, muxed file.
@@ -371,6 +398,29 @@ func (e *Engine) viaYtDlp(ctx context.Context, l link.Link) (*platform.Media, er
 		return nil, apperr.NeedTool(string(components.YtDlp), "%s is read through yt-dlp", l.Platform.Name())
 	}
 	return e.YtDlp.Fetch(ctx, l)
+}
+
+// serviceFails tells that the service which finds TikTok's videos on Android
+// (tikwm) does not answer this device, as one that blocks its network: the post
+// itself, which yt-dlp asks TikTok for, says nothing of that.
+func serviceFails(err error) bool {
+	switch apperr.CodeOf(err) {
+	case apperr.SourceRefused, apperr.RateLimited, apperr.ServiceDown:
+		return true
+	}
+	return false
+}
+
+// afterRefusal is the failure to tell when YouTube refused the native route
+// (native) and the fallback failed too. Deno is asked
+// for: with it the fallback may answer. yt-dlp itself missing, or any
+// other failure, leaves the reason told.
+func afterRefusal(native, fallback error) error {
+	asksDeno := apperr.CodeOf(fallback) == apperr.ToolRequired && apperr.ToolOf(fallback) != string(components.YtDlp)
+	if !asksDeno && !isRefusalErr(fallback) {
+		return native
+	}
+	return fallback
 }
 
 // Job is one download.
@@ -425,6 +475,8 @@ type Track struct {
 	ETag         string `json:"etag,omitempty"`
 	LastModified string `json:"lastModified,omitempty"`
 	Stored       int64  `json:"stored"`
+	// Parts is set for a playlist: which segments the stored bytes hold.
+	Parts *mpegts.State `json:"parts,omitempty"`
 }
 
 // ErrStopped is the cause of a run stopped to go on later, because the
@@ -564,7 +616,7 @@ func (e *Engine) Run(ctx context.Context, job Job, progress func(Progress)) (res
 	cp := &checkpoints{saved: job.Saved}
 	paths, downloaded, refreshes, err := e.download(ctx, job, work, resume, cp, rep)
 	if err != nil {
-		return nil, err
+		return nil, e.reroute(ctx, job, cp.stored(), err)
 	}
 
 	var out string
@@ -869,6 +921,16 @@ func (c *checkpoints) set(fn func(*Checkpoint)) {
 	}
 }
 
+// stored is how much the job has on disk.
+func (c *checkpoints) stored() (n int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, t := range c.cp.Tracks {
+		n += t.Stored
+	}
+	return n
+}
+
 func (c *checkpoints) finalize(out, final string, size int64) {
 	c.set(func(cp *Checkpoint) { cp.Out, cp.Final, cp.Size = out, final, size })
 }
@@ -901,7 +963,7 @@ func expectFor(opt planner.Option, media time.Duration) mp4check.Expect {
 func (e *Engine) checkSpace(dir string, opt planner.Option, resume *Checkpoint) error {
 	var need int64
 	for _, s := range opt.Streams {
-		need += s.Size
+		need += bytesOf(s)
 	}
 	if resume != nil {
 		for _, t := range resume.Tracks {
@@ -947,11 +1009,11 @@ func (e *Engine) download(ctx context.Context, job Job, work string, resume *Che
 	streams := job.Option.Streams
 	var total int64
 	for _, s := range streams {
-		if s.Size <= 0 {
+		if bytesOf(s) <= 0 {
 			total = 0
 			break
 		}
-		total += s.Size
+		total += bytesOf(s)
 	}
 	tracks, err := resumeTracks(job, work, resume)
 	if err != nil {
@@ -971,6 +1033,7 @@ func (e *Engine) download(ctx context.Context, job Job, work string, resume *Che
 	// bytes were checked against (PRD 8.2.3).
 	streams = append([]platform.Stream(nil), streams...)
 	validators := make([]transfer.Validators, len(streams))
+	parts := make([][]transfer.Part, len(streams))
 	refreshes := 0
 	renew := e.renewer(job.Media, job.Renewed)
 	for i, s := range streams {
@@ -982,13 +1045,20 @@ func (e *Engine) download(ctx context.Context, job Job, work string, resume *Che
 			continue // complete already
 		}
 		src := transfer.Source{URL: s.URL, Header: s.Header, Size: s.Size, Identity: s.Identity, DialNetwork: s.DialNetwork}
-		v, err := e.Downloader.Check(ctx, src)
+		check := func() (v transfer.Validators, err error) {
+			if s.Playlist != nil {
+				parts[i], err = e.Downloader.Parts(ctx, src)
+				return v, err // its identity alone holds the segments together
+			}
+			return e.Downloader.Check(ctx, src)
+		}
+		v, err := check()
 		if src.DialNetwork != "" && ctx.Err() == nil && apperr.Is(err, apperr.Offline) {
 			// The network the device is on now may lack the IP family this
 			// URL was given to. Asked over any other, the media server
 			// refuses the URL, and it is renewed below.
 			src.DialNetwork, streams[i].DialNetwork = "", ""
-			v, err = e.Downloader.Check(ctx, src)
+			v, err = check()
 		}
 		if errors.Is(err, transfer.ErrRefused) {
 			refreshes++
@@ -1001,11 +1071,11 @@ func (e *Engine) download(ctx context.Context, job Job, work string, resume *Che
 			}
 			streams[i].URL, streams[i].Header, streams[i].DialNetwork = next.URL, next.Header, next.DialNetwork
 			src.URL, src.Header, src.DialNetwork = next.URL, next.Header, next.DialNetwork
-			v, err = e.Downloader.Check(ctx, src)
+			v, err = check()
 		}
 		if errors.Is(err, transfer.ErrRefused) {
 			return nil, 0, refreshes, &apperr.Error{Code: apperr.SourceRefused,
-				Detail: "the media server refused this stream beyond its start, also after renewing its URL; nothing was downloaded"}
+				Detail: "the media server refused this stream beyond its start, also after renewing its URL; nothing was downloaded", Err: err}
 		}
 		if err != nil {
 			return nil, 0, refreshes, err
@@ -1046,27 +1116,13 @@ func (e *Engine) download(ctx context.Context, job Job, work string, resume *Che
 			if full > 0 && start == full {
 				return // complete already
 			}
-			flag := os.O_RDWR | os.O_CREATE | os.O_EXCL
-			if start > 0 {
-				flag = os.O_RDWR
-			} else {
-				os.Remove(paths[i]) // nothing of it was confirmed
-			}
-			f, err := os.OpenFile(paths[i], flag, 0o644)
+			f, err := openTrack(paths[i], start)
 			if err != nil {
-				errs[i] = apperr.Wrap(apperr.FolderDenied, err, "opening a download file")
+				errs[i] = err
 				cancel()
 				return
 			}
 			defer f.Close()
-			if start > 0 {
-				// Bytes past the resume point were never confirmed on disk.
-				if err := f.Truncate(start); err != nil {
-					errs[i] = apperr.Wrap(apperr.FolderDenied, err, "trimming a download file")
-					cancel()
-					return
-				}
-			}
 			chunk := chunkFor(s)
 			if e.MaxChunk > 0 {
 				chunk = min(chunk, e.MaxChunk)
@@ -1089,13 +1145,22 @@ func (e *Engine) download(ctx context.Context, job Job, work string, resume *Che
 				refused = next.URL
 				return next, err
 			}
-			n, err := e.Downloader.Fetch(ctx, src, f, start, func(k int64) {
+			moved := func(k int64) {
 				mu.Lock()
 				done += k
 				d := done
 				mu.Unlock()
 				rep.update(StageDownloading, d, total)
-			}, counted)
+			}
+			if s.Playlist != nil {
+				if errs[i] = e.fetchPlaylist(ctx, src, s, parts[i], tracks[i], f, func(t Track) {
+					cp.set(func(c *Checkpoint) { c.Tracks[i] = t })
+				}, moved, counted); errs[i] != nil {
+					cancel()
+				}
+				return
+			}
+			n, err := e.Downloader.Fetch(ctx, src, f, start, moved, counted)
 			if err == nil && full > 0 && n != full {
 				err = apperr.New(apperr.RestartNeeded, "downloaded %d of %d bytes", n, full)
 			}
@@ -1125,8 +1190,8 @@ func resumeTracks(job Job, work string, resume *Checkpoint) ([]Track, error) {
 	for i, s := range streams {
 		tracks[i] = Track{File: fmt.Sprintf("src%d.%s", i, s.Container), Identity: s.Identity, Size: s.Size}
 	}
-	if resume == nil {
-		return tracks, nil
+	if resume == nil || !slices.ContainsFunc(resume.Tracks, func(t Track) bool { return t.Stored > 0 }) {
+		return tracks, nil // nothing saved: nothing to hold the source to
 	}
 	if resume.OptionID != job.Option.ID || len(resume.Tracks) != len(streams) {
 		return nil, apperr.New(apperr.RestartNeeded, "the format to go on with is no longer offered")
@@ -1145,7 +1210,7 @@ func resumeTracks(job Job, work string, resume *Checkpoint) ([]Track, error) {
 			continue
 		}
 		st, err := os.Stat(filepath.Join(work, r.File))
-		if err != nil || st.Size() < r.Stored || (s.Size > 0 && r.Stored > s.Size) || (r.Total > 0 && r.Stored > r.Total) {
+		if err != nil || (s.Playlist != nil) != (r.Parts != nil) || st.Size() < r.Stored || (s.Size > 0 && r.Stored > s.Size) || (r.Total > 0 && r.Stored > r.Total) {
 			return nil, apperr.New(apperr.RestartNeeded, "the saved bytes are incomplete")
 		}
 		tracks[i] = r
@@ -1210,6 +1275,10 @@ func (e *Engine) renewer(m *platform.Media, renewedTo func(*platform.Media)) fun
 			failed = err
 			return transfer.Source{}, err
 		}
+		if got.Route == ytdlp.Route && m.Route != ytdlp.Route {
+			failed = &Rerouted{Media: got}
+			return transfer.Source{}, failed
+		}
 		fresh, at, network = got, time.Now().Round(0), now // a phone's sleep counts
 		src, ok := sourceOf(fresh, s)
 		if !ok {
@@ -1223,12 +1292,85 @@ func (e *Engine) renewer(m *platform.Media, renewedTo func(*platform.Media)) fun
 	}
 }
 
-// reader reads m again the way Keepin itself read it, nil when it did not.
-func (e *Engine) reader(m *platform.Media) func(context.Context) (*platform.Media, error) {
-	if m.Platform == string(link.YouTube) && m.Route != ytdlp.Route {
-		return func(ctx context.Context) (*platform.Media, error) { return e.YouTube.Fetch(ctx, m.ID) }
+// Rerouted ends a run of the native route that YouTube refused, by its bot
+// check or its media server, once the fallback has read the video. The job
+// goes on with Media in the quality chosen, and from the bytes saved where
+// the streams are the same. For any other caller it is a source that
+// changed.
+type Rerouted struct{ Media *platform.Media }
+
+// reroute takes a run that YouTube's media server refused, also after a
+// renewal, to the fallback (owner, 2026-12-26). This happens once: Media is
+// the fallback's then, and a refusal of that is final. stored is what the
+// job has on disk.
+func (e *Engine) reroute(ctx context.Context, job Job, stored int64, refused error) error {
+	m := job.Media
+	if !errors.Is(refused, transfer.ErrRefused) || ctx.Err() != nil ||
+		e.YtDlp == nil || m.Platform != string(link.YouTube) || m.Route == ytdlp.Route {
+		return refused
 	}
 	l, err := link.Parse(m.PageURL)
+	if err != nil {
+		return refused
+	}
+	got, err := e.viaYtDlp(ctx, l)
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case err != nil:
+		return afterRefusal(refused, err)
+	}
+	if stored == 0 {
+		got = withoutRefused(got, job.Option)
+	}
+	return &Rerouted{Media: got}
+}
+
+// withoutRefused leaves out of the fallback's reading the files given to the
+// client the media server just refused, which yt-dlp asks as well and which
+// may be refused again. It does so where the others give the quality of opt,
+// if only as a playlist. A job that has bytes of those files on disk needs
+// them to go on. Sound alone stays with them: theirs is the best.
+func withoutRefused(m *platform.Media, opt planner.Option) *platform.Media {
+	if opt.Kind != planner.Video {
+		return m
+	}
+	rest := *m
+	rest.Streams = slices.DeleteFunc(slices.Clone(m.Streams), func(s platform.Stream) bool {
+		u, err := url.Parse(s.URL)
+		return err == nil && u.Query().Get("c") == youtube.ClientName
+	})
+	if o, ok := planner.FindAgain(planner.Options(&rest), opt.ID); !ok || o.NoAudio && !opt.NoAudio {
+		return m
+	}
+	return &rest
+}
+
+func (r *Rerouted) Error() string {
+	return "engine: the native route was refused: " + r.Unwrap().Error()
+}
+
+func (r *Rerouted) Unwrap() error {
+	return apperr.New(apperr.RestartNeeded, "the fallback goes on with it")
+}
+
+// reader reads m again the way Keepin itself read it, nil when it did not.
+// YouTube's bot check goes on to the fallback, as in Lookup.
+func (e *Engine) reader(m *platform.Media) func(context.Context) (*platform.Media, error) {
+	l, err := link.Parse(m.PageURL)
+	if m.Platform == string(link.YouTube) && m.Route != ytdlp.Route {
+		return func(ctx context.Context) (*platform.Media, error) {
+			got, refused := e.YouTube.Fetch(ctx, m.ID)
+			if e.YtDlp == nil || err != nil || apperr.RefusalOf(refused) != apperr.VerifyHuman {
+				return got, refused
+			}
+			got, failed := e.viaYtDlp(ctx, l)
+			if failed != nil && ctx.Err() == nil {
+				failed = afterRefusal(refused, failed)
+			}
+			return got, failed
+		}
+	}
 	if err != nil {
 		return nil
 	}

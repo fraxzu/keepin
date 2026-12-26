@@ -190,7 +190,9 @@ func (c *Client) ask(ctx context.Context, page string) (*answer, error) {
 	case limited.MatchString(a.Msg):
 		return nil, apperr.New(apperr.RateLimited, "tikwm asks to slow down")
 	}
-	return nil, apperr.New(apperr.Unavailable, "tikwm could not read the post")
+	// It says the same of a removed post and of one TikTok gives no
+	// signed-out visitor, such as an episode of its short dramas.
+	return nil, apperr.New(apperr.NotGiven, "tikwm could not read the post")
 }
 
 // turn waits until the service may be asked again.

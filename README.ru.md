@@ -8,7 +8,7 @@
 
 ### Сохраняйте видео и аудио из интернета на своём компьютере или телефоне.
 
-Лёгкий нативный загрузчик для Windows и Android. Вставьте ссылку с YouTube, TikTok, Instagram, Facebook или X, выберите качество и получите файл, который воспроизводится везде. Без аккаунта, рекламы и телеметрии.
+Лёгкий нативный загрузчик для Windows и Android. Вставьте ссылку с YouTube, TikTok, Instagram, Facebook, X или ещё семи сайтов, выберите качество и получите файл, который воспроизводится везде. Без аккаунта, рекламы и телеметрии.
 
 [![CI](https://github.com/fraxzu/keepin/actions/workflows/ci.yml/badge.svg)](https://github.com/fraxzu/keepin/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/fraxzu/keepin?include_prereleases&label=release)](https://github.com/fraxzu/keepin/releases)
@@ -37,7 +37,8 @@
 
 ## Возможности
 
-- **Пять платформ:** YouTube, TikTok, Instagram, Facebook и X.
+- **Двенадцать платформ:** YouTube, TikTok, Instagram, Facebook, X, Threads, Pinterest, Douyin, Bilibili, Bstation, Shopee Video и RedNote. [Подробности на английском](README.md#platforms).
+- **Свой плеер:** смотрите сохранённое прямо в Keepin, а многие видео ещё до сохранения.
 - **Сначала посмотрите, потом сохраняйте:** для каждой ссылки показаны реально доступные варианты качества, до 4K, и размер файла.
 - **Файлы, которые воспроизводятся везде:** видео с YouTube сохраняется в MP4 без перекодирования.
 - **Аудио** в M4A, WebM/Opus или MP3 (в Windows для MP3 нужен необязательный компонент FFmpeg).

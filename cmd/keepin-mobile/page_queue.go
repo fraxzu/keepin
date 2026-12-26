@@ -1,7 +1,6 @@
 package main
 
 import (
-	"path/filepath"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -252,8 +251,7 @@ func (a *app) jobActions(j jobs.Job) {
 		switch {
 		case j.State == jobs.Done:
 			// Its file, unless the user deleted it meanwhile.
-			r := row{Name: filepath.Base(j.Path)}
-			act("secondary", iconPlay, tr("Putar", "Play"), func() { a.play(r) })
+			act("secondary", iconPlay, tr("Putar", "Play"), func() { a.playHere(a.saved(j)) })
 			act("ghost", nil, tr("Hapus dari antrean", "Remove from the queue"), func() { q.Remove(id) })
 			return
 		case j.State == jobs.Downloading && j.Pausable, j.State == jobs.Waiting, j.State == jobs.Looking:

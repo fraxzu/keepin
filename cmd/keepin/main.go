@@ -20,6 +20,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/video"
 
 	"keepin.my.id/desktop/internal/apperr"
 	"keepin.my.id/desktop/internal/components"
@@ -40,6 +41,7 @@ import (
 	"keepin.my.id/desktop/internal/settings"
 	kui "keepin.my.id/desktop/internal/ui"
 	"keepin.my.id/desktop/internal/update"
+	"keepin.my.id/desktop/internal/watch"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -138,6 +140,7 @@ func main() {
 	defaultDir := filepath.Join(downloads, "Keepin")
 
 	eng := engine.New(hostfs.Local{})
+	eng.PlaysH265 = hostfs.PlaysH265
 	mgr := jobs.New(eng, initial.MaxActive)
 
 	// Local diagnostics: codes, platforms, stages and versions only
@@ -266,6 +269,7 @@ func main() {
 		}()
 	}
 
+	var letSleep func() // while a video plays
 	deps := kui.Deps{
 		ComponentsErr: compsErr,
 		Looker:        eng,
@@ -284,8 +288,57 @@ func main() {
 			}
 			return paths[0], nil
 		},
-		Reveal:  hostfs.Reveal,
-		Play:    hostfs.Play,
+		Reveal: hostfs.Reveal,
+		Play:   hostfs.Play,
+		Playback: func(path string) (kui.Playback, error) {
+			// The player would call a file that is gone one it cannot decode.
+			if err := hostfs.MediaFile(path); err != nil {
+				return nil, err
+			}
+			v, err := video.Open(path)
+			if err != nil {
+				return nil, err
+			}
+			switch strings.ToLower(filepath.Ext(path)) {
+			case ".m4a", ".mp3", ".webm": // which Keepin saves for Opus alone
+				return kui.SystemSound(v, win.Update), nil
+			}
+			return kui.SystemPlayback(v), nil
+		},
+		Stream: func(ctx context.Context, address string) (func() (kui.Playback, error), error) {
+			stop := func() {}
+			if strings.Contains(address, ".m3u8") || strings.Contains(address, "/manifest/hls") {
+				// Windows' player stalls on YouTube's own playlist.
+				relay, err := watch.Open(ctx, eng.HTTP, address)
+				if err != nil {
+					return nil, err
+				}
+				address, stop = relay.URL(), relay.Close
+			}
+			return func() (kui.Playback, error) {
+				v, err := video.OpenURL(address)
+				if err != nil {
+					stop()
+					return nil, err
+				}
+				return streamed{kui.SystemPlayback(v), stop}, nil
+			}, nil
+		},
+		FullScreen: func(on bool) {
+			if win != nil {
+				win.SetFullScreen(on)
+			}
+		},
+		Awake: func(on bool) {
+			release := letSleep
+			letSleep = nil
+			if on {
+				letSleep = mygo.Power.KeepAwake("Playing a video", true)
+			}
+			if release != nil {
+				release()
+			}
+		},
 		Focused: func() bool { return win != nil && win.IsFocused() },
 		Notify: func(title, body, key string) {
 			go func() {
@@ -636,4 +689,15 @@ func uiComponents(c *components.Manager) kui.Components {
 		return nil
 	}
 	return c
+}
+
+// streamed is a video that something else serves while it plays.
+type streamed struct {
+	kui.Playback
+	stop func()
+}
+
+func (s streamed) Close() {
+	s.Playback.Close()
+	s.stop()
 }

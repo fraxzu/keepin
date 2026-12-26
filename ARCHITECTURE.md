@@ -207,7 +207,8 @@ JDK 17 (`mygo.json`, [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)).
 
 - **No downloaded tools.** Android does not let an app run binaries it
   downloads (W^X for app data since Android 10), so there is no component
-  manager. TikTok and Facebook have readers in Go (`Engine.Readers`);
+  manager. TikTok and Facebook have readers in Go (`Engine.Readers`), beside
+  those every host has (`internal/engine/readers.go`);
   Instagram and X go through a Python and yt-dlp inside the APK.
 - **MP3.** `Engine.MP3` is the host's own converter.
   `cmd/keepin-mobile/mp3` decodes with Android's codecs (NdkMedia) and

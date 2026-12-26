@@ -94,7 +94,7 @@ func Reveal(path string) error {
 
 // Play opens a finished media file in the user's player for it.
 func Play(path string) error {
-	if err := mediaFile(path); err != nil {
+	if err := MediaFile(path); err != nil {
 		return err
 	}
 	return shellOpen(path)

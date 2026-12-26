@@ -83,7 +83,7 @@ func optionName(l i18n.Lang, o planner.Option) string {
 func optionSpoken(l i18n.Lang, o planner.Option) string {
 	if o.Kind == planner.Video {
 		spoken := []string{optionName(l, o), fmt.Sprintf("%d × %d", o.Width, o.Height), planner.CodecName(o.VideoCodec)}
-		if planner.IsAV1(o.VideoCodec) {
+		if !planner.PlaysEverywhere(o.VideoCodec) {
 			spoken = append(spoken, i18n.T(l, "format.av1.note"))
 		}
 		return strings.Join(spoken, i18n.T(l, "list.comma"))
@@ -249,7 +249,7 @@ func inputActions(m *Model) {
 func idleState(m *Model) {
 	ui.Column().Style(s.Width(s.Fill), s.Gap(20)).Children(func() {
 		ui.Row().Style(s.Gap(8), s.Wrap(true), s.Align(s.Center)).Group().Label(m.t("platforms.label")).Children(func() {
-			for _, p := range []link.Platform{link.YouTube, link.TikTok, link.Instagram, link.Facebook, link.X} {
+			for _, p := range link.All {
 				p := p
 				on := func() bool { return m.recognized() == string(p) }
 				ui.Text(p.Name()).Style(s.FontSize(sizeMeta), s.FontWeight(s.Medium), s.PaddingX(12), s.PaddingY(5),
@@ -364,6 +364,9 @@ func resultState(m *Model, compact func() bool) {
 						}, func() { ui.Spinner().Style(s.Width(18), s.Height(18)).Label(m.t("preview.loading")) })
 					})
 				})
+				ui.Show(func() bool { return m.watchable() != "" }, func() {
+					PlayButton(m.t("preview.play"), m.watch)
+				})
 			})
 			ui.Column().Style(s.Grow(1), s.Basis(0), s.MinWidth(220), s.Gap(6)).Children(func() {
 				title := func() string {
@@ -477,9 +480,9 @@ func optionDetails(l i18n.Lang, o planner.Option) []string {
 		if o.FPS > 0 {
 			out = append(out, i18n.F(l, "format.fps", o.FPS))
 		}
-		// AV1 is offered where H.264 has no such class; not every device
-		// plays it (owner, 2026-12-20).
-		if planner.IsAV1(o.VideoCodec) {
+		// AV1 and H.265 are offered where H.264 has no such class; not every
+		// device plays them (owner, 2026-12-20).
+		if !planner.PlaysEverywhere(o.VideoCodec) {
 			out = append(out, i18n.T(l, "format.av1.note"))
 		}
 		return out
