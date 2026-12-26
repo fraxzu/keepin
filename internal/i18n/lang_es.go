@@ -318,7 +318,7 @@ var spanish = map[string]string{
 	"settings.update.applyfail.start":    "No se pudo instalar la versión %s: no arrancó al probarla. Se volverá a intentar al cerrar Keepin.",
 	"settings.update.applyfail.write":    "No se pudo instalar la versión %s: no se puede escribir en la carpeta de Keepin. Descarga el instalador más reciente para actualizar.",
 	"settings.update.auto":               "Buscar actualizaciones automáticamente",
-	"settings.update.auto.note":          "Como máximo una vez al día mientras Keepin está abierto. Solo se aceptan versiones firmadas.",
+	"settings.update.auto.note":          "Cada vez que abres Keepin y luego cada hora mientras está abierto. Solo se aceptan versiones firmadas.",
 	"settings.update.available":          "La versión %s está disponible (%s).",
 	"settings.update.check":              "Buscar ahora",
 	"settings.update.checking":           "Buscando actualizaciones…",

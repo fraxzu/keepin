@@ -318,7 +318,7 @@ var russian = map[string]string{
 	"settings.update.applyfail.start":    "Не удалось установить версию %s: при проверке она не запустилась. Попытка повторится при закрытии Keepin.",
 	"settings.update.applyfail.write":    "Не удалось установить версию %s: в папку Keepin нельзя записать файлы. Чтобы обновиться, скачайте новый установщик.",
 	"settings.update.auto":               "Проверять обновления автоматически",
-	"settings.update.auto.note":          "Не чаще раза в день, пока Keepin открыт. Принимаются только подписанные выпуски.",
+	"settings.update.auto.note":          "При каждом открытии Keepin, затем каждый час, пока он открыт. Принимаются только подписанные выпуски.",
 	"settings.update.available":          "Доступна версия %s (%s).",
 	"settings.update.check":              "Проверить сейчас",
 	"settings.update.checking":           "Проверка обновлений…",

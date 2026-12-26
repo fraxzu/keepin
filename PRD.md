@@ -248,7 +248,7 @@ Pertahankan urutan baris saat progres berubah. Setiap baris memuat judul atau na
 | Tampilan | Sistem, Terang, Gelap. Daftar bahasa: Indonesia, Inggris, Spanyol, Rusia, Hindi, Portugis (Brasil) dan Tionghoa Sederhana, masing-masing dengan namanya sendiri. Teks yang belum diterjemahkan tampil dalam bahasa Inggris. Nuansa warna: Keepin, Laut, Hutan, Senja, Anggrek. **Ikuti gambar video**. Jenis huruf: Figtree, Nunito, Lora, Atkinson Hyperlegible, JetBrains Mono, Comic Neue atau font perangkat. Di Windows, tata letak Antrean dan Riwayat: Tenang, Ringkas, Galeri | Ikuti tema sistem, Indonesia, nuansa Keepin, ikuti gambar mati, Figtree, Tenang |
 | Komponen | Beri yt-dlp label **Wajib**. Tampilkan ukuran, penerbit, versi terpasang dan tersedia, izin, progres, Pasang, Perbarui, Perbaiki dan Hapus sesuai keadaan. | Profil baru menunggu persetujuan yt-dlp. FFmpeg dan Deno opsional. |
 | Privasi | Simpan riwayat, hapus riwayat, tinjau data sementara | Riwayat lokal aktif, tanpa telemetri |
-| Pembaruan | Periksa sekarang, pembaruan otomatis, catatan rilis, versi aplikasi | Periksa saat dibuka paling sering sekali sehari, pasang saat aman |
+| Pembaruan | Periksa sekarang, pembaruan otomatis, catatan rilis, versi aplikasi | Periksa setiap kali dibuka, pasang saat aman |
 | Tentang | Versi, lisensi, sumber paket, bantuan, ketentuan penggunaan | Bisa membaca versi dan lisensi secara luring |
 
 ### 5.6 Contoh permintaan pemasangan
@@ -505,7 +505,7 @@ Menghapus komponen mencabut izin pemasangan otomatis. Pemasangan ulang dan perub
 ### 9.4 Pembaruan Keepin dan distribusi
 
 - Jalur YouTube native ikut versi `Keepin.exe`. Perbaikan pengambil metadata didistribusikan sebagai rilis aplikasi yang dapat diverifikasi. Komponen memiliki versi sendiri dan dapat diperbarui secara terpisah.
-- **Usulan perilaku awal** — Pemeriksaan di latar hanya selama aplikasi terbuka, maksimal sekali per 24 jam, tanpa menghalangi startup. Sediakan **Periksa sekarang** dan saklar pembaruan otomatis. Pembaruan komponen hanya berlaku untuk yang diizinkan dan terpasang. Tampilkan ukuran dan progresnya.
+- **Usulan perilaku awal** — Pemeriksaan di latar setiap kali aplikasi dibuka dan setiap jam selama terbuka, berjarak minimal 5 menit, tanpa menghalangi startup (keputusan pemilik, 26 Desember 2026; sebelumnya sekali per 24 jam). Unduhan pembaruan yang gagal diulang setelah satu jam, dua kali, lalu paling sering sekali sehari. Sediakan **Periksa sekarang** dan saklar pembaruan otomatis. Pembaruan komponen hanya berlaku untuk yang diizinkan dan terpasang. Tampilkan ukuran dan progresnya.
 - Verifikasi tanda tangan manifes, masa berlaku, versi tujuan, ukuran, hash dan identitas penerbit. Tolak versi lebih lama yang ditawarkan jaringan. Pertahankan salinan valid terakhir untuk pemulihan lokal terkontrol. Rujukan prinsip pembaruan aman tersedia di [The Update Framework](https://theupdateframework.io/docs/overview/).
 - Tunggu antrean dan proses aktif selesai sebelum mengganti biner. Simpan keadaan, terapkan saat keluar atau mulai ulang, periksa startup berikutnya dan pulihkan versi valid bila gagal. Jangan memaksa mulai ulang Windows.
 - Sediakan EXE mandiri, ZIP portable dan installer per pengguna. Jelaskan lokasi data, versi, ukuran, checksum, penerbit, unduhan wajib yt-dlp dan biaya komponen opsional di halaman unduh.

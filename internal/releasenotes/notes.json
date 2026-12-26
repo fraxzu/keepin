@@ -4,10 +4,12 @@
     "date": "2026-12-26",
     "notes": {
       "en": [
+        "Keepin now looks for a new version each time you open it, instead of once a day.",
         "On Android, this page now shows what is new after each update. You find it again in Settings, under Updates.",
         "On Android, a new version is now shown when you open Keepin, and stays on the Download page until you install it."
       ],
       "id": [
+        "Keepin kini memeriksa versi baru setiap kali dibuka, bukan lagi sekali sehari.",
         "Di Android, halaman ini kini menampilkan yang baru setiap selesai memperbarui. Bisa dibuka lagi di Pengaturan, bagian Pembaruan.",
         "Di Android, versi baru kini langsung ditampilkan saat Keepin dibuka, dan tetap ada di halaman Unduh sampai Anda memasangnya."
       ]

@@ -311,7 +311,7 @@ var catalog = map[string][2]string{
 	"settings.diag.clearfailed":          {"Data diagnostik belum terhapus.", "The diagnostics were not cleared."},
 	"settings.update.off":                {"Versi ini tidak memeriksa pembaruan: kanal rilis belum ditetapkan. Tidak ada yang diambil dari jaringan untuk pembaruan.", "This version does not check for updates: no release channel is set yet. Nothing is fetched for updates."},
 	"settings.update.auto":               {"Periksa pembaruan otomatis", "Check for updates automatically"},
-	"settings.update.auto.note":          {"Paling sering sekali sehari selama Keepin terbuka. Hanya rilis bertanda tangan yang diterima.", "At most once a day while Keepin is open. Only signed releases are taken."},
+	"settings.update.auto.note":          {"Setiap kali Keepin dibuka, lalu setiap jam selama terbuka. Hanya rilis bertanda tangan yang diterima.", "Each time Keepin is opened, then hourly while it is open. Only signed releases are taken."},
 	"settings.update.check":              {"Periksa sekarang", "Check now"},
 	"settings.update.download":           {"Unduh pembaruan", "Download the update"},
 	"settings.update.checking":           {"Memeriksa pembaruan…", "Checking for updates…"},

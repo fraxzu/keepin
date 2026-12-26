@@ -90,8 +90,8 @@ func newUpdates(u updater) *updates {
 	return &updates{updater: u, doing: ui.NewSignal(updIdle), state: ui.NewSignalFunc(u.State(), nil), done: ui.NewSignal(-1.0), problem: ui.NewSignal("")}
 }
 
-// The first check waits for the app to have opened; the next are looked for
-// every hour, and made once a day (update.Every).
+// The first check waits for the app to have opened; the next are made every
+// hour, and on each return to Keepin (returned), update.Every apart.
 const updateFirst, updateEvery = 3 * time.Second, time.Hour
 
 // watchUpdates checks by itself while Keepin runs, if the user lets it.
@@ -436,8 +436,8 @@ func (a *app) updateSettings() {
 		})
 		rule()
 		a.toggle(tr("Periksa pembaruan otomatis", "Check for updates automatically"),
-			fixed(tr("Sekitar sekali sehari. Saat Keepin tertutup, notifikasi memberi tahu kalau ada versi baru. Hanya rilis bertanda tangan yang diterima.",
-				"About once a day. While Keepin is closed, a notification tells you of a new version. Only signed releases are taken.")),
+			fixed(tr("Setiap kali Keepin dibuka. Saat tertutup, diperiksa sekitar sekali sehari dan notifikasi memberi tahu kalau ada versi baru. Hanya rilis bertanda tangan yang diterima.",
+				"Each time Keepin is opened. While it is closed, about once a day, and a notification tells you of a new version. Only signed releases are taken.")),
 			func(p settings.Settings) bool { return p.AutoUpdates() }, func(p *settings.Settings, on bool) { p.AutoUpdate = &on })
 		if r, ok := releasenotes.Get(a.version); ok {
 			rule()

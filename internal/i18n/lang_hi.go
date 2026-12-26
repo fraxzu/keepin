@@ -318,7 +318,7 @@ var hindi = map[string]string{
 	"settings.update.applyfail.start":    "वर्शन %s इंस्टॉल नहीं हो सका: जांच के दौरान वह चालू नहीं हुआ. Keepin बंद होने पर फिर कोशिश की जाएगी.",
 	"settings.update.applyfail.write":    "वर्शन %s इंस्टॉल नहीं हो सका: Keepin के फ़ोल्डर में फ़ाइलें नहीं लिखी जा सकतीं. अपडेट करने के लिए नया इंस्टॉलर डाउनलोड करें.",
 	"settings.update.auto":               "अपडेट अपने-आप जांचें",
-	"settings.update.auto.note":          "Keepin खुला रहने पर दिन में ज़्यादा से ज़्यादा एक बार. सिर्फ़ साइन की गई रिलीज़ स्वीकार की जाती हैं.",
+	"settings.update.auto.note":          "हर बार Keepin खोलने पर, फिर खुला रहने तक हर घंटे. सिर्फ़ साइन की गई रिलीज़ स्वीकार की जाती हैं.",
 	"settings.update.available":          "वर्शन %s उपलब्ध है (%s).",
 	"settings.update.check":              "अभी जांचें",
 	"settings.update.checking":           "अपडेट जांचे जा रहे हैं…",

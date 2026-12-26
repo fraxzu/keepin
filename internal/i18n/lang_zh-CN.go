@@ -318,7 +318,7 @@ var chinese = map[string]string{
 	"settings.update.applyfail.start":    "版本 %s 未能安装：测试时无法启动。关闭 Keepin 时会再次尝试。",
 	"settings.update.applyfail.write":    "版本 %s 未能安装：无法向 Keepin 的文件夹写入文件。请下载最新的安装程序进行更新。",
 	"settings.update.auto":               "自动检查更新",
-	"settings.update.auto.note":          "Keepin 打开时每天最多检查一次。只接受经过签名的版本。",
+	"settings.update.auto.note":          "每次打开 Keepin 时检查，打开期间每小时检查一次。只接受经过签名的版本。",
 	"settings.update.available":          "版本 %s 可用（%s）。",
 	"settings.update.check":              "立即检查",
 	"settings.update.checking":           "正在检查更新…",

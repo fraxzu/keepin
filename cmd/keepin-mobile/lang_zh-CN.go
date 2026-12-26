@@ -18,7 +18,7 @@ var chinese = map[string]string{
 	"%s video may not play on every device.":           "%s 视频在部分设备上可能无法播放。",
 	"1 active download":                                "1 个下载进行中",
 	"About":                                            "关于",
-	"About once a day. While Keepin is closed, a notification tells you of a new version. Only signed releases are taken.": "大约每天一次。Keepin 关闭时，会用通知告诉你有新版本。只接受经过签名的版本。",
+	"Each time Keepin is opened. While it is closed, about once a day, and a notification tells you of a new version. Only signed releases are taken.": "每次打开 Keepin 时检查。关闭时大约每天检查一次，有新版本会用通知告诉你。只接受经过签名的版本。",
 	"Actions for %s":      "%s 的操作",
 	"Added to the queue.": "已加入队列。",
 	"All":                 "全部",

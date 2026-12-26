@@ -26,8 +26,11 @@ keeps every version there listed here.
   download is waiting there. Until it is installed, a line on the Download page
   leads to it. Before, a message at the bottom told of it for four seconds, and
   not again the next time Keepin was opened.
-- Android: the daily check is also made on the way back to Keepin, and once a
-  lost connection returns.
+- Keepin checks for a new version each time it is opened, and hourly while it
+  stays open, at least five minutes apart. Before, it checked once a day. An
+  update whose download keeps failing is still fetched at most once a day.
+- Android: the check is also made on the way back to Keepin, and once a lost
+  connection returns.
 
 ## [0.5.4] - 2026-12-26
 

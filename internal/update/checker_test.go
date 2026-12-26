@@ -408,9 +408,8 @@ func TestAppliedEarlierDownloadGoes(t *testing.T) {
 	}
 }
 
-// A failed check is tried again after an hour, not at every start, nor
-// only a day later.
-func TestFailedCheckRetriesWithinTheDay(t *testing.T) {
+// Checks are Every apart, whether they succeeded or failed.
+func TestChecksAreMinutesApart(t *testing.T) {
 	h, s, dir := newHost(t), newSigner(t), t.TempDir()
 	clock := now
 	c := New(Config{URL: h.srv.URL + "/nothing.json", Keys: Keys{Public: map[string]ed25519.PublicKey{KeyID(s.pub): s.pub}, Threshold: 1},
@@ -422,13 +421,22 @@ func TestFailedCheckRetriesWithinTheDay(t *testing.T) {
 	if st := c.State(); st.Failure != "none" || c.Due() {
 		t.Errorf("%+v due=%v", st, c.Due())
 	}
-	clock = now.Add(retryAfter + time.Minute)
-	if !c.Due() {
-		t.Error("not tried again after an hour")
+	if clock = now.Add(Every - time.Second); c.Due() {
+		t.Error("tried again too soon")
+	}
+	if clock = now.Add(Every); !c.Due() {
+		t.Error("not tried again")
 	}
 	h.srv.Close()
 	if _, err := c.Check(context.Background()); err == nil || c.State().Failure != "offline" {
 		t.Errorf("a server that is gone: %v, %+v", err, c.State())
+	}
+	c.st.FailedAt, c.st.CheckedAt = time.Time{}, now
+	if clock = now.Add(Every - time.Second); c.Due() {
+		t.Error("due again within minutes of a check")
+	}
+	if clock = now.Add(Every); !c.Due() {
+		t.Error("a start later is not checked")
 	}
 	// Checks made while the clock was years ahead do not hold up the next.
 	clock = now
