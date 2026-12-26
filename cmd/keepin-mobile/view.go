@@ -71,6 +71,8 @@ func (a *app) view() {
 	c.Post(func() {
 		a.changed(a.queue.Snapshot())
 		a.goBack(nil, nil) // of a process Android ended
+		a.showNews(a.news)
+		a.offerUpdate()
 	})
 	ui.Effect(a.inputChanged)
 	tint := ui.NewMemo(a.tint)

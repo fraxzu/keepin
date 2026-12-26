@@ -16,7 +16,10 @@ import (
 	"keepin.my.id/desktop/internal/apperr"
 	"keepin.my.id/desktop/internal/diag"
 	"keepin.my.id/desktop/internal/hostfs"
+	"keepin.my.id/desktop/internal/i18n"
+	"keepin.my.id/desktop/internal/releasenotes"
 	"keepin.my.id/desktop/internal/settings"
+	kui "keepin.my.id/desktop/internal/ui"
 	"keepin.my.id/desktop/internal/update"
 )
 
@@ -74,7 +77,6 @@ type updates struct {
 	problem *ui.Signal[string]
 	cancel  context.CancelFunc
 	told    string // the version the user was told of
-	found   bool   // a check of this run found one
 	// tapped tells that the user waits for the update a notification told of.
 	tapped bool
 
@@ -89,7 +91,7 @@ func newUpdates(u updater) *updates {
 
 // The first check waits for the app to have opened; the next are looked for
 // every hour, and made once a day (update.Every).
-const updateFirst, updateEvery = 10 * time.Second, time.Hour
+const updateFirst, updateEvery = 3 * time.Second, time.Hour
 
 // watchUpdates checks by itself while Keepin runs, if the user lets it.
 func (a *app) watchUpdates(stop <-chan struct{}) {
@@ -144,19 +146,34 @@ func (a *app) checkUpdate(asked bool) {
 			case tapped:
 				a.toast(ui.Untrack(a.updateText), "", nil)
 			case found != nil:
-				u.found = true
 				a.offerUpdate()
 			}
 		})
 	}()
 }
 
-// offerUpdate says once that a version found is there. Out of sight it waits
-// for the user to come back, or for the phone's notification.
+// newer is the version to offer unasked, nil without one or when the user
+// turned the checks off.
+func (a *app) newer(st update.State, p settings.Settings) *update.Artifact {
+	if !a.updates.On() || !p.AutoUpdates() {
+		return nil
+	}
+	return st.Available
+}
+
+// offerUpdate opens the update once per version, also one that an earlier run
+// found; the line on the Download page stays until it is installed. Out of
+// sight it waits for the user to come back, or for the phone's notification.
+// Someone at work with a link only gets a message, and the update at the next
+// start; an open panel is left alone.
 func (a *app) offerUpdate() {
 	u := a.updates
-	v := u.state.Peek().Available
-	if v == nil || !u.found || u.told == v.Version || u.tapped || a.service.outOfSight() {
+	v := a.newer(u.state.Peek(), a.prefs.Peek())
+	if v == nil || u.told == v.Version || u.tapped || a.service.outOfSight() || a.sheet.open.Peek() || a.prefs.Peek().UpdateDismissed == v.Version {
+		return
+	}
+	if a.player.now.Peek() == nil && a.input.Peek() == "" && !a.looking.Peek() {
+		a.showUpdate()
 		return
 	}
 	a.toldUpdate(v.Version)
@@ -170,6 +187,77 @@ func (a *app) toldUpdate(version string) {
 		a.updates.told = version
 		a.followUpdates()
 	}
+}
+
+// updateLine leads to a newer version from the top of the Download page.
+func (a *app) updateLine() {
+	version := func() string {
+		if v := a.newer(a.updates.state.Get(), a.prefs.Get()); v != nil {
+			return v.Version
+		}
+		return ""
+	}
+	ui.DynamicOn(version, func(v string) {
+		if v == "" {
+			return
+		}
+		text := trf("Keepin %s tersedia", "Keepin %s is available", v)
+		fg, bg := kui.StatusColors("info")
+		ui.ButtonBase().Style(s.Width(s.Fill), s.MinHeight(touch), s.Padding(8, 14), s.Gap(10), s.Radius(14), s.Align(s.Center), s.Justify(s.Start),
+			s.Background(bg), s.TextColor(fg), s.Pressed(s.Opacity(0.7))).Label(text).OnClick(a.showUpdate).Children(func() {
+			glyph(kui.IconDownload, 18)
+			ui.Text(text).Style(font(14), s.FontWeight(s.Medium), s.Grow(1), s.Shrink(1))
+			ui.Text(tr("Lihat", "Show")).Style(font(14), s.FontWeight(s.Semibold), s.Underline(true))
+		})
+	})
+}
+
+// unrecorded stands for the version before in a profile without a record: up to
+// 0.5.4 Keepin for Android kept none and showed no news, 0.5.4's included.
+const unrecorded = "0.5.3"
+
+// noteVersion records the version that starts, and keeps what is new in it
+// since the one before for view to show once; none for a new installation.
+func (a *app) noteVersion() {
+	prev, fresh, err := a.settings.NoteVersion(a.version, a.now())
+	if err != nil {
+		log.Printf("keepin: version: %v", err)
+		return
+	}
+	a.prefs.Set(a.settings.Current())
+	if prev == "" {
+		prev = unrecorded
+	}
+	if !fresh && prev != a.version {
+		a.news = releasenotes.Since(prev, a.version)
+	}
+}
+
+// showNews shows what changed in the releases, newest first.
+func (a *app) showNews(rs []releasenotes.Release) {
+	if len(rs) == 0 {
+		return
+	}
+	head := i18n.F(lang(), "whatsnew.title", rs[0].Version)
+	a.sheet.show(head, func() {
+		ui.Column().Style(s.Width(s.Fill), s.Padding(4, 4, 0, 4), s.Gap(12)).Children(func() {
+			section(i18n.F(lang(), "whatsnew.title", rs[0].Version))
+			for _, r := range rs {
+				if len(rs) > 1 {
+					ui.Text(i18n.F(lang(), "whatsnew.version", r.Version, r.Date)).Style(font(sizeBody), s.FontWeight(s.Semibold)).Role(ui.RoleHeading).Level(3)
+				}
+				ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Role(ui.RoleList).Children(func() {
+					for _, line := range r.Lines(string(lang())) {
+						ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Start)).Role(ui.RoleListItem).Children(func() {
+							ui.Text("•").Style(font(sizeBody), s.LineHeight(1.4), s.TextColor(s.Palette.TextMuted))
+							ui.Text(line).Style(font(sizeBody), s.LineHeight(1.4), s.Grow(1), s.Shrink(1), s.Basis(0))
+						})
+					}
+				})
+			}
+			button("primary", nil, i18n.T(lang(), "whatsnew.close"), a.sheet.close).Style(s.Width(s.Fill))
+		})
+	})
 }
 
 // updateTapped shows the update a notification told of. The phone only read its
@@ -314,6 +402,10 @@ func (a *app) updateSettings() {
 			fixed(tr("Sekitar sekali sehari. Saat Keepin tertutup, notifikasi memberi tahu kalau ada versi baru. Hanya rilis bertanda tangan yang diterima.",
 				"About once a day. While Keepin is closed, a notification tells you of a new version. Only signed releases are taken.")),
 			func(p settings.Settings) bool { return p.AutoUpdates() }, func(p *settings.Settings, on bool) { p.AutoUpdate = &on })
+		if r, ok := releasenotes.Get(a.version); ok {
+			rule()
+			press(i18n.T(lang(), "settings.update.whatsnew"), fixed(trf("Versi %s", "Version %s", r.Version)), false, func() { a.showNews([]releasenotes.Release{r}) })
+		}
 	})
 }
 
@@ -326,6 +418,9 @@ func (a *app) showUpdate() {
 	}
 	v := *st.Available
 	a.toldUpdate(v.Version)
+	if a.prefs.Peek().UpdateDismissed != v.Version { // seen: it does not open by itself again
+		a.set(func(p *settings.Settings) { p.UpdateDismissed = v.Version })
+	}
 	head := "Keepin " + v.Version
 	a.sheet.show(head, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(4, 4, 0, 4), s.Gap(10)).Children(func() {
@@ -350,15 +445,16 @@ func (a *app) showUpdate() {
 					case updDownloading:
 						button("secondary", nil, tr("Batal", "Cancel"), func() { u.cancel() }).Style(s.Grow(1))
 					case updIdle:
-						if v.Notes != "" {
-							button("secondary", nil, tr("Catatan rilis", "Release notes"), a.open(v.Notes)).Style(s.Grow(1))
-						}
 						button("primary", nil, func() string {
 							if u.state.Get().Ready != "" {
 								return tr("Pasang", "Install")
 							}
 							return tr("Unduh dan pasang", "Download and install")
-						}, a.installUpdate).Style(s.Grow(1))
+						}, a.installUpdate).Style(s.Width(s.Fill))
+						button("secondary", nil, i18n.T(lang(), "tool.later"), a.sheet.close).Style(s.Grow(1))
+						if v.Notes != "" {
+							button("secondary", nil, tr("Catatan rilis", "Release notes"), a.open(v.Notes)).Style(s.Grow(1))
+						}
 					}
 				})
 			})

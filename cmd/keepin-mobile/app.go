@@ -28,6 +28,7 @@ import (
 	"keepin.my.id/desktop/internal/planner"
 	"keepin.my.id/desktop/internal/platform"
 	"keepin.my.id/desktop/internal/platform/youtube"
+	"keepin.my.id/desktop/internal/releasenotes"
 	"keepin.my.id/desktop/internal/settings"
 	kui "keepin.my.id/desktop/internal/ui"
 	"keepin.my.id/desktop/internal/update"
@@ -105,6 +106,7 @@ type app struct {
 	pictures  *pictures
 	diag      *diag.Log
 	updates   *updates
+	news      []releasenotes.Release // to show as the window opens
 	// fontAt is the file fontFile last wrote, of the font fontOf.
 	fontOf, fontAt string
 

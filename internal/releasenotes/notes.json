@@ -1,5 +1,19 @@
 [
   {
+    "version": "0.5.5",
+    "date": "2026-12-26",
+    "notes": {
+      "en": [
+        "On Android, this page now shows what is new after each update. You find it again in Settings, under Updates.",
+        "On Android, a new version is now shown when you open Keepin, and stays on the Download page until you install it."
+      ],
+      "id": [
+        "Di Android, halaman ini kini menampilkan yang baru setiap selesai memperbarui. Bisa dibuka lagi di Pengaturan, bagian Pembaruan.",
+        "Di Android, versi baru kini langsung ditampilkan saat Keepin dibuka, dan tetap ada di halaman Unduh sampai Anda memasangnya."
+      ]
+    }
+  },
+  {
     "version": "0.5.4",
     "date": "2026-12-26",
     "notes": {

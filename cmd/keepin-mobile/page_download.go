@@ -23,6 +23,7 @@ func (a *app) downloadPage() {
 			kui.LogoMark(s.Palette.Text, 26)
 			ui.Text("Keepin").Style(font(18), s.FontWeight(s.Semibold))
 		})
+		a.updateLine()
 		title(tr("Unduh dari tautan", "Download from a link"))
 		ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
 			a.linkField()

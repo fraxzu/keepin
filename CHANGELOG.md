@@ -12,6 +12,20 @@ keeps every version there listed here.
 
 ## [Unreleased]
 
+## [0.5.5] - 2026-12-26
+
+### Added
+
+- Android: What's New opens once after an update, as on Windows, and again from
+  *Settings → Updates*.
+
+### Changed
+
+- Android: a new version opens by itself, once, when Keepin is opened or comes
+  back to the front. Until it is installed, a line on the Download page leads to
+  it. Before, a message at the bottom told of it for a moment, only on the day
+  Keepin had looked.
+
 ## [0.5.4] - 2026-12-26
 
 ### Added
@@ -338,7 +352,8 @@ First public beta for Windows 10 and 11 (x64).
 - This build does not check for updates.
 - See the release's `KNOWN-ISSUES.md` for the full list.
 
-[Unreleased]: https://github.com/fraxzu/keepin/compare/v0.5.4...HEAD
+[Unreleased]: https://github.com/fraxzu/keepin/compare/v0.5.5...HEAD
+[0.5.5]: https://github.com/fraxzu/keepin/compare/v0.5.4...v0.5.5
 [0.5.4]: https://github.com/fraxzu/keepin/compare/v0.5.2...v0.5.4
 [0.5.3]: https://github.com/fraxzu/keepin/compare/v0.5.2...v0.5.4
 [0.5.2]: https://github.com/fraxzu/keepin/compare/v0.5.1...v0.5.2
