@@ -8,12 +8,14 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
 	"keepin.my.id/desktop/internal/apperr"
 	"keepin.my.id/desktop/internal/components"
 	"keepin.my.id/desktop/internal/planner"
+	"keepin.my.id/desktop/internal/platform"
 	"keepin.my.id/desktop/internal/platform/ytdlp"
 	"keepin.my.id/desktop/internal/transfer"
 )
@@ -155,4 +157,49 @@ func TestRefusedDownloadFallsBackOnce(t *testing.T) {
 			t.Fatalf("err = %v, want the media server's refusal", err)
 		}
 	})
+}
+
+// yt-dlp asks the client that was refused as well: where another one gives
+// the quality too, its streams are taken.
+func TestRefusedClientIsLeftOut(t *testing.T) {
+	const files = "https://rr1.googlevideo.com/videoplayback?c="
+	h264, av1, aac := "avc1.640028", "av01.0.08M.08", "mp4a.40.2"
+	video := func(id, codec string, h int) platform.Stream {
+		return platform.Stream{ID: id, URL: files + "VISIONOS", Container: "mp4", VideoCodec: codec, Width: h * 16 / 9, Height: h, Size: 1 << 20}
+	}
+	sound := platform.Stream{ID: "140", URL: files + "VISIONOS", Container: "mp4", AudioCodec: aac, Size: 1 << 18}
+	list := platform.Stream{ID: "301", URL: "https://manifest.googlevideo.com/x", Container: "mp4", VideoCodec: h264, AudioCodec: aac,
+		Width: 1920, Height: 1080, Playlist: &platform.Playlist{Size: 1 << 20}}
+	small := platform.Stream{ID: "18", URL: files + "MWEB", Container: "mp4", VideoCodec: h264, AudioCodec: aac, Width: 640, Height: 360, Size: 1 << 18}
+	silent := list
+	silent.AudioCodec = ""
+	all := []platform.Stream{video("401", av1, 2160), video("137", h264, 1080), sound, list, small}
+	for _, c := range []struct {
+		name    string
+		streams []platform.Stream
+		class   int // 0: sound
+		want    string
+	}{
+		{"playlist", all, 1080, "301"},
+		{"other client's file", all, 360, "18"},
+		{"only the refused one has it", all, 2160, "401"},
+		{"the others have no sound", []platform.Stream{video("137", h264, 1080), sound, silent}, 1080, "137"},
+		{"sound", all, 0, "140"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m := &platform.Media{Platform: "youtube", ID: videoID, Streams: c.streams}
+			n := len(c.streams)
+			i := slices.IndexFunc(planner.Options(m), func(o planner.Option) bool {
+				return o.Class == c.class && (o.Kind == planner.Video) == (c.class > 0)
+			})
+			opt := planner.Options(m)[i]
+			got, ok := planner.FindAgain(planner.Options(withoutRefused(m, opt)), opt.ID)
+			if !ok || got.Streams[0].ID != c.want || got.NoAudio {
+				t.Errorf("takes %+v, want %s", got, c.want)
+			}
+			if len(m.Streams) != n || m.Streams[0].ID != c.streams[0].ID {
+				t.Error("the reading was changed")
+			}
+		})
+	}
 }

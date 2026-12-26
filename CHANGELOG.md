@@ -29,7 +29,8 @@ keeps every version there listed here.
 - A YouTube download that was refused, by the bot check or by the server that
   holds the video, stopped there. It now takes the second way through yt-dlp
   once, as a search does, and goes on in the quality chosen, with what was
-  saved where YouTube gives the same files.
+  saved where YouTube gives the same files. With nothing saved yet, it takes
+  the streams of another YouTube client than the one just refused.
 - Going on with a paused download kept asking for another quality when YouTube
   served the same one in another form.
 - Android: a download that failed left the Download page without a word. A

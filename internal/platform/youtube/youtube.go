@@ -33,7 +33,7 @@ import (
 // The client the player API is asked as. When YouTube changes what it asks
 // of this client, these change with it in a Keepin release (PRD 9.4).
 const (
-	clientName    = "VISIONOS"
+	ClientName    = "VISIONOS" // its files are served to it alone, and their URLs name it as "c"
 	clientVersion = "1.02"
 	clientNumber  = "101"
 	clientAgent   = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15"
@@ -659,7 +659,7 @@ func (c *Client) player(ctx context.Context, videoID, visitor string) (*playerAn
 // YouTube's API. It sends no cookie and no account.
 func (c *Client) call(ctx context.Context, endpoint string, body map[string]any, visitor string, out any) error {
 	client := map[string]any{
-		"clientName":       clientName,
+		"clientName":       ClientName,
 		"clientVersion":    clientVersion,
 		"deviceMake":       deviceMake,
 		"deviceModel":      deviceModel,

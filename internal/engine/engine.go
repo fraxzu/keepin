@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -580,7 +581,7 @@ func (e *Engine) Run(ctx context.Context, job Job, progress func(Progress)) (res
 	cp := &checkpoints{saved: job.Saved}
 	paths, downloaded, refreshes, err := e.download(ctx, job, work, resume, cp, rep)
 	if err != nil {
-		return nil, e.reroute(ctx, job.Media, err)
+		return nil, e.reroute(ctx, job, cp.stored(), err)
 	}
 
 	var out string
@@ -883,6 +884,16 @@ func (c *checkpoints) set(fn func(*Checkpoint)) {
 	if c.saved != nil {
 		c.saved(cp)
 	}
+}
+
+// stored is how much the job has on disk.
+func (c *checkpoints) stored() (n int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, t := range c.cp.Tracks {
+		n += t.Stored
+	}
+	return n
 }
 
 func (c *checkpoints) finalize(out, final string, size int64) {
@@ -1255,8 +1266,10 @@ type Rerouted struct{ Media *platform.Media }
 
 // reroute takes a run that YouTube's media server refused, also after a
 // renewal, to the fallback (owner, 2026-12-26). This happens once: Media is
-// the fallback's then, and a refusal of that is final.
-func (e *Engine) reroute(ctx context.Context, m *platform.Media, refused error) error {
+// the fallback's then, and a refusal of that is final. stored is what the
+// job has on disk.
+func (e *Engine) reroute(ctx context.Context, job Job, stored int64, refused error) error {
+	m := job.Media
 	if !errors.Is(refused, transfer.ErrRefused) || ctx.Err() != nil ||
 		e.YtDlp == nil || m.Platform != string(link.YouTube) || m.Route == ytdlp.Route {
 		return refused
@@ -1272,7 +1285,30 @@ func (e *Engine) reroute(ctx context.Context, m *platform.Media, refused error) 
 	case err != nil:
 		return afterRefusal(refused, err)
 	}
+	if stored == 0 {
+		got = withoutRefused(got, job.Option)
+	}
 	return &Rerouted{Media: got}
+}
+
+// withoutRefused leaves out of the fallback's reading the files given to the
+// client the media server just refused, which yt-dlp asks as well and which
+// may be refused again. It does so where the others give the quality of opt,
+// if only as a playlist. A job that has bytes of those files on disk needs
+// them to go on. Sound alone stays with them: theirs is the best.
+func withoutRefused(m *platform.Media, opt planner.Option) *platform.Media {
+	if opt.Kind != planner.Video {
+		return m
+	}
+	rest := *m
+	rest.Streams = slices.DeleteFunc(slices.Clone(m.Streams), func(s platform.Stream) bool {
+		u, err := url.Parse(s.URL)
+		return err == nil && u.Query().Get("c") == youtube.ClientName
+	})
+	if o, ok := planner.FindAgain(planner.Options(&rest), opt.ID); !ok || o.NoAudio && !opt.NoAudio {
+		return m
+	}
+	return &rest
 }
 
 func (r *Rerouted) Error() string {
