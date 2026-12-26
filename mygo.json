@@ -5,7 +5,7 @@
   "main": "./cmd/keepin-mobile",
   "android": {
     "minSdk": 26,
-    "versionCode": 50399,
+    "versionCode": 50499,
     "extractNativeLibs": true,
     "adaptiveIcon": { "foreground": "resources/icon-foreground.png", "background": "#15110C" },
     "splash": "#FFFFFF",

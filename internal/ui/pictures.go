@@ -308,7 +308,7 @@ func previewDialog(m *Model) {
 				})
 				ui.Show(func() bool { return playable() && m.playing.Get() == nil }, func() {
 					// The row below holds the same button by name.
-					playButton(nil, func() { m.startPlayback(get().path) }).AccessHidden(true)
+					PlayButton(nil, func() { m.startPlayback(get().path) }).AccessHidden(true)
 				})
 				ui.Dynamic(func() {
 					if p := m.playing.Get(); p != nil && !m.whole.Get() {
@@ -358,8 +358,8 @@ func previewDialog(m *Model) {
 	wholePlayer(m)
 }
 
-// playButton covers a picture and shows the play mark on it.
-func playButton(label func() string, press func()) ui.Element {
+// PlayButton covers a picture and shows the play mark on it.
+func PlayButton(label func() string, press func()) ui.Element {
 	b := ui.ButtonBase().Style(fill, s.Position(s.Absolute), s.Left(0), s.Top(0), s.Padding(0), s.Align(s.Center), s.Justify(s.Center),
 		s.FocusVisible(s.BorderWidth(2), s.BorderColor(s.Palette.Accent), s.Radius(imageRadius))).OnClick(press)
 	if label != nil {

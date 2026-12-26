@@ -69,6 +69,30 @@ func (f *fakeUpdater) Download(ctx context.Context, progress func(done, total in
 	return "/data/Keepin-x.apk", nil
 }
 
+func (p *fakePhone) FollowUpdates(u phone.Updates) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.updates = append(p.updates, u)
+	return nil
+}
+
+func (p *fakePhone) Decoders() (phone.Decoders, error) {
+	if p.decoders == nil {
+		return phone.Decoders{AV1: true, H265: true}, nil
+	}
+	return p.decoders()
+}
+
+// followed is what the phone was last told of the updates.
+func (p *fakePhone) followed() phone.Updates {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.updates) == 0 {
+		return phone.Updates{}
+	}
+	return p.updates[len(p.updates)-1]
+}
+
 func startUpdates(t *testing.T, f *fakeUpdater, p *fakePhone) (*app, *ui.Tester) {
 	a := newApp(t.TempDir(), &fakeEngine{}, p)
 	a.version = "0.4.0"
@@ -152,6 +176,132 @@ func (u *updates) st0(f *fakeUpdater) {
 	f.mu.Lock()
 	f.st.CheckedAt = time.Time{}
 	f.mu.Unlock()
+}
+
+// The phone looks for new versions while Keepin is closed: where Go does, in
+// the language shown, as long as the setting lets it.
+func TestUpdateNotice(t *testing.T) {
+	t.Cleanup(func() { setLang("id") })
+	p := &fakePhone{}
+	a, tt := startUpdates(t, &fakeUpdater{offer: offer()}, p)
+	want := phone.Updates{On: true, URL: "https://raw.githubusercontent.com/fraxzu/keepin/main/updates/android-stable.json",
+		Title: "Keepin %s tersedia", Text: "Ketuk untuk melihat dan memperbarui.", Channel: "Pembaruan"}
+	until(t, tt, "the job", func() bool { return p.followed() == want })
+	a.set(func(p *settings.Settings) { p.Language = "en" })
+	want.Title, want.Text, want.Channel = "Keepin %s is available", "Tap to see it and update.", "Updates"
+	until(t, tt, "the words in English", func() bool { return p.followed() == want })
+	a.set(func(p *settings.Settings) { off := false; p.AutoUpdate = &off })
+	want.On = false
+	until(t, tt, "no job", func() bool { return p.followed() == want })
+	a.set(func(p *settings.Settings) { p.AutoUpdate = nil })
+	a.autoCheck()
+	want.On, want.Told = true, "0.4.1"
+	until(t, tt, "the version told", func() bool { return p.followed() == want })
+	if got := manifestURL("0.5.0-beta.2"); !strings.HasSuffix(got, "/android-beta.json") {
+		t.Errorf("a pre-release follows %s", got)
+	}
+}
+
+// A version found while Keepin is out of sight is left to the notification, or
+// told of on the way back.
+func TestUpdateFoundOutOfSight(t *testing.T) {
+	p := &fakePhone{}
+	a, tt := startUpdates(t, &fakeUpdater{offer: offer()}, p)
+	a.left()
+	a.autoCheck()
+	until(t, tt, "the check", func() bool { return a.updates.found })
+	if tt.HasText("Keepin 0.4.1 tersedia.") || p.followed().Told != "" {
+		t.Error("told with nobody looking")
+	}
+	a.returned()
+	until(t, tt, "message", func() bool { return tt.HasText("Keepin 0.4.1 tersedia.") && p.followed().Told == "0.4.1" })
+}
+
+// The notification leads to the update, once Go checked it, though that is not
+// due; or to what the check came to.
+func TestUpdateNoticeTapped(t *testing.T) {
+	f := &fakeUpdater{offer: offer(), st: update.State{CheckedAt: time.Now()}}
+	a, tt := startUpdates(t, f, &fakePhone{})
+	a.updateTapped()
+	settled(t, tt, "Keepin 0.4.1 tersedia")
+	if n, m := f.count(); n != 1 || m != 0 {
+		t.Errorf("%d checks, %d downloads", n, m)
+	}
+	a.sheet.close()
+
+	f = &fakeUpdater{}
+	a, tt = startUpdates(t, f, &fakePhone{})
+	a.checkUpdate(false)
+	a.updateTapped() // while Keepin checks by itself
+	until(t, tt, "nothing newer", func() bool { return tt.HasText("Keepin sudah versi terbaru.") })
+	if n, _ := f.count(); n != 1 {
+		t.Errorf("%d checks at once", n)
+	}
+
+	f = &fakeUpdater{err: errors.New("bad signature")}
+	a, tt = startUpdates(t, f, &fakePhone{})
+	a.updateTapped()
+	until(t, tt, "refusal", func() bool { return tt.HasText("Pembaruan terakhir ditolak") && tt.HasText("Coba lagi") })
+	if a.updates.told != "" {
+		t.Error("a version nobody saw counts as told")
+	}
+}
+
+// The phone is asked once for its decoders, again only if it did not answer,
+// and is taken to play all until it does.
+func TestDecoders(t *testing.T) {
+	asked, fail := 0, true
+	d := &decoders{phone: &fakePhone{decoders: func() (phone.Decoders, error) {
+		if asked++; fail {
+			return phone.Decoders{}, errors.New("no answer")
+		}
+		return phone.Decoders{H265: true}, nil
+	}}}
+	if got := d.get(); !got.AV1 || !got.H265 {
+		t.Errorf("without an answer: %+v", got)
+	}
+	fail = false
+	for range 3 {
+		if got := d.get(); got.AV1 || !got.H265 {
+			t.Errorf("decoders %+v", got)
+		}
+	}
+	if asked != 2 {
+		t.Errorf("asked %d times", asked)
+	}
+}
+
+// A video that not every device plays says so, and is not chosen for a phone
+// without its decoder, also on the way back from audio.
+func TestDecoderNote(t *testing.T) {
+	e := &fakeEngine{look: func(context.Context) (*engine.Lookup, error) {
+		r := video()
+		o := r.Options[0]
+		o.ID, o.Class, o.Width, o.Height, o.VideoCodec, o.NoDecoder = "av1", 1080, 1920, 1080, "av01.0.08M.08", true
+		r.Options = append([]planner.Option{o}, r.Options...)
+		return r, nil
+	}}
+	a, tt := start(t, t.TempDir(), e, &fakePhone{})
+	a.set(func(p *settings.Settings) { p.Quality = string(planner.PrefM4A) })
+	a.input.Set(watch)
+	click(t, tt, "Cari")
+	until(t, tt, "options", func() bool { return tt.HasText("Pilih format") })
+	click(t, tt, "Video")
+	const note = "HP ini mungkin tidak bisa memutar video AV1."
+	if a.selected.Peek() != 1 || tt.HasExactText(note) {
+		t.Fatalf("chosen %d, note %v", a.selected.Peek(), tt.HasExactText(note))
+	}
+	r := a.lookup.Peek()
+	click(t, tt, optionLabel(r.Options[0]))
+	until(t, tt, "note", func() bool { return tt.HasExactText(note) })
+	o := r.Options[0]
+	o.NoDecoder = false
+	if got := optionNote(o); got != "Video AV1 belum tentu diputar di semua perangkat." {
+		t.Errorf("%q", got)
+	}
+	if got := optionNote(r.Options[1]) + optionNote(r.Options[2]); got != "" {
+		t.Errorf("H.264 or audio: %q", got)
+	}
 }
 
 // Settings says what a check came to, and offers no channel.

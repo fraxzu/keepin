@@ -5,10 +5,14 @@ import (
 	"errors"
 	"log"
 	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"keepin.my.id/desktop/cmd/keepin-mobile/phone"
 	"keepin.my.id/desktop/internal/apperr"
 	"keepin.my.id/desktop/internal/diag"
 	"keepin.my.id/desktop/internal/hostfs"
@@ -30,16 +34,26 @@ type updater interface {
 	Shutdown(ctx context.Context) error
 }
 
+// updateAddress is where the channels' manifests are, {channel} standing for
+// the channel.
+func updateAddress() string {
+	if updateURL != "" {
+		return updateURL
+	}
+	return update.Official
+}
+
+// manifestURL is the manifest that version follows, as its updater reads it.
+func manifestURL(version string) string {
+	return strings.ReplaceAll(updateAddress(), "{channel}", update.Served(update.Android, update.DefaultChannel(version)))
+}
+
 func newUpdater(root, version string) updater {
 	keys, err := update.ParseKeys(updateKeys, updateThreshold)
 	if err != nil && (updateKeys != "" || updateURL != "") {
 		log.Printf("keepin: updates off: %v", err) // a doubtful build checks nothing
 	}
-	url := updateURL
-	if url == "" {
-		url = update.Official
-	}
-	return update.New(update.Config{URL: url, Keys: keys, Product: update.Android, Running: version,
+	return update.New(update.Config{URL: updateAddress(), Keys: keys, Product: update.Android, Running: version,
 		Dir: filepath.Join(root, "updates"), Replace: hostfs.Replace})
 }
 
@@ -60,6 +74,13 @@ type updates struct {
 	problem *ui.Signal[string]
 	cancel  context.CancelFunc
 	told    string // the version the user was told of
+	found   bool   // a check of this run found one
+	// tapped tells that the user waits for the update a notification told of.
+	tapped bool
+
+	// notice is what the phone is to know; sending keeps the last one last.
+	notice  atomic.Pointer[phone.Updates]
+	sending sync.Mutex
 }
 
 func newUpdates(u updater) *updates {
@@ -110,17 +131,78 @@ func (a *app) checkUpdate(asked bool) {
 		a.onUI(func() {
 			u.doing.Set(updIdle)
 			u.state.Set(u.State())
-			switch {
-			case err != nil:
+			tapped := u.tapped
+			u.tapped = false
+			if err != nil {
 				a.recordUpdate("check", err)
-			case found == nil:
-			case asked:
+			}
+			switch {
+			case found != nil && (asked || tapped), tapped && u.state.Peek().Available != nil:
 				a.showUpdate()
-			case u.told != found.Version:
-				u.told = found.Version
-				a.toast(trf("Keepin %s tersedia.", "Keepin %s is available.", found.Version), tr("Lihat", "Show"), a.showUpdate)
+			case tapped && err != nil:
+				a.toast(ui.Untrack(a.updateText), tr("Coba lagi", "Try again"), a.updateTapped)
+			case tapped:
+				a.toast(ui.Untrack(a.updateText), "", nil)
+			case found != nil:
+				u.found = true
+				a.offerUpdate()
 			}
 		})
+	}()
+}
+
+// offerUpdate says once that a version found is there. Out of sight it waits
+// for the user to come back, or for the phone's notification.
+func (a *app) offerUpdate() {
+	u := a.updates
+	v := u.state.Peek().Available
+	if v == nil || !u.found || u.told == v.Version || u.tapped || a.service.outOfSight() {
+		return
+	}
+	a.toldUpdate(v.Version)
+	a.toast(trf("Keepin %s tersedia.", "Keepin %s is available.", v.Version), tr("Lihat", "Show"), a.showUpdate)
+}
+
+// toldUpdate notes that the user knows of version, which no notification then
+// tells of.
+func (a *app) toldUpdate(version string) {
+	if a.updates.told != version {
+		a.updates.told = version
+		a.followUpdates()
+	}
+}
+
+// updateTapped shows the update a notification told of. The phone only read its
+// number: the updater checks its signature first, though it is not due.
+func (a *app) updateTapped() {
+	u := a.updates
+	if !u.On() {
+		return
+	}
+	if doing := u.doing.Peek(); doing == updDownloading || doing == updInstalling {
+		a.showUpdate()
+		return
+	}
+	u.tapped = true
+	a.toast(tr("Memeriksa pembaruan…", "Checking for updates…"), "", nil)
+	a.checkUpdate(true) // one under way answers as well
+}
+
+// followUpdates has the phone look for a new version while Keepin is closed, or
+// stop that, in the language shown.
+func (a *app) followUpdates() {
+	u := a.updates
+	u.notice.Store(&phone.Updates{
+		On: u.On() && a.prefs.Peek().AutoUpdates(), URL: manifestURL(a.version), Told: u.told,
+		Title: trf("Keepin %s tersedia", "Keepin %s is available", "%s"), // Android puts the version in
+		Text:  tr("Ketuk untuk melihat dan memperbarui.", "Tap to see it and update."), Channel: tr("Pembaruan", "Updates"),
+	})
+	go func() {
+		u.sending.Lock()
+		defer u.sending.Unlock()
+		if err := a.phone.FollowUpdates(*u.notice.Load()); err != nil {
+			log.Printf("keepin: update notifications: %v", err)
+		}
 	}()
 }
 
@@ -212,6 +294,8 @@ func (a *app) updateText() string {
 
 func (a *app) updateSettings() {
 	u := a.updates
+	// This page is made as Keepin opens, and anew in another language.
+	ui.Watch(func() bool { return a.prefs.Get().AutoUpdates() }, func(_, _ bool) { a.followUpdates() })
 	group(tr("Pembaruan", "Updates"), func() {
 		if !u.On() {
 			press(tr("Pembaruan aplikasi", "App updates"), fixed(tr("Versi ini tidak memeriksa pembaruan. Versi baru dipasang dari berkas APK, dan data tetap ada. Ketuk untuk membuka halaman rilis.",
@@ -227,7 +311,8 @@ func (a *app) updateSettings() {
 		})
 		rule()
 		a.toggle(tr("Periksa pembaruan otomatis", "Check for updates automatically"),
-			fixed(tr("Paling sering sekali sehari selama Keepin terbuka. Hanya rilis bertanda tangan yang diterima.", "At most once a day while Keepin is open. Only signed releases are taken.")),
+			fixed(tr("Sekitar sekali sehari. Saat Keepin tertutup, notifikasi memberi tahu kalau ada versi baru. Hanya rilis bertanda tangan yang diterima.",
+				"About once a day. While Keepin is closed, a notification tells you of a new version. Only signed releases are taken.")),
 			func(p settings.Settings) bool { return p.AutoUpdates() }, func(p *settings.Settings, on bool) { p.AutoUpdate = &on })
 	})
 }
@@ -240,6 +325,7 @@ func (a *app) showUpdate() {
 		return
 	}
 	v := *st.Available
+	a.toldUpdate(v.Version)
 	head := "Keepin " + v.Version
 	a.sheet.show(head, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(4, 4, 0, 4), s.Gap(10)).Children(func() {

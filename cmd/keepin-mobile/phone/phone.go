@@ -132,6 +132,42 @@ func Install(ctx context.Context, path string) (bool, error) {
 	return allowed, err
 }
 
+// Decoders are those this phone has for the videos not every phone plays: AV1
+// in hardware, H.265 in any way.
+type Decoders struct {
+	AV1  bool `json:"av1"`
+	H265 bool `json:"h265"`
+}
+
+// ReadDecoders asks Android for them.
+func ReadDecoders() (Decoders, error) {
+	var d Decoders
+	ctx, cancel := context.WithTimeout(context.Background(), answer)
+	defer cancel()
+	err := mygo.Native(id).Call(ctx, "decoders", nil, &d)
+	return d, err
+}
+
+// Updates is what Android needs to tell of a new version while Keepin is
+// closed: a daily job reads the version offered at URL and shows a
+// notification. It verifies and downloads nothing.
+type Updates struct {
+	// On has the job run; without, it is canceled.
+	On bool `json:"on"`
+	// URL is the manifest's address.
+	URL string `json:"url"`
+	// Title, with %s for the version, and Text are the notification's;
+	// Channel names its channel in Android's settings.
+	Title   string `json:"title"`
+	Text    string `json:"text"`
+	Channel string `json:"channel"`
+	// Told is the version Keepin told the user of itself, "" for none.
+	Told string `json:"told"`
+}
+
+// FollowUpdates starts, changes or ends the job.
+func FollowUpdates(u Updates) error { return call("updates", u) }
+
 // BGSnapshot executes a BotGuard challenge in Android's cookie-less WebView
 // and returns the botguardResponse string.
 func BGSnapshot(ctx context.Context, interpreterJS, program, globalName string) (string, error) {
@@ -192,8 +228,9 @@ type Connection struct {
 
 // Listen calls shared with the text other apps share to Keepin, one that
 // opened it included, and pause when the user or Android asks the downloads
-// to pause. All callbacks run on the main thread. Call it once the app is ready.
-func Listen(shared func(text string), pause func(), connection func(Connection)) {
+// to pause. update hears of a tap on the notification of a new version. All
+// callbacks run on the main thread. Call it once the app is ready.
+func Listen(shared func(text string), pause func(), connection func(Connection), update func()) {
 	p := mygo.Native(id)
 	p.On("connection", func(data []byte) {
 		var state Connection
@@ -210,5 +247,6 @@ func Listen(shared func(text string), pause func(), connection func(Connection))
 		}
 	})
 	p.On("pause", func([]byte) { pause() })
+	p.On("update", func([]byte) { update() })
 	go func() { _ = call("ready", nil) }()
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -53,8 +54,10 @@ func main() {
 		} else {
 			log.Print("Native link field unavailable, using MyGo text input")
 		}
+		a.playIn(w)
 		w.OnClosed(func() {
 			close(closed)
+			a.stopPlaying(a.player.now.Peek())
 			if field != nil {
 				a.field.Set(nil)
 				field.Close()
@@ -65,7 +68,7 @@ func main() {
 		})
 		mygo.Power.OnSuspend(a.left) // out of sight, on a phone
 		mygo.Power.OnResume(a.returned)
-		phone.Listen(a.share, a.pauseAll, a.connectionChanged)
+		phone.Listen(a.share, a.pauseAll, a.connectionChanged, a.updateTapped)
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
@@ -109,6 +112,11 @@ func newEngineFor(ph device) nativeEngine {
 	tk, fb := tikwm.New(), facebook.New()
 	tk.HTTP.Transport, fb.HTTP.Transport = e.YouTube.HTTP.Transport, e.YouTube.HTTP.Transport
 	e.Readers[link.TikTok], e.Readers[link.Facebook] = tk, fb
+	if ph != nil {
+		d := &decoders{phone: ph}
+		e.PlaysAV1 = func() bool { return d.get().AV1 }
+		e.PlaysH265 = func() bool { return d.get().H265 }
+	}
 	if mp3.Available() {
 		e.MP3 = mp3.Convert
 	}
@@ -133,6 +141,30 @@ func newEngineFor(ph device) nativeEngine {
 	return nativeEngine{e, t, guard}
 }
 
+// decoders asks the phone once which videos it has decoders for, as the first
+// one that needs it is looked up. A phone that does not answer is taken to have
+// them, and asked again for the next video.
+type decoders struct {
+	phone device
+	mu    sync.Mutex
+	known bool
+	have  phone.Decoders
+}
+
+func (d *decoders) get() phone.Decoders {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.known {
+		have, err := d.phone.Decoders()
+		if err != nil {
+			log.Printf("keepin: decoders: %v", err)
+			return phone.Decoders{AV1: true, H265: true}
+		}
+		d.have, d.known = have, true
+	}
+	return d.have
+}
+
 // device is what the app asks of the phone; tests replace it.
 type device interface {
 	// Dress gives Android's own part the theme and its texts.
@@ -153,6 +185,9 @@ type device interface {
 	// Install hands an APK of Keepin to Android's installer. It returns
 	// false when the user did not allow Keepin to install apps.
 	Install(ctx context.Context, path string) (bool, error)
+	Decoders() (phone.Decoders, error)
+	// FollowUpdates has the phone tell of a new version with Keepin closed.
+	FollowUpdates(phone.Updates) error
 	BGSnapshot(ctx context.Context, interpreterJS, program, globalName string) (string, error)
 	BGMint(ctx context.Context, integrityTokenB64, contentBinding string) (string, error)
 }
@@ -189,6 +224,8 @@ func (realPhone) OpenExternal(url string) error { return mygo.Shell.OpenExternal
 func (realPhone) Install(ctx context.Context, path string) (bool, error) {
 	return phone.Install(ctx, path)
 }
+func (realPhone) Decoders() (phone.Decoders, error)   { return phone.ReadDecoders() }
+func (realPhone) FollowUpdates(u phone.Updates) error { return phone.FollowUpdates(u) }
 func (realPhone) BGSnapshot(ctx context.Context, interpreterJS, program, globalName string) (string, error) {
 	return phone.BGSnapshot(ctx, interpreterJS, program, globalName)
 }

@@ -193,7 +193,7 @@ func (a *app) fileRow(r row, dated bool) {
 	keep := func(text string) string { return strings.ReplaceAll(text, " ", "\u00a0") }
 	facts := keep(when) + " · " + strings.ReplaceAll(r.Format, " · ", "\u00a0· ") + " · " + keep(size(r.Size))
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4)).Children(func() {
-		open := func() { a.play(r) }
+		open := func() { a.playHere(r) }
 		if r.Name == "" {
 			open = func() { a.actions(r) }
 		}
@@ -244,7 +244,10 @@ func (a *app) actions(r row) {
 			ui.Text(strings.Join(facts, " · ")).Style(mutedText())
 		})
 		if r.Name != "" {
-			a.sheet.action(iconPlay, tr("Putar", "Play"), "", false, func() { a.play(r) })
+			a.sheet.action(iconPlay, tr("Putar", "Play"), "", false, func() { a.playHere(r) })
+			if a.player.open != nil {
+				a.sheet.action(iconVideo, i18n.T(lang(), "preview.play.other"), "", false, func() { a.play(r) })
+			}
 			a.sheet.action(iconGallery, tr("Simpan ke galeri", "Save to the gallery"), "", false, func() { a.toGallery(r) })
 			a.sheet.action(iconShare, tr("Bagikan", "Share"), "", false, func() { a.shareFile(r) })
 			a.sheet.action(iconCopy, tr("Simpan salinan", "Save a copy"), "", false, func() { a.away(func() string { return a.saveCopy(r) }) })

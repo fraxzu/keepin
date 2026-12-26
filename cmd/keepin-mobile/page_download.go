@@ -28,6 +28,10 @@ func (a *app) downloadPage() {
 			a.linkField()
 			a.searchButtons()
 			a.chips()
+			ui.Show(func() bool { return a.input.Get() == "" && a.lookup.Get() == nil && !a.looking.Get() }, func() {
+				ui.Text(tr("Tanpa salin tautan: di aplikasi lain, ketuk Bagikan lalu pilih Keepin.",
+					"No copying needed: in another app, tap Share, then choose Keepin.")).Style(mutedText())
+			})
 			a.messages()
 		})
 		ui.Show(a.looking.Get, searching)
@@ -230,12 +234,12 @@ func (a *app) preview(r *engine.Lookup) {
 			// Beside its words, a tall picture leaves the formats on the screen.
 			ui.Row().Style(s.Width(s.Fill), s.Gap(14), s.Align(s.Center)).Children(func() {
 				ui.Column().Style(s.Width(tallWidth), s.Height(tallHeight), s.NoShrink(true), s.Justify(s.Center)).Children(func() {
-					a.picture(m, s.Of(s.Width(s.Fill), s.Dynamic(func() s.Attr { return s.Height(tallPicture(a.thumb.Get())) })))
+					a.picture(r, s.Of(s.Width(s.Fill), s.Dynamic(func() s.Attr { return s.Height(tallPicture(a.thumb.Get())) })))
 				})
 				ui.Column().Style(s.Grow(1), s.Shrink(1), s.Basis(0), s.Gap(8)).Children(func() { tells(6) })
 			})
 		} else {
-			a.picture(m, s.Of(s.Width(s.Fill), s.AspectRatio(16.0/9)))
+			a.picture(r, s.Of(s.Width(s.Fill), s.AspectRatio(16.0/9)))
 			ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() { tells(3) })
 		}
 		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(s.Palette.Border))
@@ -294,7 +298,8 @@ func upright(m *platform.Media) bool {
 
 // picture has its size before the image comes, so the formats below never
 // move under a finger. The image shows whole, in its own shape.
-func (a *app) picture(m *platform.Media, shape s.Attr) {
+func (a *app) picture(r *engine.Lookup, shape s.Attr) {
+	m := r.Media
 	fill := s.Of(s.Width(s.Fill), s.Height(s.Fill))
 	ui.ZStack().Style(shape, s.Radius(14), s.Background(s.Palette.SurfaceHover), s.Overflow(s.Clip), s.NoShrink(true)).Children(func() {
 		ui.Show(func() bool { return a.thumb.Get() != nil }, func() {
@@ -314,6 +319,12 @@ func (a *app) picture(m *platform.Media, shape s.Attr) {
 				})
 			})
 		})
+		if a.watchable(r).Address != "" {
+			// Without a picture the same place loads it again.
+			ui.Show(func() bool { return !a.thumbErr.Get() }, func() {
+				kui.PlayButton(func() string { return i18n.T(lang(), "preview.play") }, func() { a.watch(r) })
+			})
+		}
 		if m.Duration > 0 {
 			ui.Text(i18n.Clock(m.Duration)).Style(s.Position(s.Absolute), s.Right(8), s.Bottom(8), s.FontSize(12), s.FontWeight(s.Semibold), s.Padding(2, 7), s.Radius(8),
 				s.Background(s.RGBA(0, 0, 0, 0.72)), s.TextColor(s.Hex("#FFFFFF"))).AccessHidden(true)
@@ -342,9 +353,29 @@ func optionSize(opt planner.Option) string {
 	return size(opt.Size)
 }
 
-// optionLabel tells all of a format, for screen readers and the line below
-// the choices.
+// optionNote warns of a video that not every device plays, "" for others:
+// AV1 and H.265, offered where the source has no H.264 of that quality.
+func optionNote(opt planner.Option) string {
+	switch codec := planner.CodecName(opt.VideoCodec); {
+	case opt.Kind != planner.Video || opt.VideoCodec == "" || planner.PlaysEverywhere(opt.VideoCodec):
+		return ""
+	case opt.NoDecoder:
+		return trf("HP ini mungkin tidak bisa memutar video %s.", "This phone may not be able to play %s video.", codec)
+	default:
+		return trf("Video %s belum tentu diputar di semua perangkat.", "%s video may not play on every device.", codec)
+	}
+}
+
+// optionLabel tells all of a format, for screen readers.
 func optionLabel(opt planner.Option) string {
+	if note := optionNote(opt); note != "" {
+		return optionLine(opt) + " · " + note
+	}
+	return optionLine(opt)
+}
+
+// optionLine is the line of the format chosen, below the choices.
+func optionLine(opt planner.Option) string {
 	label := opt.Label()
 	if opt.Container == planner.MP3 {
 		label = "MP3" // its codec has the same name
@@ -376,7 +407,11 @@ func (a *app) formats(r *engine.Lookup) {
 					return
 				}
 				if k == planner.Video {
-					a.selected.Set(firstChoice(r.Options, planner.Preference(a.prefs.Peek().Quality)))
+					i := firstChoice(r.Options, planner.Preference(a.prefs.Peek().Quality))
+					if r.Options[i].Kind != k { // the settings ask for audio
+						i = firstChoice(r.Options, planner.Up1080)
+					}
+					a.selected.Set(i)
 				}
 				for i, opt := range r.Options {
 					if kind() != k && opt.Kind == k {
@@ -388,7 +423,11 @@ func (a *app) formats(r *engine.Lookup) {
 		ui.DynamicOn(kind, func(k planner.Kind) {
 			choices(r.Options, k, func(i int) bool { return a.selected.Get() == i }, a.selected.Set)
 		})
-		ui.Text(func() string { return optionLabel(r.Options[a.selected.Get()]) }).Style(mutedText())
+		ui.Text(func() string { return optionLine(r.Options[a.selected.Get()]) }).Style(mutedText())
+		ui.Show(func() bool { return optionNote(r.Options[a.selected.Get()]) != "" }, func() {
+			ui.Text(func() string { return optionNote(r.Options[a.selected.Get()]) }).
+				Style(mutedText(), s.When(func() bool { return r.Options[a.selected.Get()].NoDecoder }, s.Of(s.TextColor(s.Palette.Text), s.FontWeight(s.Medium))))
+		})
 		ui.Show(func() bool { return r.Options[a.selected.Get()].Container == planner.MP3 }, func() {
 			ui.Text(tr("Dikonversi di HP ini setelah diunduh. Itu memakai prosesor dan perlu waktu untuk rekaman panjang. Ukuran di atas adalah ukuran unduhannya.",
 				"Converted on this phone after the download. It uses the processor and takes a while for long recordings. The size above is the download's.")).Style(mutedText())
@@ -478,6 +517,21 @@ func choices(opts []planner.Option, k planner.Kind, on func(i int) bool, pick fu
 				Style(s.RowStart(func() int { r, _ := place(at); return r }), s.ColumnStart(func() int { _, c := place(at); return c }), s.ColumnSpan(2))
 		}
 	})
+	if k == "" { // in the queue, where no line below tells of the one chosen
+		var notes []string
+		of := map[string][]string{} // the qualities a note is for
+		for _, i := range shown {
+			if note := optionNote(opts[i]); note != "" {
+				if of[note] == nil {
+					notes = append(notes, note)
+				}
+				of[note] = append(of[note], planner.ClassLabel(opts[i].Class))
+			}
+		}
+		for _, note := range notes {
+			ui.Text(strings.Join(of[note], ", ") + " · " + note).Style(mutedText())
+		}
+	}
 }
 
 // choice is the tile of a format, whose texts it adds to texts. The codec is

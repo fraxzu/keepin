@@ -119,7 +119,9 @@ type app struct {
 	page  *ui.Signal[int]
 	prefs *ui.Signal[settings.Settings]
 	sheet sheet
-	ctx   *ui.Context
+	// player plays a saved file inside Keepin.
+	player player
+	ctx    *ui.Context
 	// toTop scrolls the first page to its field.
 	toTop func()
 
@@ -169,7 +171,7 @@ func newApp(root string, eng jobs.Engine, ph device) *app {
 	media, queueFile := storage(root)
 	a := &app{
 		dir: media, root: root, engine: eng, phone: ph, ended: map[int]bool{}, states: map[int]jobs.State{},
-		page: ui.NewSignal(pageDownload), sheet: newSheet(),
+		page: ui.NewSignal(pageDownload), sheet: newSheet(), player: newPlayer(),
 		prefs: ui.NewSignalFunc(settings.Defaults(), nil),
 		input: ui.NewSignal(""), status: ui.NewSignal(""), wrong: ui.NewSignal(false),
 		field:      ui.NewSignal[*phone.LinkField](nil),
@@ -312,7 +314,9 @@ func (a *app) settle(js []jobs.Job) {
 // a process that lived on.
 func (a *app) returned() {
 	a.newDay()
-	a.goBack(a.service.sight(true))
+	missed, copies := a.service.sight(true)
+	a.offerUpdate()
+	a.goBack(missed, copies)
 }
 
 // goBack shows what went wrong while Keepin was out of sight, with the jobs
@@ -332,6 +336,9 @@ func (a *app) goBack(missed []jobs.Job, copies []copyFailure) {
 // left is called as Keepin goes out of sight.
 func (a *app) left() {
 	a.linked = false
+	if p := a.player.now.Peek(); p != nil {
+		p.Pause()
+	}
 	a.service.sight(false)
 }
 
@@ -901,9 +908,9 @@ func (a *app) loadThumb(m *platform.Media) {
 
 // firstChoice is the format chosen until the user picks one: the settings'
 // own, or else the best up to 1080p, which phones play and have room for,
-// or else the first.
+// or else the best of all.
 func firstChoice(opts []planner.Option, want planner.Preference) int {
-	for _, p := range []planner.Preference{want, planner.Up1080} {
+	for _, p := range []planner.Preference{want, planner.Up1080, planner.Auto} {
 		if best, err := planner.Choose(opts, p); err == nil {
 			for i, o := range opts {
 				if o.ID == best.ID {

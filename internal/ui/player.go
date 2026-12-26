@@ -173,7 +173,14 @@ func playerBar(p Playback, w PlayerWords, touch, whole bool, toggle, stir, full 
 	length := func() float64 { return max(p.Duration().Seconds(), 0.001) }
 	at := ui.NewSignal(0.0)
 	ui.Effect(func() { at.Set(min(p.Position().Seconds(), length())) })
-	ui.Row().Style(s.Width(s.Fill), s.MaxWidth(900), s.Padding(3, 6), s.Gap(6), s.Align(s.Center), s.Radius(pillRadius), s.Background(playerDark), s.TextColor(playerInk)).Children(func() {
+	bar := ui.Row()
+	// On a narrow phone the clock gives its half to the slider.
+	narrow := ui.NewMemo(func() bool {
+		clock := 2*len(i18n.Clock(p.Duration())) + 3
+		room := bar.Size().Get().Width
+		return touch && room > 0 && room < float32(216+7*clock)
+	})
+	bar.Style(s.Width(s.Fill), s.MaxWidth(900), s.Padding(3, 6), s.Gap(6), s.Align(s.Center), s.Radius(pillRadius), s.Background(playerDark), s.TextColor(playerInk)).Children(func() {
 		press(func() *ui.SVG {
 			if p.IsPlaying() {
 				return iconPause
@@ -218,7 +225,11 @@ func playerBar(p Playback, w PlayerWords, touch, whole bool, toggle, stir, full 
 		})
 		ui.Effect(func() { at.Get(); length(); line.Repaint() })
 		ui.Text(func() string {
-			return i18n.Clock(time.Duration(at.Get()*float64(time.Second))) + " / " + i18n.Clock(p.Duration())
+			now := i18n.Clock(time.Duration(at.Get() * float64(time.Second)))
+			if narrow.Get() {
+				return now
+			}
+			return now + " / " + i18n.Clock(p.Duration())
 		}).Style(numText, s.TextColor(playerInk), s.NoShrink(true), s.PaddingX(4))
 		press(func() *ui.SVG {
 			if p.Muted() {

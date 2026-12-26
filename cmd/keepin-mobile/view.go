@@ -143,6 +143,7 @@ func (a *app) shell() {
 		ui.Shortcut(0, ui.KeyBack, func() { a.page.Set(pageDownload) })
 	})
 	a.sheet.view()
+	a.wholePlayer()
 }
 
 // scroll is a page that scrolls as a whole, its last item clear of the

@@ -50,6 +50,8 @@ type fakePhone struct {
 	bgSnapshot func(interpreterJS, program, globalName string) (string, error)
 	bgMint     func(integrityTokenB64, contentBinding string) (string, error)
 	old        bool // before Android 10
+	updates    []phone.Updates
+	decoders   func() (phone.Decoders, error)
 }
 
 func (p *fakePhone) Dress(theme string, t phone.Texts) {
@@ -214,6 +216,7 @@ func TestFirstChoice(t *testing.T) {
 	v := func(id string, class int) planner.Option {
 		return planner.Option{ID: id, Kind: planner.Video, Class: class}
 	}
+	lacking := func(o planner.Option) planner.Option { o.NoDecoder = true; return o }
 	audio := planner.Option{ID: "m4a", Kind: planner.Audio, Container: planner.M4A}
 	all := []planner.Option{v("2160", 2160), v("1440", 1440), v("1080", 1080), v("720", 720), audio}
 	for _, c := range []struct {
@@ -226,6 +229,9 @@ func TestFirstChoice(t *testing.T) {
 		{planner.PrefOpus, all, 2},                                    // not offered
 		{planner.Up1080, []planner.Option{v("2160", 2160), audio}, 0}, // nothing lower: the user sees its size
 		{planner.Up1080, []planner.Option{audio}, 0},
+		{planner.Up1080, []planner.Option{lacking(v("1080", 1080)), v("720", 720), audio}, 1}, // the phone has no decoder
+		{planner.Up720, []planner.Option{lacking(v("2160", 2160)), v("1440", 1440)}, 1},
+		{planner.Auto, []planner.Option{lacking(v("1080", 1080)), audio}, 0}, // nothing else to offer
 	} {
 		if got := firstChoice(c.opts, c.pref); got != c.want {
 			t.Errorf("%s: choice %d, want %d", c.pref, got, c.want)
