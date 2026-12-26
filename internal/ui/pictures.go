@@ -249,7 +249,7 @@ func audioFile(j jobs.Job) bool { return j.HasOption && j.Option.Kind == planner
 // audioEntry reports an entry whose file is sound alone.
 func audioEntry(e history.Entry) bool {
 	ext := strings.ToLower(filepath.Ext(e.Path))
-	return ext == ".m4a" || ext == ".mp3"
+	return ext == ".m4a" || ext == ".mp3" || ext == ".webm" // Opus
 }
 
 // shown is what the preview says of a job or a history entry.
@@ -358,13 +358,15 @@ func previewDialog(m *Model) {
 	wholePlayer(m)
 }
 
-// PlayButton covers a picture and shows the play mark on it.
+// PlayButton covers a picture and shows the play mark on it. Without a label
+// it is for the pointer alone, beside a button that has one.
 func PlayButton(label func() string, press func()) ui.Element {
-	b := ui.ButtonBase().Style(fill, s.Position(s.Absolute), s.Left(0), s.Top(0), s.Padding(0), s.Align(s.Center), s.Justify(s.Center),
-		s.FocusVisible(s.BorderWidth(2), s.BorderColor(s.Palette.Accent), s.Radius(imageRadius))).OnClick(press)
+	b := ui.Box()
 	if label != nil {
-		b.Label(label)
+		b = ui.ButtonBase().Label(label)
 	}
+	b.Style(fill, s.Position(s.Absolute), s.Left(0), s.Top(0), s.Padding(0), s.Align(s.Center), s.Justify(s.Center),
+		s.FocusVisible(s.BorderWidth(2), s.BorderColor(s.Palette.Accent), s.Radius(imageRadius))).OnClick(press)
 	return b.Children(func() {
 		ui.Column().Style(s.Width(56), s.Height(56), s.Radius(28), s.Align(s.Center), s.Justify(s.Center), s.Background(playerDark), s.TextColor(playerInk)).Children(func() {
 			ui.Icon(iconPlay).Style(s.Width(24), s.Height(24))

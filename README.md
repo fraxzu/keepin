@@ -47,7 +47,7 @@ a file that plays everywhere. No account, no ads, no telemetry.
 - **Small and native.** One Go program that draws its own window on the
   GPU with [MyGo](https://github.com/egoist/mygo). There is no browser
   engine inside it. The Windows executable is about 23 MB, and it idles near
-  0 % CPU. The APK is about 22 MB.
+  0 % CPU. The APK is about 19 MB.
 - **Careful with your files.** Keepin removes only the files it can prove
   it made. Your media is never deleted, including when you uninstall.
 - **Free and open source,** under the MIT license or the GPL 3.0.

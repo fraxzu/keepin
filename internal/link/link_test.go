@@ -265,3 +265,16 @@ func TestSiteShapes(t *testing.T) {
 		}
 	}
 }
+
+// The share texts of Chinese apps go on after the link without a space.
+func TestLinkInChineseShareText(t *testing.T) {
+	for text, want := range map[string]Platform{
+		"看看这个 http://xhslink.com/a/AbC123，复制本条信息，打开【小红书】App查看精彩内容！": RedNote,
+		"【标题】https://b23.tv/AbC123。":              Bilibili,
+		"《标题》（https://v.douyin.com/AbC123/）复制此链接": Douyin,
+	} {
+		if l, err := ParseText(text); err != nil || l.Platform != want {
+			t.Errorf("%s: %+v %v", text, l, err)
+		}
+	}
+}

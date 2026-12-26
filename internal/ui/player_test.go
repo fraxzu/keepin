@@ -167,3 +167,40 @@ func TestWatchBeforeSaving(t *testing.T) {
 func bunny() *platform.Media {
 	return &platform.Media{Platform: "youtube", ID: "aqz-KE-bpKQ", Title: "Big Buck Bunny", Author: "Blender", Duration: 634 * time.Second, PageURL: bunnyURL}
 }
+
+// Space on a button of the bar presses that button, not the video.
+func TestPlayerButtonsTakeSpace(t *testing.T) {
+	f := newFakePlayback()
+	f.Play()
+	word := func(w string) func() string { return func() string { return w } }
+	fulls := 0
+	tt := ui.NewTester(func() {
+		PlayerStage(f, PlayerWords{Play: word("play"), Pause: word("pause"), Position: word("position"), Mute: word("mute"), Unmute: word("unmute"),
+			Full: word("full"), Small: word("small")}, false, false, func() { fulls++ })
+	}, 600, 400)
+	defer tt.Close()
+	tt.Frame()
+	seen := map[string]bool{}
+	for range 6 {
+		tt.Key(0, ui.KeyTab)
+		tt.Frame()
+		muted, playing, was := f.muted.Peek(), f.playing.Peek(), fulls
+		tt.Key(0, ui.KeySpace)
+		tt.Frame()
+		switch {
+		case f.muted.Peek() != muted:
+			seen["mute"] = true
+			if f.playing.Peek() != playing {
+				t.Error("Space on Mute paused the video too")
+			}
+		case fulls != was:
+			seen["full"] = true
+			if f.playing.Peek() != playing {
+				t.Error("Space on Full screen paused the video too")
+			}
+		}
+	}
+	if !seen["mute"] || !seen["full"] {
+		t.Errorf("Space never reached the buttons: %v", seen)
+	}
+}

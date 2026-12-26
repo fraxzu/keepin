@@ -64,7 +64,7 @@ func Thumbnail(ctx context.Context, path string, side int) (image.Image, error) 
 	got := make(chan answer, 1)
 	go func() {
 		// Even looking whether a file is there can hang on a network drive.
-		if err := mediaFile(path); err != nil {
+		if err := MediaFile(path); err != nil {
 			got <- answer{err: err}
 			return
 		}

@@ -93,6 +93,9 @@ func PlayerStage(p Playback, w PlayerWords, touch bool, whole bool, full func())
 		}
 		switch k.Key {
 		case ui.KeySpace:
+			if k.Repeat {
+				return true
+			}
 			toggle()
 		case ui.KeyLeft:
 			p.Seek(max(p.Position()-skip, 0))
@@ -104,7 +107,12 @@ func PlayerStage(p Playback, w PlayerWords, touch bool, whole bool, full func())
 		stir()
 		return true
 	}
-	ui.ZStack().Style(fill).OnKey(keys).Children(func() {
+	// Heard here, a pointer over the bar keeps it too.
+	ui.ZStack().Style(fill).OnKey(keys).OnPointerMove(func(x, y float32) {
+		if !touch {
+			stir()
+		}
+	}).Children(func() {
 		p.Picture()
 		// A press on the picture itself. The bar is the way with a keyboard
 		// and a screen reader.
@@ -112,20 +120,14 @@ func PlayerStage(p Playback, w PlayerWords, touch bool, whole bool, full func())
 		if touch {
 			press.Role(ui.RoleButton).Label(w.Controls)
 		}
-		press.
-			OnPointerMove(func(x, y float32) {
-				if !touch {
-					stir()
-				}
-			}).
-			OnClick(func() {
-				if touch && whole && !visible() {
-					stir()
-					return
-				}
-				toggle()
+		press.OnClick(func() {
+			if touch && whole && !visible() {
 				stir()
-			})
+				return
+			}
+			toggle()
+			stir()
+		})
 		ui.Show(func() bool { return !p.Ready() && p.Err() == nil }, func() {
 			ui.Column().Style(fill, s.Position(s.Absolute), s.Left(0), s.Top(0), s.Align(s.Center), s.Justify(s.Center), s.TextColor(playerInk)).Children(func() {
 				ui.Spinner().Style(s.Width(26), s.Height(26))
@@ -166,7 +168,17 @@ func playerBar(p Playback, w PlayerWords, touch, whole bool, toggle, stir, full 
 	press := func(ic func() *ui.SVG, label func() string, do func()) {
 		ui.ButtonBase().Style(s.Width(size), s.Height(size), s.NoShrink(true), s.Radius(pillRadius), s.Padding(0), s.Align(s.Center), s.Justify(s.Center),
 			s.TextColor(playerInk), s.Hover(s.Background(s.RGBA(255, 255, 255, 0.14))), s.Pressed(s.Background(s.RGBA(255, 255, 255, 0.22)))).
-			Label(label).OnClick(func() { do(); stir() }).Children(func() {
+			Label(label).OnClick(func() { do(); stir() }).OnKey(func(k ui.KeyEvent) bool {
+			// Before the stage takes Space for its own.
+			if k.Key != ui.KeySpace || k.Mods != 0 {
+				return false
+			}
+			if !k.Repeat {
+				do()
+				stir()
+			}
+			return true
+		}).Children(func() {
 			ui.Icon(ic).Style(s.Width(20), s.Height(20))
 		})
 	}
@@ -266,8 +278,15 @@ func SystemPlayback(v *ui.VideoPlayer) Playback {
 
 func (v systemVideo) Picture()    { ui.Video(v.VideoPlayer).Fit(ui.Contain).Style(fill) }
 func (v systemVideo) Muted() bool { return v.muted.Get() }
+
+// SetMuted turns the volume down: MyGo takes a video muted by its own flag for
+// a background, which stands still where Windows' animations are off.
 func (v systemVideo) SetMuted(on bool) {
-	v.VideoPlayer.SetMuted(on)
+	volume := 1.0
+	if on {
+		volume = 0
+	}
+	v.VideoPlayer.SetVolume(volume)
 	v.muted.Set(on)
 }
 
@@ -280,6 +299,9 @@ type systemSound struct {
 	at      *ui.Signal[time.Duration]
 	length  *ui.Signal[time.Duration]
 	turn    int
+	// done tells that the sound came to its end by itself: moved back from
+	// there it goes on.
+	done bool
 }
 
 // SystemSound plays the sound in v. post runs a function on the window's
@@ -301,7 +323,12 @@ func (v *systemSound) follow() {
 		at := ui.Untrack(v.VideoPlayer.Position)
 		v.length.Set(length)
 		v.at.Set(at)
-		if length > 0 && at >= length {
+		if ui.Untrack(v.VideoPlayer.Err) != nil {
+			v.playing.Set(false)
+			return
+		}
+		if length > 0 && at >= length || ui.Untrack(v.VideoPlayer.Ended) {
+			v.done = true
 			v.playing.Set(false)
 			return
 		}
@@ -316,7 +343,8 @@ func (v *systemSound) Position() time.Duration { return v.at.Get() }
 func (v *systemSound) Duration() time.Duration { return v.length.Get() }
 
 func (v *systemSound) Play() {
-	if l := v.length.Peek(); l > 0 && v.at.Peek() >= l {
+	if v.done {
+		v.done = false
 		v.VideoPlayer.Seek(0)
 	}
 	v.VideoPlayer.Play()
@@ -326,6 +354,7 @@ func (v *systemSound) Play() {
 
 func (v *systemSound) Pause() {
 	v.turn++
+	v.done = false
 	v.VideoPlayer.Pause()
 	v.playing.Set(false)
 }
@@ -333,6 +362,12 @@ func (v *systemSound) Pause() {
 func (v *systemSound) Seek(to time.Duration) {
 	v.VideoPlayer.Seek(to)
 	v.at.Set(to)
+	if v.done && to < v.length.Peek() {
+		v.done = false
+		v.VideoPlayer.Play()
+		v.playing.Set(true)
+		v.follow()
+	}
 }
 
 func (v *systemSound) Close() {

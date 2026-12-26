@@ -122,12 +122,17 @@ func TestNotAvailableGoesToTheFallbackOnce(t *testing.T) {
 		t.Fatalf("%+v %v, %d runs", lk, err, ft.ytRuns)
 	}
 
-	runs := &countingRunner{botRunner: botRunner{stderr: "ERROR: [youtube] x: timed out\n", code: 1}}
+	runs := &countingRunner{botRunner: botRunner{stderr: "ERROR: [youtube] x: Video unavailable\n", code: 1}}
 	e.YtDlp.Runner = runs
 	_, err = e.Lookup(context.Background(), page)
 	var ae *apperr.Error
 	if !errors.As(err, &ae) || ae.Code != apperr.Unavailable || !strings.Contains(ae.Detail, "not available") || runs.n != 1 {
 		t.Errorf("%v after %d runs, want YouTube's reason after one", err, runs.n)
+	}
+
+	runs.stderr = "ERROR: [youtube] x: timed out\n"
+	if _, err = e.Lookup(context.Background(), page); !apperr.Is(err, apperr.Offline) {
+		t.Errorf("%v, want a failure that may pass told as one", err)
 	}
 
 	runs.n, f.status, f.reason = 0, "ERROR", "Video unavailable"

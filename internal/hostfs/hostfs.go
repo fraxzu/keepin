@@ -59,10 +59,10 @@ func webAddress(u string) error {
 	return nil
 }
 
-// mediaFile reports whether path is a media file as Keepin saves them, still
+// MediaFile reports whether path is a media file as Keepin saves them, still
 // there. Nothing else is handed to the system to open: a path of the history
 // must never start a program.
-func mediaFile(path string) error {
+func MediaFile(path string) error {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".mp4", ".m4a", ".webm", ".mp3":
 	default:

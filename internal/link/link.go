@@ -75,8 +75,9 @@ type Link struct {
 	Short bool
 }
 
-// urlPattern finds http(s) URLs in free text, such as share text.
-var urlPattern = regexp.MustCompile(`(?i)\bhttps?://[^\s<>"'` + "`" + `]+`)
+// urlPattern finds http(s) URLs in free text, such as share text. Chinese
+// ones go on after the link with no space, but with their own punctuation.
+var urlPattern = regexp.MustCompile(`(?i)\bhttps?://[^\s<>"'` + "`" + `\x{3000}-\x{3002}\x{300a}-\x{3011}\x{ff01}\x{ff08}\x{ff09}\x{ff0c}\x{ff1a}\x{ff1b}\x{ff1f}]+`)
 
 // FindURLs returns the http(s) URLs in text, in order, with trailing
 // punctuation of the sentence around them removed.

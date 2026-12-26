@@ -262,9 +262,14 @@ func (e *Engine) Lookup(ctx context.Context, text string) (*Lookup, error) {
 	m, err = e.viaYtDlp(ctx, l)
 	if err != nil {
 		// What no client can play is told as YouTube told it, not as the
-		// fallback's failure.
-		if apperr.CodeOf(first) == apperr.Unavailable && ctx.Err() == nil && apperr.CodeOf(err) != apperr.ToolRequired && !isRefusalErr(err) {
-			return nil, first
+		// fallback's failure. One that may pass is told as it is, and the
+		// queue tries again.
+		if apperr.CodeOf(first) == apperr.Unavailable && ctx.Err() == nil && !isRefusalErr(err) {
+			switch apperr.CodeOf(err) {
+			case apperr.ToolRequired, apperr.Offline, apperr.ServiceDown, apperr.FolderDenied:
+			default:
+				return nil, first
+			}
 		}
 		// A component still to install is asked for (the user can say
 		// Nanti); any other failure of the fallback keeps what the native

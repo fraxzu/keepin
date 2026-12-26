@@ -345,7 +345,6 @@ internal class KeepinPlayer(context: Context, private val viewId: Long, args: JS
         if (closed || failed.isNotEmpty()) return
         Log.w("keepin", "player: $code: $why")
         failed = code
-        back.remove() // the view goes, and the reason takes its place
         wanted = false
         resume = false
         halt()

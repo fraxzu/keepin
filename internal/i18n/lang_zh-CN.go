@@ -54,7 +54,7 @@ var chinese = map[string]string{
 	"error.invalid_link":       "链接不完整或无效。",
 	"error.media_invalid":      "结果的时长或轨道不正确，文件未保存。",
 	"error.no_format":          "所选画质不可用。",
-	"error.not_given":          "该平台不向 Keepin 提供此视频。短剧、私密帖子和限定地区的帖子无法保存。",
+	"error.not_given":          "该平台不向 Keepin 提供此视频。已删除的视频、短剧、私密帖子和限定地区的帖子无法保存。",
 	"error.no_video":           "这条帖子里没有视频。",
 	"error.offline":            "连接已断开。",
 	"error.rate_limited":       "平台要求我们稍候。",

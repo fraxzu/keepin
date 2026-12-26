@@ -291,12 +291,16 @@ func main() {
 		Reveal: hostfs.Reveal,
 		Play:   hostfs.Play,
 		Playback: func(path string) (kui.Playback, error) {
+			// The player would call a file that is gone one it cannot decode.
+			if err := hostfs.MediaFile(path); err != nil {
+				return nil, err
+			}
 			v, err := video.Open(path)
 			if err != nil {
 				return nil, err
 			}
 			switch strings.ToLower(filepath.Ext(path)) {
-			case ".m4a", ".mp3":
+			case ".m4a", ".mp3", ".webm": // which Keepin saves for Opus alone
 				return kui.SystemSound(v, win.Update), nil
 			}
 			return kui.SystemPlayback(v), nil
