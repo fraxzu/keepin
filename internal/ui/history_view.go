@@ -39,7 +39,7 @@ func historyScreen(m *Model) {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center), s.Wrap(true)).Children(func() {
 					ui.TextInput(m.histQuery).Search().Placeholder(m.t("history.search")).Label(m.t("history.search")).
 						Style(s.Grow(1), s.MinWidth(220), s.Basis(0))
-					ui.SelectNamed(m.histPlat, func() []string {
+					selectNamed(m.histPlat, func() []string {
 						plats := []string{""}
 						for _, e := range m.hist.Get() {
 							if !slices.Contains(plats, e.Platform) {

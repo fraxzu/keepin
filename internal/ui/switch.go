@@ -17,7 +17,7 @@ func toggle(on *ui.Signal[bool]) ui.Element {
 		}
 		return 0
 	}, ui.Animation{Duration: 140 * time.Millisecond})
-	el := ui.SwitchBase(on).Style(s.Width(w), s.Height(h), s.Radius(h/2), s.NoShrink(true))
+	el := ui.SwitchBase(on).Style(pointer, s.Width(w), s.Height(h), s.Radius(h/2), s.NoShrink(true))
 	el.Children(func() {
 		var track ui.Element
 		track = ui.Box().Style(s.Width(w), s.Height(h)).PassThrough(true).AccessHidden(true).Draw(func(p *ui.Painter, r ui.Rect) {

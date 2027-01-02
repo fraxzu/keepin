@@ -166,7 +166,7 @@ func playerBar(p Playback, w PlayerWords, touch, whole bool, toggle, stir, full 
 		size = 44
 	}
 	press := func(ic func() *ui.SVG, label func() string, do func()) {
-		ui.ButtonBase().Style(s.Width(size), s.Height(size), s.NoShrink(true), s.Radius(pillRadius), s.Padding(0), s.Align(s.Center), s.Justify(s.Center),
+		ui.ButtonBase().Style(pointer, s.Width(size), s.Height(size), s.NoShrink(true), s.Radius(pillRadius), s.Padding(0), s.Align(s.Center), s.Justify(s.Center),
 			s.TextColor(playerInk), s.Hover(s.Background(s.RGBA(255, 255, 255, 0.14))), s.Pressed(s.Background(s.RGBA(255, 255, 255, 0.22)))).
 			Label(label).OnClick(func() { do(); stir() }).OnKey(func(k ui.KeyEvent) bool {
 			// Before the stage takes Space for its own.
@@ -205,7 +205,7 @@ func playerBar(p Playback, w PlayerWords, touch, whole bool, toggle, stir, full 
 			return w.Play()
 		}, toggle)
 		line := ui.SliderBase(at, 0, length, ui.SliderOptions{Step: 0.1, LargeStep: 10}).
-			Style(s.Grow(1), s.Shrink(1), s.Basis(0), s.MinWidth(40), s.Height(size), s.Radius(8)).Label(w.Position).
+			Style(pointer, s.Grow(1), s.Shrink(1), s.Basis(0), s.MinWidth(40), s.Height(size), s.Radius(8)).Label(w.Position).
 			OnKey(func(k ui.KeyEvent) bool {
 				// A step of the slider would be a blink of the video.
 				switch {

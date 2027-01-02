@@ -17,7 +17,11 @@ var (
 	// Progress numbers keep their width as they change (PRD 5.7).
 	numText = s.Of(s.FontSize(sizeMeta), s.TextColor(s.Palette.TextMuted), s.FontFeatures("tnum"))
 
-	pillBase = s.Of(s.Height(controlH), s.MinHeight(controlH), s.PaddingX(18), s.Radius(pillRadius),
+	// pointer turns the pointer into a hand over what a click acts on, and
+	// leaves the arrow over what is disabled.
+	pointer = s.Of(s.Cursor(s.CursorPointer), s.Disabled(s.Cursor(s.CursorDefault)))
+
+	pillBase = s.Of(pointer, s.Height(controlH), s.MinHeight(controlH), s.PaddingX(18), s.Radius(pillRadius),
 		s.FontSize(sizeBody), s.FontWeight(s.Medium), s.Gap(8), s.NoShrink(true))
 	primaryPill = s.Of(pillBase, s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText),
 		s.Hover(s.Background(s.Palette.AccentHover)), s.Pressed(s.Background(s.Palette.AccentPressed)))
@@ -151,6 +155,11 @@ func sectionTitle(text func() string) ui.Element {
 	return ui.Text(text).Style(subText).Role(ui.RoleHeading).Level(2)
 }
 
+// selectNamed is ui.SelectNamed with the hand over it.
+func selectNamed[V ui.ListValue[string]](selected *ui.Signal[string], options V, name func(string) string) ui.Element {
+	return ui.SelectNamed(selected, options, name).Style(pointer)
+}
+
 // segmented gives a Segmented of n choices Keepin's pill look, after
 // Astryx's SegmentedControl: a tinted track, and the chosen segment a
 // raised surface with a control edge (3:1 against the track) whose label
@@ -159,7 +168,7 @@ func sectionTitle(text func() string) ui.Element {
 func segmented(ch *ui.ChoiceElement, n int) *ui.ChoiceElement {
 	ch.Style(s.Background(neutralBg()), s.Radius(pillRadius), s.BorderColor(hairline))
 	for i := 0; i < n; i++ {
-		ch.Choice(i).Style(s.Radius(pillRadius), s.PaddingX(14), s.TextColor(s.Palette.TextMuted),
+		ch.Choice(i).Style(pointer, s.Radius(pillRadius), s.PaddingX(14), s.TextColor(s.Palette.TextMuted),
 			s.Hover(s.TextColor(s.Palette.Text)),
 			s.Checked(s.Background(s.Palette.Surface), s.TextColor(s.Palette.Text), s.FontWeight(s.Semibold),
 				s.BorderWidth(1), s.BorderColor(controlEdge)))

@@ -376,7 +376,7 @@ func cards(l Look, group string, n int, at func() int, choose func(int), label f
 	sg.Group.Children(func() {
 		for i := range n {
 			c := sg.Segment()
-			c.Style(s.MinWidth(0), s.Padding(7), s.Gap(6), s.Radius(16), s.BorderWidth(1),
+			c.Style(pointer, s.MinWidth(0), s.Padding(7), s.Gap(6), s.Radius(16), s.BorderWidth(1),
 				s.BorderColor(hairline), s.Background(s.Palette.Surface), s.Align(s.Stretch), s.Justify(s.Start), s.Direction(s.Vertical),
 				s.Hover(s.Background(s.Palette.SurfaceHover)),
 				s.Checked(s.BorderColor(s.Palette.Text), s.BorderWidth(2), s.Padding(6)))
@@ -417,7 +417,7 @@ func lookSlider(l Look, key string, value *ui.Signal[float64], lo, hi, step floa
 	ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center)).Children(func() {
 		ui.Text(l.t(key)).Style(metaText, l.size(sizeMeta), s.Width(s.Percent(28)), s.NoShrink(true))
 		line := ui.SliderBase(value, lo, hi, ui.SliderOptions{Step: step, LargeStep: step * 4}).
-			Style(s.Grow(1), s.Shrink(1), s.Basis(0), s.MinWidth(80), s.Height(44), s.Radius(10)).
+			Style(pointer, s.Grow(1), s.Shrink(1), s.Basis(0), s.MinWidth(80), s.Height(44), s.Radius(10)).
 			Label(l.t(key)).OnChange(changed).DragAxis(s.Horizontal)
 		line.Draw(func(p *ui.Painter, r ui.Rect) {
 			const knob = 20

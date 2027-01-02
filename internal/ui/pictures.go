@@ -225,7 +225,7 @@ func tile() ui.Element {
 func thumb(m *Model, key, title func() string, audio func() bool, size ...s.Attr) ui.Element {
 	b := ui.ButtonBase().OnClick(func() { m.openPreview(key()) }).
 		Label(m.tf("preview.of", func() []any { return []any{title()} })).Tooltip(m.t("preview.open"))
-	b.Style(append([]s.Attr{s.Background(neutralBg()), s.Overflow(s.Clip), s.NoShrink(true), s.Padding(0),
+	b.Style(append([]s.Attr{pointer, s.Background(neutralBg()), s.Overflow(s.Clip), s.NoShrink(true), s.Padding(0),
 		s.Hover(s.Opacity(0.86))}, size...)...)
 	b.Children(func() { cover(m, key, audio, ui.Cover) })
 	return b
@@ -412,7 +412,7 @@ func PlayButton(label func() string, press func()) ui.Element {
 	if label != nil {
 		b = ui.ButtonBase().Label(label)
 	}
-	b.Style(fill, s.Position(s.Absolute), s.Left(0), s.Top(0), s.Padding(0), s.Align(s.Center), s.Justify(s.Center),
+	b.Style(pointer, fill, s.Position(s.Absolute), s.Left(0), s.Top(0), s.Padding(0), s.Align(s.Center), s.Justify(s.Center),
 		s.FocusVisible(s.BorderWidth(2), s.BorderColor(s.Palette.Accent), s.Radius(imageRadius))).OnClick(press)
 	return b.Children(func() {
 		ui.Column().Style(s.Width(56), s.Height(56), s.Radius(28), s.Align(s.Center), s.Justify(s.Center), s.Background(playerDark), s.TextColor(playerInk)).Children(func() {
@@ -595,7 +595,7 @@ func layoutPicker(m *Model) {
 		for _, name := range layoutOrder {
 			key := "settings.layout." + map[string]string{"": "calm", "compact": "compact", "gallery": "gallery"}[name]
 			c := sg.Segment()
-			c.Style(s.Grow(1), s.Basis(0), s.MinWidth(150), s.Padding(12), s.Gap(10), s.Radius(16), s.BorderWidth(1),
+			c.Style(pointer, s.Grow(1), s.Basis(0), s.MinWidth(150), s.Padding(12), s.Gap(10), s.Radius(16), s.BorderWidth(1),
 				s.BorderColor(hairline), s.Background(s.Palette.Surface), s.Align(s.Start), s.Direction(s.Vertical),
 				s.Hover(s.Background(s.Palette.SurfaceHover)),
 				s.Checked(s.BorderColor(s.Palette.Text), s.BorderWidth(2), s.Padding(11)))
