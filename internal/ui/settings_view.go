@@ -231,7 +231,7 @@ func languageSelect(m *Model) {
 	}
 	code := ui.NewSignal(string(m.lang.Peek()))
 	ui.Effect(func() { code.Set(string(m.lang.Get())) }) // also back, when it could not be saved
-	ui.SelectNamed(code, codes, func(c string) string { return i18n.Name(i18n.Lang(c)) }).
+	selectNamed(code, codes, func(c string) string { return i18n.Name(i18n.Lang(c)) }).
 		Label(m.t("settings.language")).OnChange(func() {
 		m.lang.Set(i18n.Parse(code.Peek()))
 		m.save()
@@ -246,7 +246,7 @@ func fontSelect(m *Model) {
 	ui.Effect(func() { font.Set(m.font.Get()) }) // also back, when it could not be saved
 	name := func(f string) string { return FontName(m.lang.Get(), f) }
 	sel := ui.SelectBase(font)
-	sel.Trigger.Style(s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(6), s.MinWidth(140), s.NoShrink(true), s.Padding(6, 14), s.Radius(10),
+	sel.Trigger.Style(pointer, s.Justify(s.SpaceBetween), s.Align(s.Center), s.Gap(6), s.MinWidth(140), s.NoShrink(true), s.Padding(6, 14), s.Radius(10),
 		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 		s.Hover(s.Background(s.Palette.SurfaceHover)), s.Pressed(s.Background(s.Palette.SurfacePressed))).
 		Label(m.t("settings.font")).Value(func() string { return name(font.Get()) }).OnChange(func() {
@@ -265,7 +265,7 @@ func fontSelect(m *Model) {
 			s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Shadow(s.BoxShadow{Y: 6, Blur: 20, Color: s.RGBA(0, 0, 0, 0.16)}))
 		for _, f := range settings.Fonts() {
 			sel.Item(f).Label(func() string { return name(f) }).
-				Style(s.Align(s.Center), s.Gap(8), s.Padding(4, 8), s.MinHeight(30), s.Radius(9),
+				Style(pointer, s.Align(s.Center), s.Gap(8), s.Padding(4, 8), s.MinHeight(30), s.Radius(9),
 					s.Focused(s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText))).Children(func() {
 				ui.Text(func() string {
 					if font.Get() == f {

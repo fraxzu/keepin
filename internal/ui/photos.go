@@ -236,7 +236,7 @@ func (p *Photos) cell(n int, live bool, side func() float64) {
 		key = "photos.live"
 	}
 	ui.CheckboxBase(on).OnChange(p.choose).Label(func() string { return i18n.F(p.lang(), key, n) }).
-		Style(s.Width(s.Fill), s.Dynamic(func() s.Attr { return s.Height(side()) }), s.Padding(0), s.Radius(12), s.Background(neutralBg()),
+		Style(pointer, s.Width(s.Fill), s.Dynamic(func() s.Attr { return s.Height(side()) }), s.Padding(0), s.Radius(12), s.Background(neutralBg()),
 			s.FocusVisible(s.BorderWidth(2), s.BorderColor(s.Palette.Text)), s.Hover(s.Opacity(0.9))).Children(func() {
 		ui.ZStack().Style(fill).Children(func() {
 			ui.Show(func() bool { return p.pics[n].Get() != nil }, func() {

@@ -124,7 +124,7 @@ func networkChoice(m *Model, label string, value *ui.Signal[string], values []st
 }
 
 func networkSelect(m *Model, label string, value *ui.Signal[string], values []string, name func(string) string, set func(string)) {
-	ui.SelectNamed(value, values, name).Label(m.t(label)).OnChange(func() { set(value.Peek()) })
+	selectNamed(value, values, name).Label(m.t(label)).OnChange(func() { set(value.Peek()) })
 }
 
 // networkField is a text field under its name, with a note, "" for none.

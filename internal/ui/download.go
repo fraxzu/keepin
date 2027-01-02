@@ -51,7 +51,7 @@ func qualityValues() []string {
 // It holds the stored value ("best", "1080", …), so a change of language
 // changes only the names shown (PRD 5.9, v1.3).
 func qualitySelect(m *Model) ui.Element {
-	return ui.SelectNamed(m.quality, qualityValues(), func(v string) string {
+	return selectNamed(m.quality, qualityValues(), func(v string) string {
 		return qualityLabel(m.lang.Get(), v)
 	}).Label(m.t("quality.label")).OnChange(m.save)
 }
@@ -342,7 +342,7 @@ func loadingState(m *Model) {
 				// preference, as "MP4 · Otomatis" (PRD 6.2, v1.3).
 				ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
 					ui.Text(m.t("pick.label")).Style(metaText)
-					ui.SelectNamed(m.quality, qualityValues(), func(v string) string {
+					selectNamed(m.quality, qualityValues(), func(v string) string {
 						return qualityLabel(m.lang.Get(), v)
 					}).Label(m.t("pick.a11y")).Disabled(true)
 				})
@@ -440,7 +440,11 @@ func resultState(m *Model, compact func() bool) {
 				return
 			}
 			// Video and Audio, switched with the arrow keys (Astryx TabList).
-			ui.Tabs(m.tab, i18n.T(m.lang.Peek(), "tab.video"), i18n.T(m.lang.Peek(), "tab.audio")).Label(m.t("tabs.label"))
+			tabs := ui.Tabs(m.tab, i18n.T(m.lang.Peek(), "tab.video"), i18n.T(m.lang.Peek(), "tab.audio"))
+			tabs.Label(m.t("tabs.label"))
+			for i := range 2 {
+				tabs.Choice(i).Style(pointer)
+			}
 			ui.DynamicOn(func() string {
 				return fmt.Sprintf("%d %s %p", m.tab.Get(), m.lang.Get(), m.result.Get())
 			}, func(string) {
@@ -515,7 +519,7 @@ func pickRow(m *Model) {
 // qualityPick is the dropdown of the formats a video offers.
 func qualityPick(m *Model) {
 	ui.Text(m.t("pick.label")).Style(metaText)
-	ui.SelectNamed(m.pick, func() []string {
+	selectNamed(m.pick, func() []string {
 		var ids []string
 		if lk := m.result.Get(); lk != nil {
 			for _, o := range lk.Options {
@@ -634,7 +638,7 @@ func formatRows(m *Model, compact func() bool) {
 			on := func() bool { return m.pick.Get() == o.ID }
 			spoken := func() string { return join(append([]string{optionSpoken(l, o)}, m.fmtSize(o))) }
 			ui.RadioBase(m.pick, o.ID).Label(spoken).PositionInSet(i+1, len(rows)).
-				Style(s.Width(s.Fill), s.MinHeight(56), s.Gap(16), s.Align(s.Center), s.PaddingX(14), s.PaddingY(8),
+				Style(pointer, s.Width(s.Fill), s.MinHeight(56), s.Gap(16), s.Align(s.Center), s.PaddingX(14), s.PaddingY(8),
 					s.Radius(12), s.Wrap(true), s.Direction(s.Horizontal), s.BorderWidth(1), s.BorderColor(s.Transparent),
 					s.Hover(s.Background(s.Palette.SurfaceHover)),
 					s.Dynamic(func() s.Attr {

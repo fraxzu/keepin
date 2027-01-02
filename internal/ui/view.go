@@ -171,7 +171,7 @@ func navButton(m *Model, it navItem, compact bool) {
 	b := ui.ButtonBase().OnClick(func() { m.goTo(it.screen) }).
 		AccessSelected(selected).
 		Tooltip(it.hint).
-		Style(s.Height(controlH), s.Radius(pillRadius), s.PaddingX(12), s.Gap(10), s.Justify(s.Start),
+		Style(pointer, s.Height(controlH), s.Radius(pillRadius), s.PaddingX(12), s.Gap(10), s.Justify(s.Start),
 			s.TextColor(s.Palette.TextMuted),
 			s.When(selected, s.Of(s.Background(s.Palette.Surface), s.TextColor(s.Palette.Text), s.FontWeight(s.Semibold))),
 			s.Hover(s.TextColor(s.Palette.Text)))
@@ -455,7 +455,7 @@ func jobActions(m *Model, id int, get func() jobs.Job) {
 	ui.Show(func() bool { j := get(); return j.State == jobs.NeedsAction && !j.Duplicate && len(j.Options) > 0 }, func() {
 		// The formats the video really offers, named as on the result.
 		choice := ui.NewSignal("")
-		ui.SelectNamed(choice, func() []string {
+		selectNamed(choice, func() []string {
 			var ids []string
 			for _, o := range get().Options {
 				ids = append(ids, o.ID)

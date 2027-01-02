@@ -250,7 +250,7 @@ func mixChooser(l Look) {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Wrap(true)).Role(ui.RoleRadioGroup).Label(l.t("settings.backdrop.mix")).Children(func() {
 			for _, mix := range order {
 				on := func() bool { return now() == mix }
-				ui.ButtonBase().Style(s.Width(44), s.Height(44), s.Radius(22), s.Padding(0), s.Align(s.Center), s.Justify(s.Center), s.BorderWidth(2), s.BorderColor(s.Transparent),
+				ui.ButtonBase().Style(pointer, s.Width(44), s.Height(44), s.Radius(22), s.Padding(0), s.Align(s.Center), s.Justify(s.Center), s.BorderWidth(2), s.BorderColor(s.Transparent),
 					s.When(on, s.BorderColor(s.Palette.Text)), s.FocusVisible(s.BorderColor(s.Palette.TextMuted))).
 					Role(ui.RoleRadio).Checked(on).Label(func() string { return name(mix) }).
 					OnClick(func() { l.Change(func(st *settings.Settings) { st.Backdrop.Mix = mix }) }).Children(func() {
