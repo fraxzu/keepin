@@ -61,9 +61,9 @@ These are the Windows app's; [Android](#android) has its own list below.
   Instagram, Facebook and X go through
   [yt-dlp](https://github.com/yt-dlp/yt-dlp), which Keepin sets up with your
   consent at the first start. [What each one gives](#platforms).
-- **Posts of pictures.** Slideshows and photo posts of TikTok, Douyin and
-  RedNote are saved as pictures, all of them or the ones you choose. A live
-  photo keeps its clip.
+- **Posts of pictures.** Slideshows and photo posts of TikTok, Instagram,
+  Douyin and RedNote are saved as pictures, all of them or the ones you choose.
+  A live photo keeps its clip.
 - **Only the part you want.** Give a start and an end, and Keepin saves that
   part of the video or its audio, without re-encoding.
 - **A player of its own.** Watch what you saved inside Keepin, and many
@@ -183,7 +183,8 @@ or protected videos.
 | --- | --- |
 | YouTube | Up to 4K. One video per link, no playlists or live streams. |
 | TikTok | Up to 1080p, and slideshows as pictures. Episodes of TikTok's own short dramas are not given to signed-out visitors. |
-| Instagram, Facebook, X | Public posts with one video. |
+| Instagram | Public posts with one video, and posts of pictures only. |
+| Facebook, X | Public posts with one video. |
 | Threads | Public posts with one video. |
 | Pinterest | Video pins uploaded to Pinterest. |
 | Douyin | Public videos, share links included. Notes, slides and live photos as pictures. |

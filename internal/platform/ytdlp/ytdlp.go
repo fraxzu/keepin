@@ -371,6 +371,9 @@ func (c *Client) run(ctx context.Context, exe string, deno *components.Lease, l 
 		address = videoAddress(l)
 		args = append(args, showPages...)
 	}
+	if l.Platform == link.Instagram {
+		args = append(args, keepPictures)
+	}
 	args = append(args, "--use-extractors", extractors[l.Platform], "--no-playlist", "--socket-timeout", "30", "-J", "--", address)
 	stdout := &tool.Limited{Max: maxJSON}
 	stderr := &tool.Limited{Max: maxStderr}
@@ -536,6 +539,11 @@ func (c *Client) parse(ctx context.Context, raw []byte, l link.Link, dialNet str
 	dec.UseNumber()
 	if err := dec.Decode(&in); err != nil {
 		return nil, apperr.Wrap(apperr.Internal, err, "reading yt-dlp's answer")
+	}
+	if l.Platform == link.Instagram {
+		if m := instagramPictures(in, l); m != nil {
+			return m, nil
+		}
 	}
 	return c.build(ctx, in, l, Route, dialNet)
 }
