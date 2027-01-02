@@ -38,7 +38,7 @@ Baca [masalah yang diketahui](README.md#known-issues) (Inggris) sebelum memasang
 ## Fitur
 
 - **Dua belas platform:** YouTube, TikTok, Instagram, Facebook, X, Threads, Pinterest, Douyin, Bilibili, Bstation, Shopee Video, dan RedNote. [Rinciannya dalam bahasa Inggris](README.md#platforms).
-- **Pos berisi foto:** slide dan pos foto TikTok, Douyin, dan RedNote disimpan sebagai foto, semuanya atau yang kamu pilih saja.
+- **Pos berisi foto:** slide dan pos foto TikTok, Instagram, Douyin, dan RedNote disimpan sebagai foto, semuanya atau yang kamu pilih saja.
 - **Potong bagian:** simpan hanya dari menit ke menit yang kamu mau, tanpa enkode ulang.
 - **Pemutar sendiri:** tonton hasil unduhan di dalam Keepin, dan banyak video sebelum disimpan.
 - **Lihat dulu sebelum menyimpan:** setiap tautan menampilkan kualitas yang benar-benar tersedia, hingga 4K, beserta ukurannya.
