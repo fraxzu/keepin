@@ -14,6 +14,9 @@ keeps every version there listed here.
 
 ### Fixed
 
+- Windows and Linux: the pointer turns into a hand over buttons, tabs,
+  switches, lists, sliders and other controls. The buttons of confirmation
+  dialogs and the items of most dropdown lists keep the arrow.
 - Windows and Linux: the history keeps the creator of a download, so that the
   search finds it by that name and the preview shows it. Entries saved before
   this stay without one.
