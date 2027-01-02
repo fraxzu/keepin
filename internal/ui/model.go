@@ -128,6 +128,9 @@ type Deps struct {
 	Stream     func(ctx context.Context, address string) (open func() (Playback, error), err error)
 	FullScreen func(on bool)
 	Awake      func(on bool)
+	// Working is told as the first job starts to work and as none does any
+	// more, for the host to keep the computer awake meanwhile; nil is not told.
+	Working func(on bool)
 	// Pictures keeps the videos' pictures; nil shows none.
 	Pictures Pictures
 	// Notify shows a notification of the system with the picture of key,
@@ -512,6 +515,7 @@ func newModel(d Deps) *Model {
 	m.watchPictures()
 	m.followPictures()
 	m.followCountdown()
+	m.followWork()
 	c := m.ctx
 	if d.History != nil {
 		// Read again after each change, whoever made it (second review of
@@ -1468,6 +1472,17 @@ func (m *Model) followCountdown() {
 			ui.OnCleanup(m.ctx.After(time.Second, func() { m.seconds.Set(m.seconds.Peek() + 1) }))
 		}
 	})
+}
+
+// followWork tells the host whether any job works. One that is paused, or
+// waits for its turn, the network or the user, does not.
+func (m *Model) followWork() {
+	if m.d.Working == nil {
+		return
+	}
+	ui.Watch(func() bool {
+		return slices.ContainsFunc(m.jobs.Get(), func(j jobs.Job) bool { return j.State.Busy() })
+	}, func(on, _ bool) { m.d.Working(on) })
 }
 
 func stateText(l i18n.Lang, j jobs.Job) string {

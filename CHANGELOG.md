@@ -12,6 +12,12 @@ keeps every version there listed here.
 
 ## [Unreleased]
 
+### Added
+
+- Windows and Linux: the computer does not go to sleep by itself while a
+  download is at work, on battery too. The screen may still turn off, and what
+  is paused or waiting keeps nothing awake.
+
 ### Fixed
 
 - Windows and Linux: the history keeps the creator of a download, so that the

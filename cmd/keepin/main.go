@@ -275,6 +275,10 @@ func main() {
 		}()
 	}
 
+	// While a job works the computer stays awake; the screen may turn off.
+	downloading := &awake{ask: func() func() { return mygo.Power.KeepAwake("Downloading", false) }}
+	mygo.App.OnQuit(downloading.close)
+
 	var letSleep func() // while a video plays
 	deps := kui.Deps{
 		Network: eng.Net,
@@ -362,6 +366,7 @@ func main() {
 				release()
 			}
 		},
+		Working: downloading.set,
 		Focused: func() bool { return win != nil && win.IsFocused() },
 		Notify: func(title, body, key string) {
 			go func() {

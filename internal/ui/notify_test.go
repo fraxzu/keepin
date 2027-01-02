@@ -105,6 +105,93 @@ func TestTaskbarShowsTheRunningDownloads(t *testing.T) {
 	}
 }
 
+// The host hears of the first job that works and of the last one's end, not of
+// each step between.
+func TestHostIsToldWhileJobsWork(t *testing.T) {
+	var got []bool
+	h := newP4Harness(t, p4Opts{edit: func(d *Deps) { d.Working = func(on bool) { got = append(got, on) } }})
+	want := []bool{false}
+	check := func(when string) {
+		t.Helper()
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s: told %v, want %v", when, got, want)
+		}
+	}
+	a, b := withKey(1, "Satu", jobs.Waiting), withKey(2, "Dua", jobs.Waiting)
+	resting := []jobs.State{jobs.Waiting, jobs.WaitingTool, jobs.NeedsAction, jobs.Paused, jobs.WaitingNetwork, jobs.Done, jobs.Failed, jobs.Canceled}
+	for _, st := range resting {
+		a.State = st
+		h.step(a, b)
+		check(string(st))
+	}
+	want = append(want, true)
+	for _, st := range []jobs.State{jobs.Looking, jobs.Downloading, jobs.Muxing, jobs.Converting, jobs.Verifying, jobs.Finalizing} {
+		a.State = st
+		h.step(a, b)
+		a.Done += 10
+		h.step(a, b)
+		check(string(st))
+	}
+	b.State = jobs.Downloading
+	h.step(a, b)
+	a.State = jobs.Done
+	h.step(a, b)
+	check("the second still works")
+	for _, st := range resting {
+		b.State = st
+		h.step(a, b)
+		want = append(want, false)
+		check("the last one is " + string(st))
+		b.State = jobs.Downloading
+		h.step(a, b)
+		want = append(want, true)
+		check("it works again")
+	}
+	h.step()
+	want = append(want, false)
+	check("the queue is empty")
+}
+
+// A video that plays and a job that works are told apart, whichever ends first.
+func TestPlayerAndJobsAreToldApart(t *testing.T) {
+	var awake, working bool
+	f := newFakePlayback()
+	h := newP4Harness(t, p4Opts{jobs: picJobs(), pics: somePictures(), edit: func(d *Deps) {
+		d.Playback = func(string) (Playback, error) { return f, nil }
+		d.Awake = func(on bool) { awake = on }
+		d.Working = func(on bool) { working = on }
+	}})
+	check := func(when string, video, job bool) {
+		t.Helper()
+		h.settle()
+		if awake != video || working != job {
+			t.Fatalf("%s: video %v, jobs %v", when, awake, working)
+		}
+	}
+	rest := picJobs()
+	for i := range rest {
+		if rest[i].State.Busy() {
+			rest[i].State = jobs.Paused
+		}
+	}
+	work := append(slices.Clone(rest), withKey(90, "Satu", jobs.Downloading))
+	h.step(rest...)
+	h.goQueue()
+	h.tt.Click("Pratinjau Kelas keramik.mp4")
+	h.until("preview", func() bool { return h.has("Putar") })
+	if err := h.tt.Click("Putar"); err != nil {
+		t.Fatal(err)
+	}
+	check("a video alone", true, false)
+	h.step(work...)
+	check("both", true, true)
+	f.playing.Set(false)
+	check("the video ended first", false, true)
+	f.playing.Set(true)
+	h.step(rest...)
+	check("the job ended first", true, false)
+}
+
 func TestQueueActionsShowWhenUseful(t *testing.T) {
 	o := &told{}
 	h := newP4Harness(t, p4Opts{jobs: []jobs.Job{withKey(1, "Satu", jobs.Paused)}, edit: o.edit})
