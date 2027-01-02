@@ -342,7 +342,7 @@ Gunakan [Astryx by Meta](https://astryx.atmeta.com/) untuk memilih pola tata let
 | --- | --- | --- | --- |
 | YouTube | `youtube.com`, `youtu.be`, Shorts, tautan video di domain seluler atau musik | Go → player API, klien `visionos` | yt-dlp dipakai sebagai cadangan bila jalur Go tidak kompatibel YouTube meminta verifikasi bot, atau server medianya menolak unduhan (satu kali per unduhan). Deno hanya jika cadangan membutuhkan runtime JavaScript. |
 | TikTok | `tiktok.com` termasuk `vm` dan `vt` | yt-dlp; Android: tikwm.com | Di Android, bila tikwm.com menolak, membatasi atau tidak melayani, yt-dlp bertanya sekali langsung ke TikTok. Ambil audio dari video yang dipilih. Hindari mengganti suaranya dengan lagu katalog. |
-| Instagram | `instagram.com`, Reel dan pos satu video | yt-dlp | Hentikan jika diperlukan login atau pos tidak berisi satu video yang dapat diidentifikasi. |
+| Instagram | `instagram.com`, Reel, pos satu video, dan pos foto | yt-dlp | Hentikan jika diperlukan login, atau pos berisi video tetapi tidak satu video yang dapat diidentifikasi. |
 | Facebook | `facebook.com` dan `fb.watch` | yt-dlp | Tangani tautan pendek. Jika dimensi tidak diketahui, gunakan label sumber yang tersedia. |
 | X | `x.com` dan `twitter.com` | yt-dlp | Dukung pos satu video. Suara mengikuti video yang dipilih. |
 | Douyin | `v.douyin.com`, `douyin.com/video/`, `?modal_id=` | Go → halaman bagikan | Halaman tanpa data mengakhiri pencarian. |

@@ -38,7 +38,7 @@ Lee los [problemas conocidos](README.md#known-issues) (en inglés) antes de inst
 ## Funciones
 
 - **Doce plataformas:** YouTube, TikTok, Instagram, Facebook, X, Threads, Pinterest, Douyin, Bilibili, Bstation, Shopee Video y RedNote. [Detalles, en inglés](README.md#platforms).
-- **Publicaciones de fotos:** las de TikTok, Douyin y RedNote se guardan como imágenes, todas o solo las que elijas.
+- **Publicaciones de fotos:** las de TikTok, Instagram, Douyin y RedNote se guardan como imágenes, todas o solo las que elijas.
 - **Solo la parte que quieras:** indica el inicio y el final, y se guarda esa parte sin recodificar.
 - **Reproductor propio:** mira lo que guardaste dentro de Keepin y muchos vídeos antes de guardarlos.
 - **Mira antes de guardar:** cada enlace muestra las calidades que el vídeo ofrece de verdad, hasta 4K, con su tamaño.

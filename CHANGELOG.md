@@ -14,6 +14,9 @@ keeps every version there listed here.
 
 ### Fixed
 
+- Instagram: a post of pictures without a video ended in an error. Its
+  pictures are saved, all of them or the ones you choose.
+
 - Windows and Linux: the history keeps the creator of a download, so that the
   search finds it by that name and the preview shows it. Entries saved before
   this stay without one.

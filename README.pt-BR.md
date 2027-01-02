@@ -38,7 +38,7 @@ Leia os [problemas conhecidos](README.md#known-issues) (em inglês) antes de ins
 ## Recursos
 
 - **Doze plataformas:** YouTube, TikTok, Instagram, Facebook, X, Threads, Pinterest, Douyin, Bilibili, Bstation, Shopee Video e RedNote. [Detalhes, em inglês](README.md#platforms).
-- **Publicações de fotos:** as do TikTok, Douyin e RedNote são salvas como imagens, todas ou só as que você escolher.
+- **Publicações de fotos:** as do TikTok, Instagram, Douyin e RedNote são salvas como imagens, todas ou só as que você escolher.
 - **Só a parte que você quer:** informe o início e o fim, e essa parte é salva sem recodificação.
 - **Player próprio:** assista ao que você salvou dentro do Keepin e a muitos vídeos antes de salvar.
 - **Veja antes de salvar:** cada link mostra as qualidades que o vídeo realmente oferece, até 4K, com o tamanho.
